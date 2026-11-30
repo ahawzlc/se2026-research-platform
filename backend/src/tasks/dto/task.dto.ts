@@ -1,5 +1,6 @@
-import { Type } from 'class-transformer';
+import { Transform, Type } from 'class-transformer';
 import {
+  IsBoolean,
   IsDateString,
   IsIn,
   IsInt,
@@ -38,13 +39,13 @@ export class ListTasksQueryDto {
   assigneeId?: string;
 
   @ApiPropertyOptional({
-    description: '只看我负责的任务',
-    example: 'true',
+    description: '只看我负责的任务，默认 false',
+    default: false,
   })
   @IsOptional()
-  @Type(() => Boolean)
-  @IsString()
-  mine?: string;
+  @Transform(({ value }) => value === 'true' || value === true || value === 1)
+  @IsBoolean({ message: 'mine 需为布尔值' })
+  mine?: boolean = false;
 
   @ApiPropertyOptional({ description: '页码，从 1 开始', default: 1 })
   @IsOptional()
