@@ -148,3 +148,24 @@ jobs:
           [ "$(q "SELECT COUNT(*) FROM se2026.community_tag WHERE deleted=0")" = 8 ] \
             || { echo "::error::迁移重复执行后标签种子翻倍"; exit 1; }
           echo "PATH_C_OK 幂等通过"
+
+      # 前两条路径的基线标签本就是正确中文，只能证明修复脚本无害。
+      # 这一步真的造一次乱码再跑脚本，验证它确实能把二次编码的中文还原回来。
+      # 造法与线上事故同源：取中文的 UTF-8 字节，当单字节（MySQL 的 latin1 即 cp1252）
+      # 重新解释，再以 utf8mb4 存库。脚本这里**不加 -f**，语法或约束错误会直接失败。
+      - name: 断言D——缺陷 2 修复脚本能把乱码还原
+        run: |
+          q() { mysql -h127.0.0.1 -uroot -N -e "$1"; }
+          mysql -h127.0.0.1 -uroot se2026 -e "
+            UPDATE community_tag
+               SET name = CONVERT(CAST(CONVERT('互联网+' USING utf8mb4) AS BINARY) USING latin1)
+             WHERE id = 1"
+          bad="$(q "SELECT name FROM se2026.community_tag WHERE id=1")"
+          [ "$bad" != "互联网+" ] || { echo "::error::没能复现乱码，本断言失去意义"; exit 1; }
+          echo "构造出的乱码：$bad"
+          mysql -h127.0.0.1 -uroot se2026 < deploy/mysql/migrations/20261130-02-fix-community-tag-encoding.sql
+          fixed="$(q "SELECT name FROM se2026.community_tag WHERE id=1")"
+          [ "$fixed" = "互联网+" ] || { echo "::error::回填后仍为「$fixed」"; exit 1; }
+          check_all="$(q "SELECT COUNT(*) FROM se2026.community_tag WHERE deleted=0 AND name NOT IN ('互联网+','挑战杯','数学建模','大创项目','蓝桥杯','软件工程','毕业设计','课程设计')")"
+          [ "$check_all" = 0 ] || { echo "::error::仍有 $check_all 个标签名不在预置清单内"; exit 1; }
+          echo "PATH_D_OK 乱码还原通过"
