@@ -131,9 +131,16 @@ export class ConversationsService {
       select: { id: true, deleted: true },
     });
     if (!existing) {
-      await this.prisma.conversationMember.create({
-        data: { conversationId, userId },
-      });
+      try {
+        await this.prisma.conversationMember.create({
+          data: { conversationId, userId },
+        });
+      } catch {
+        // 并发下另一个请求刚插入同一成员（uk_conversation_member）：
+        // 「成员已存在」正是本方法要的结果，忽略这个冲突即可。
+        // 会议讨论区并发打开时两个请求会落到同一个会话，必然撞上这里
+        // （PR #51 评审 N5 实测：不吞这个冲突时其中一方 500）。
+      }
       return;
     }
     if (existing.deleted === 1) {

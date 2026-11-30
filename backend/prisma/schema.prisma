@@ -351,6 +351,8 @@ model Conversation {
   messages Message[]
 
   @@index([refType, refId], map: "idx_conversation_ref")
+  /// 锚定会话唯一：并发创建时保证一个业务对象只有一个会话（私信 ref 为 NULL，不参与唯一性）
+  @@unique([type, refType, refId], map: "uk_conversation_anchor")
   @@map("conversation")
 }
 

@@ -286,7 +286,8 @@ CREATE TABLE `conversation` (
   `updated_at` DATETIME        NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP COMMENT '更新时间',
   `deleted`    TINYINT UNSIGNED NOT NULL DEFAULT 0     COMMENT '逻辑删除：0 正常，1 已删除',
   PRIMARY KEY (`id`),
-  KEY `idx_conversation_ref` (`ref_type`, `ref_id`)
+  KEY `idx_conversation_ref` (`ref_type`, `ref_id`),
+  UNIQUE KEY `uk_conversation_anchor` (`type`, `ref_type`, `ref_id`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='会话';
 
 DROP TABLE IF EXISTS `conversation_member`;

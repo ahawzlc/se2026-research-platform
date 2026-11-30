@@ -81,6 +81,92 @@ function createService() {
   return { service, prisma, tx };
 }
 
+describe('ConversationsService.ensureAnchorConversation', () => {
+  it('并发创建撞唯一索引时回查已存在的那条（不抛错、不建第二个）', async () => {
+    const { service, prisma } = createService();
+    // 第一次查不到 → 插入时撞上 uk_conversation_anchor（另一个请求刚插进去）
+    prisma.conversation.findFirst.mockResolvedValueOnce(null);
+    prisma.conversation.create.mockRejectedValue(
+      Object.assign(new Error('Unique constraint failed'), { code: 'P2002' }),
+    );
+    // 冲突后回查拿到对方建好的那条
+    prisma.conversation.findFirst.mockResolvedValueOnce({ id: 42n });
+
+    const id = await service.ensureAnchorConversation(
+      'meeting',
+      'meeting',
+      7n,
+      '会议「需求评审」讨论区',
+    );
+
+    expect(id).toBe(42n);
+    expect(prisma.conversation.create).toHaveBeenCalledTimes(1);
+    expect(prisma.conversation.findFirst).toHaveBeenCalledTimes(2);
+    // 回查用的就是 (type, refType, refId) 这个唯一键
+    const retryArgs = prisma.conversation.findFirst.mock.calls[1][0] as {
+      where: { type: string; refType: string; refId: bigint; deleted: number };
+    };
+    expect(retryArgs.where).toMatchObject({
+      type: 'meeting',
+      refType: 'meeting',
+      refId: 7n,
+      deleted: 0,
+    });
+  });
+
+  it('已存在锚定会话时直接返回，不尝试插入', async () => {
+    const { service, prisma } = createService();
+    prisma.conversation.findFirst.mockResolvedValue({ id: 9n });
+
+    const id = await service.ensureAnchorConversation('group', 'project', 3n);
+
+    expect(id).toBe(9n);
+    expect(prisma.conversation.create).not.toHaveBeenCalled();
+  });
+});
+
+describe('ConversationsService.ensureMember', () => {
+  it('并发下成员已由另一个请求插入（uk_conversation_member 冲突）→ 不抛错', async () => {
+    const { service, prisma } = createService();
+    prisma.conversationMember.findFirst.mockResolvedValue(null);
+    prisma.conversationMember.create.mockRejectedValue(
+      Object.assign(new Error('Unique constraint failed'), { code: 'P2002' }),
+    );
+
+    await expect(service.ensureMember(1n, 2n)).resolves.toBeUndefined();
+    expect(prisma.conversationMember.create).toHaveBeenCalledTimes(1);
+  });
+
+  it('成员已存在（未删除）→ 不插入、不更新', async () => {
+    const { service, prisma } = createService();
+    prisma.conversationMember.findFirst.mockResolvedValue({
+      id: 5n,
+      deleted: 0,
+    });
+
+    await service.ensureMember(1n, 2n);
+
+    expect(prisma.conversationMember.create).not.toHaveBeenCalled();
+    expect(prisma.conversationMember.update).not.toHaveBeenCalled();
+  });
+
+  it('成员被逻辑删除 → 恢复（deleted 置 0）', async () => {
+    const { service, prisma } = createService();
+    prisma.conversationMember.findFirst.mockResolvedValue({
+      id: 5n,
+      deleted: 1,
+    });
+    prisma.conversationMember.update.mockResolvedValue({});
+
+    await service.ensureMember(1n, 2n);
+
+    expect(prisma.conversationMember.update).toHaveBeenCalledWith({
+      where: { id: 5n },
+      data: { deleted: 0 },
+    });
+  });
+});
+
 describe('ConversationsService.ensureGroupConversation', () => {
   it('项目不存在 → 404', async () => {
     const { service, prisma } = createService();

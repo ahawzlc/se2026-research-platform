@@ -494,6 +494,61 @@ maybe('沟通链真库集成（线③ 卡 T-1c）', () => {
     expect(envelope(res).code).toBe(403);
   });
 
+  it('卡面2 补充：同一会议的讨论区并发创建也只会有 1 个（唯一索引兜底）', async () => {
+    const teamId = await createTeam(`T-1c组_${RUN}`, [bob.userId]);
+    const projectId = await createProject(`T-1c项目_${RUN}`, teamId);
+
+    const created = await request(app.getHttpServer())
+      .post('/api/v1/meetings')
+      .set('Authorization', `Bearer ${alice.token}`)
+      .send({
+        projectId,
+        title: `T-1c并发会议_${RUN}`,
+        heldAt: '2030-01-01 10:00:00',
+      })
+      .expect(201);
+    const meetingId = envelope<{ id: string }>(created).data?.id ?? '';
+
+    // 三个请求同时发：两个来自同一个人（模拟同一标签页重复点开 / 双击），一个来自另一个人。
+    // 同人并发还能覆盖 ensureMember 的 (conversation_id, user_id) 唯一键竞态——
+    // 不吞 uk_conversation_member 的冲突时，其中一方会 500（评审 N5 实测 4/6）。
+    const [first, second, third] = await Promise.all([
+      request(app.getHttpServer())
+        .post('/api/v1/conversations/meeting')
+        .set('Authorization', `Bearer ${alice.token}`)
+        .send({ meetingId }),
+      request(app.getHttpServer())
+        .post('/api/v1/conversations/meeting')
+        .set('Authorization', `Bearer ${alice.token}`)
+        .send({ meetingId }),
+      request(app.getHttpServer())
+        .post('/api/v1/conversations/meeting')
+        .set('Authorization', `Bearer ${bob.token}`)
+        .send({ meetingId }),
+    ]);
+    expect([first.status, second.status, third.status]).toEqual([
+      201, 201, 201,
+    ]);
+    const ids = [first, second, third].map(
+      (r) => envelope<ConversationBody>(r).data?.id,
+    );
+    expect(ids[0]).toBeTruthy();
+    expect(new Set(ids).size).toBe(1);
+    expect(ids[0]).toBe(ids[1]);
+    expect(ids[0]).toBe(ids[2]);
+
+    // 真库断言：锚定在会议上的会话只有 1 行
+    const rows = await prisma.conversation.count({
+      where: {
+        type: 'meeting',
+        refType: 'meeting',
+        refId: BigInt(meetingId),
+        deleted: 0,
+      },
+    });
+    expect(rows).toBe(1);
+  });
+
   // ================================================================
   // 卡面第 3 条：会议 CRUD + 参会人替换 + 埋点只记一次
   // ================================================================
