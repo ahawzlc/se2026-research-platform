@@ -309,16 +309,41 @@ try {
   await sleep(1500)
   await shot(cdp, 'l3-meeting-discussion-ro.png')
 
-  // ---- 3. 消息页：附件卡片 + 只读感知
+  // ---- 3. 消息页：附件卡片
+  //
+  // 必须**先点开对应会话**再截，否则画面里只有左侧列表，
+  // 附件卡片根本没渲染出来（评审意见 N5：之前这两张截图字节完全相同，
+  // 因为都没打开任何会话）。
   await cdp.send('Page.navigate', { url: url('/messages') })
-  await waitForText(cdp, '会议讨论区')
-  await sleep(2000)
+  await waitForSelector(cdp, '.conv-item')
+  await sleep(1500)
+
+  // 点开「产品评审会」的讨论区——里面有附件消息
+  const clickedOpen = await cdp.evaluate(`
+    (() => {
+      const items = [...document.querySelectorAll('.conv-item')]
+      for (const el of items) {
+        if (el.innerText && el.innerText.includes('产品评审会')) {
+          el.click()
+          return true
+        }
+      }
+      return false
+    })()
+  `)
+  assert(clickedOpen, '消息页里没找到「产品评审会」的会话')
+  // 等附件卡片真的渲染出来（而不是等个固定时长）
+  await waitForSelector(cdp, 'a.msg-file')
+  // 再等消息正文上屏，确保画面里不是空的
+  await waitForText(cdp, '纪要文档在这里')
+  await sleep(800)
   await shot(cdp, 'l3-messages-file.png')
 
-  // 点开已结束的会议讨论区，看只读提示
-  const clicked = await cdp.evaluate(`
+  // ---- 4. 消息页：只读会议讨论区的感知（输入框禁用 + 原因文案）
+  // 点开「周会（已结束）」的讨论区
+  const clickedEnded = await cdp.evaluate(`
     (() => {
-      const items = [...document.querySelectorAll('.conv-item, .conv-line, li, .el-card')]
+      const items = [...document.querySelectorAll('.conv-item')]
       for (const el of items) {
         if (el.innerText && el.innerText.includes('周会（已结束）')) {
           el.click()
@@ -328,11 +353,13 @@ try {
       return false
     })()
   `)
-  await sleep(2000)
-  if (clicked) {
-    await waitForText(cdp, '只读')
-    await sleep(800)
-  }
+  assert(clickedEnded, '消息页里没找到「周会（已结束）」的会话')
+  // 等只读提示上屏
+  await waitForText(cdp, '只读')
+  // **还要等消息真的渲染出来**——只等「只读」文案会拍到空的消息区
+  // （上一版就是栽在这里：两张截图字节完全相同，画面里都没打开会话）
+  await waitForText(cdp, '这场会已经结束，讨论区只读。')
+  await sleep(800)
   await shot(cdp, 'l3-messages-readonly.png')
 
   console.log('截图完成。')
