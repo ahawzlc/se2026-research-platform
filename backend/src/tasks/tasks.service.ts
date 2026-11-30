@@ -344,7 +344,7 @@ export class TasksService {
       const assigneeId = parseId(query.assigneeId);
       where.assigneeId = assigneeId === null ? BigInt(-1) : assigneeId;
     }
-    if (query.mine === 'true') {
+    if (query.mine) {
       where.assigneeId = BigInt(userId);
     }
     return where;
