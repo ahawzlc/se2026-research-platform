@@ -399,4 +399,159 @@ describe('会议讨论区（T-2 / F-1）', () => {
     // A 会议的消息不该还留在页面上
     expect(wrapper.text()).not.toContain('A 会议里的话')
   })
+
+  /**
+   * 评审意见 N1：讨论区超过 200 条后轮询就不生效了。
+   *
+   * 接口一次最多返回 200 条，会话攒到 200 条后条数恒等于 200，
+   * 原来用「条数相同」判断有没有新消息，每次都直接 return——
+   * 别人再发一条，页面拉了消息但看不到。
+   *
+   * 这里模拟：已有 200 条（接口封顶），别人再发一条（返回列表最后一条 id 变了）。
+   */
+  it('讨论区攒到 200 条（接口封顶）后，轮询仍能拉到新消息', async () => {
+    vi.useFakeTimers()
+    try {
+      // 先造 200 条（id 从 1 到 200）
+      const full = Array.from({ length: 200 }, (_, i) => ({
+        id: String(i + 1),
+        conversationId: '20',
+        senderId: '2',
+        senderName: '别人',
+        content: `第 ${i + 1} 条`,
+        msgType: 'text',
+        createdAt: '2026-11-27 10:00:00'
+      }))
+      conversationsApi.fetchMessages.mockResolvedValue(full)
+
+      const wrapper = await mountView()
+      await openDetail(wrapper)
+
+      // 别人又发了一条 —— 接口仍只返回 200 条（最早的被截掉），
+      // 但**最后一条的 id 变了**（200 → 201）
+      const withNew = [
+        ...full.slice(1),
+        {
+          id: '201',
+          conversationId: '20',
+          senderId: '2',
+          senderName: '别人',
+          content: '两百零一条：轮询拉到的新消息',
+          msgType: 'text',
+          createdAt: '2026-11-27 10:30:00'
+        }
+      ]
+      conversationsApi.fetchMessages.mockResolvedValue(withNew)
+
+      await vi.advanceTimersByTimeAsync(30_000)
+      await flushPromises()
+
+      // 新消息必须上屏（条数一样，但最后一条 id 变了）
+      expect(wrapper.text()).toContain('两百零一条：轮询拉到的新消息')
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  /**
+   * 评审意见 N3：讨论区里发消息失败后重试会重新上传一份附件。
+   *
+   * 消息页已经用 `uploadedFileId` 解决了，讨论区这边只保留了文件对象，
+   * 于是每次重试都重新上传，file 表多出没人引用的孤儿行。
+   */
+  it('讨论区发消息失败后重试：复用已上传的 fileId，不重复上传', async () => {
+    conversationsApi.sendMessage
+      .mockRejectedValueOnce(new Error('boom'))
+      .mockResolvedValueOnce({
+        id: '901',
+        conversationId: '20',
+        senderId: '1',
+        senderName: '我',
+        content: '带附件的讨论消息',
+        msgType: 'file',
+        createdAt: '2026-11-27 10:10:00'
+      })
+
+    const wrapper = await mountView()
+    await openDetail(wrapper)
+
+    // 选一个附件（el-upload 的 on-change 是 prop，直接调 prop）
+    const upload = wrapper.findComponent({ name: 'ElUpload' })
+    const onChange = (upload.props() as Record<string, unknown>)['onChange'] as
+      | ((f: unknown) => void)
+      | undefined
+    expect(typeof onChange).toBe('function')
+    onChange?.({ raw: new File(['内容'], '会议纪要.txt') })
+    await flushPromises()
+
+    const textarea = wrapper.find('.discussion-input textarea')
+    await textarea.setValue('带附件的讨论消息')
+    const sendBtn = wrapper
+      .findAll('.discussion-input button')
+      .find((b) => b.text().includes('发送'))
+
+    // 第一次发送：上传 + 发消息失败
+    await sendBtn?.trigger('click')
+    await flushPromises()
+    expect(fileApi.uploadFile).toHaveBeenCalledTimes(1)
+    expect(conversationsApi.sendMessage).toHaveBeenCalledTimes(1)
+
+    // 第二次发送（重试）：**不再上传**
+    await sendBtn?.trigger('click')
+    await flushPromises()
+
+    expect(fileApi.uploadFile).toHaveBeenCalledTimes(1)
+    expect(conversationsApi.sendMessage).toHaveBeenCalledTimes(2)
+    // 重试时用的是第一次上传出来的 fileId
+    expect(conversationsApi.sendMessage).toHaveBeenLastCalledWith(
+      '20',
+      '带附件的讨论消息',
+      '88'
+    )
+  })
+
+  /**
+   * 评审意见 N4：讨论区加载途中离开会议页，轮询会在后台一直跑。
+   *
+   * `onBeforeUnmount` 只清了定时器，没让在途的加载作废——
+   * 加载完成后照样启动轮询，于是 35 秒后在别的页面上还在拉讨论区消息。
+   *
+   * 关键：让「建会话」这一步卡住，卸载之后它才回来——
+   * 这样加载流程会走到 `startDiscussionPolling()`，正好复现问题。
+   */
+  it('卸载时让在途的讨论区加载作废，不启动轮询', async () => {
+    vi.useFakeTimers()
+    try {
+      // 建会话的请求卡住，卸载之后才回来
+      let resolveConv: ((value: unknown) => void) | undefined
+      conversationsApi.ensureMeetingConversation.mockImplementation(
+        () =>
+          new Promise((resolve) => {
+            resolveConv = resolve
+          })
+      )
+
+      const wrapper = await mountView()
+      await openDetail(wrapper)
+
+      // 组件卸载（模拟路由切走）
+      wrapper.unmount()
+      await flushPromises()
+
+      // 在途的建会话响应这时才回来 —— 不能再启动轮询
+      resolveConv?.({
+        id: '20',
+        type: 'meeting',
+        title: '会议「第三次讨论会」讨论区'
+      })
+      await flushPromises()
+      await vi.advanceTimersByTimeAsync(60_000)
+      await flushPromises()
+
+      // 卸载后不该再拉讨论区消息
+      expect(conversationsApi.fetchMessages).not.toHaveBeenCalled()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
 })

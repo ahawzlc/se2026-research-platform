@@ -88,6 +88,11 @@ const activeReadOnlyReason = ref('')
  * 查询会话是否只读。
  *
  * 非会议会话恒为 false，不发请求。
+ *
+ * 注意**必须确认当前还是不是这个会话**（评审意见 N2）：
+ * 快速切换会话时，上一个会话的只读查询还在路上，
+ * 响应回来直接写 activeReadOnly 会把新会话误锁成只读
+ * （实测：点开已结束的讨论区后马上切到私信，私信输入框被禁用）。
  */
 async function fetchReadOnly(conv: ConversationItem): Promise<void> {
   if (conv.type !== 'meeting') {
@@ -97,10 +102,13 @@ async function fetchReadOnly(conv: ConversationItem): Promise<void> {
   }
   try {
     const ro = await conversationsApi.fetchMeetingDiscussionReadOnly(conv.id)
+    // 用户已经切到别的会话了，丢弃这个过期响应
+    if (activeId.value !== conv.id) return
     activeReadOnly.value = ro.readOnly
     activeReadOnlyReason.value = ro.reason
   } catch {
     // 查不到只读状态时保守处理：不锁死输入框（后端发消息时还会再拦一次）
+    if (activeId.value !== conv.id) return
     activeReadOnly.value = false
     activeReadOnlyReason.value = ''
   }
@@ -114,10 +122,17 @@ async function openConversation(conv: ConversationItem): Promise<void> {
   activeReadOnly.value = false
   activeReadOnlyReason.value = ''
   try {
-    messages.value = await conversationsApi.fetchMessages(conv.id, 200)
+    const list = await conversationsApi.fetchMessages(conv.id, 200)
+    // 同样要确认当前还是不是这个会话：快速切换时，
+    // 上一个会话的响应回来会把它的消息盖到当前会话下面
+    // （实测：私信会话下面显示成会议讨论的消息）。
+    if (activeId.value !== conv.id) return
+    messages.value = list
     await scrollToBottom()
   } finally {
-    messagesLoading.value = false
+    if (activeId.value === conv.id) {
+      messagesLoading.value = false
+    }
   }
   // 进入会话即标记已读；comment 类型后端恒为 0，无副作用
   if (conv.unreadCount > 0) {

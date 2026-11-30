@@ -192,6 +192,21 @@ async function loadDiscussion(meetingId: string): Promise<void> {
 }
 
 /**
+ * 判断轮询结果和当前展示的内容有没有变化。
+ *
+ * **不能只比条数**：接口一次最多返回 200 条，会话攒到 200 条后
+ * 条数恒等于 200，别人再发一条也看不出来（评审意见 N1）。
+ * 所以比**最后一条消息的 id**——它是最新消息的标记，条数封顶也不受影响。
+ * 再顺带比一下条数，覆盖「中间有消息被删」这类长度变化的情况。
+ */
+function discussionChanged(list: MessageItem[]): boolean {
+  const newestId = list[list.length - 1]?.id
+  const currentNewestId = discussionMessages.value[discussionMessages.value.length - 1]?.id
+  if (newestId !== currentNewestId) return true
+  return list.length !== discussionMessages.value.length
+}
+
+/**
  * 轮询拉取讨论区新消息。
  *
  * 只在「会议未结束且未删除」时轮询——已结束的讨论区是只读存档，
@@ -206,7 +221,7 @@ async function pollDiscussion(): Promise<void> {
   const list = await conversationsApi.fetchMessages(convId, 200).catch(() => null)
   // 序号对不上说明用户已经切到别的会议了，丢弃
   if (request !== discussionRequest || !list) return
-  if (list.length === discussionMessages.value.length) return
+  if (!discussionChanged(list)) return
 
   discussionMessages.value = list
   // 消息在**弹窗里已经看到了**，所以同样要标记已读——
@@ -253,14 +268,26 @@ async function scrollDiscussionToBottom(): Promise<void> {
 const discussionPendingFile = ref<File | undefined>()
 const discussionUploadRef = ref<{ clearFiles: () => void } | undefined>()
 
+/**
+ * 已上传但还没发出去的附件 id（讨论区）。
+ *
+ * 上传与发消息是两段式，中间可能失败（403 只读、网络错误）。
+ * 记下已上传的 id，重试时直接复用，不重新上传——否则每次重试都往
+ * file 表塞一行没人引用的孤儿记录（评审意见 N3，与消息页同一套做法）。
+ */
+const discussionUploadedFileId = ref<string | undefined>()
+
 function handleDiscussionFileChange(uploadFile: { raw?: File }): void {
   discussionPendingFile.value = uploadFile.raw
+  // 换了新附件，之前那个已上传的 id 就不再适用了
+  discussionUploadedFileId.value = undefined
   // 清空内部列表：否则第二次选同一文件会被 limit 拦下
   discussionUploadRef.value?.clearFiles()
 }
 
 function handleDiscussionFileRemove(): void {
   discussionPendingFile.value = undefined
+  discussionUploadedFileId.value = undefined
 }
 
 async function sendDiscussionMessage(): Promise<void> {
@@ -269,11 +296,16 @@ async function sendDiscussionMessage(): Promise<void> {
   if (discussionReadOnly.value) return
   discussionSending.value = true
   try {
-    // 有附件时先传文件拿到 fileId，再带 fileId 发消息（两段式）
-    let fileId: string | undefined
-    if (discussionPendingFile.value) {
+    // 有附件时先传文件拿到 fileId，再带 fileId 发消息（两段式）。
+    //
+    // 上传成功但发消息失败时**保留 discussionUploadedFileId** 供重试：
+    // 若每次重试都重新上传，file 表里会堆一堆没人引用的孤儿行。
+    let fileId = discussionUploadedFileId.value
+    if (!fileId && discussionPendingFile.value) {
       const uploaded = await fileApi.uploadFile(discussionPendingFile.value)
       fileId = uploaded.id
+      // 先记下来：万一发消息失败，重试时直接复用这个已上传的附件
+      discussionUploadedFileId.value = uploaded.id
     }
     const message = await conversationsApi.sendMessage(
       discussionConversationId.value,
@@ -283,11 +315,12 @@ async function sendDiscussionMessage(): Promise<void> {
     discussionMessages.value.push(message)
     discussionDraft.value = ''
     discussionPendingFile.value = undefined
+    discussionUploadedFileId.value = undefined
     await scrollDiscussionToBottom()
   } catch {
     // 提示由拦截器统一处理。
-    // 注意：附件已上传但发消息失败时**保留** discussionPendingFile 供重试，
-    // 否则再点一次发送会重新上传一份，file 表里堆孤儿行。
+    // 失败时保留 discussionPendingFile / discussionUploadedFileId，
+    // 用户可以直接重试，不会重复上传。
   } finally {
     discussionSending.value = false
   }
@@ -562,8 +595,12 @@ onMounted(async () => {
 })
 
 onBeforeUnmount(() => {
-  // 组件卸载必须停掉定时器，否则路由切走后定时器还在拉数据
+  // 组件卸载必须停掉定时器，否则路由切走后在别的页面上还在拉讨论区消息。
   stopDiscussionPolling()
+  // 还要让**在途的**讨论区加载作废：加载途中离开会议页时，
+  // 响应回来会走完 loadDiscussion 的后半段（启动轮询），
+  // 于是轮询在别的页面上一直跑。handleDetailClosed 里已有同样写法。
+  discussionRequest += 1
 })
 </script>
 

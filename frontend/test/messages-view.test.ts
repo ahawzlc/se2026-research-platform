@@ -261,6 +261,94 @@ describe('会议讨论区在消息页的只读处理（PR #51 评审）', () => 
     // 类型标签渲染出来了，没有因为缺 key 而抛错
     expect(wrapper.find('.conv-line .el-tag').exists()).toBe(true)
   })
+
+  /**
+   * 评审意见 N2：消息页快速切换会话时，别的会话被误锁成只读。
+   *
+   * 实测：点开已结束的讨论区（只读查询还在路上），马上切到私信会话，
+   * 响应回来后私信输入框被禁用、挂着「会议已结束，讨论区只读」。
+   */
+  it('快速切换会话：过期的只读响应被丢弃，不误锁当前会话', async () => {
+    const privateConv = conversation({ id: '30', type: 'private', title: '与爱丽丝的会话' })
+    conversationsApi.fetchConversations.mockResolvedValue({
+      list: [meetingConv, privateConv],
+      total: 2
+    })
+
+    // 只读查询卡住，等一会儿才回来
+    let resolveReadOnly: ((value: unknown) => void) | undefined
+    conversationsApi.fetchMeetingDiscussionReadOnly.mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          resolveReadOnly = resolve
+        })
+    )
+
+    const wrapper = await mountView()
+
+    // 先点开已结束的会议讨论区
+    const meetingItem = wrapper.findAll('.conv-item')[0]
+    await meetingItem.trigger('click')
+    await flushPromises()
+
+    // 马上切到私信会话
+    const privateItem = wrapper.findAll('.conv-item')[1]
+    await privateItem.trigger('click')
+    await flushPromises()
+
+    // 这时候已结束的讨论区的只读响应才回来 —— 不能把私信锁成只读
+    resolveReadOnly?.({ readOnly: true, reason: '会议已结束，讨论区只读' })
+    await flushPromises()
+
+    expect(wrapper.text()).not.toContain('会议已结束，讨论区只读')
+    expect(wrapper.find('.msg-input textarea').attributes('disabled')).toBeUndefined()
+  })
+
+  /**
+   * 评审意见 N2 顺带提到：拉消息列表那一行有同样的问题
+   * （E-3 就有的老问题，但既然在改这个函数就一起加上）。
+   *
+   * 实测：私信会话下面会显示成会议讨论的消息。
+   */
+  it('快速切换会话：过期的消息列表被丢弃，不串台', async () => {
+    const privateConv = conversation({ id: '30', type: 'private', title: '与爱丽丝的会话' })
+    conversationsApi.fetchConversations.mockResolvedValue({
+      list: [meetingConv, privateConv],
+      total: 2
+    })
+
+    // 第一个会话的拉消息请求卡住
+    let resolveFirst: ((value: unknown) => void) | undefined
+    conversationsApi.fetchMessages.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          resolveFirst = resolve
+        })
+    )
+
+    const wrapper = await mountView()
+
+    const meetingItem = wrapper.findAll('.conv-item')[0]
+    await meetingItem.trigger('click')
+    await flushPromises()
+
+    // 切到私信会话，它的拉消息正常返回
+    conversationsApi.fetchMessages.mockResolvedValue([
+      message({ id: '777', content: '这是私信的内容' })
+    ])
+    const privateItem = wrapper.findAll('.conv-item')[1]
+    await privateItem.trigger('click')
+    await flushPromises()
+
+    expect(wrapper.text()).toContain('这是私信的内容')
+
+    // 现在第一个会话的响应才回来 —— 不能盖到私信会话下面
+    resolveFirst?.([message({ id: '888', content: '这是会议讨论的内容' })])
+    await flushPromises()
+
+    expect(wrapper.text()).toContain('这是私信的内容')
+    expect(wrapper.text()).not.toContain('这是会议讨论的内容')
+  })
 })
 
 // ---------------------------------------------------------------- 孤儿文件
