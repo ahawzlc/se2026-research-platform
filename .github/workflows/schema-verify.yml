@@ -59,6 +59,11 @@ jobs:
           check 24 "$(q "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema='se2026'")" "全库表数"
           check 39 "$(q "SELECT COUNT(*) FROM information_schema.referential_constraints WHERE constraint_schema='se2026'")" "外键总数"
           check 8  "$(q "SELECT COUNT(*) FROM se2026.community_tag WHERE deleted=0")" "标签字典种子"
+          # 缺陷 2 回归（20261130-02）：标签名必须是预置中文。中文被按 cp1252 二次编码
+          # 写库时（缺 SET NAMES utf8mb4），这条会直接失败
+          check "互联网+|挑战杯|数学建模|大创项目|蓝桥杯|软件工程|毕业设计|课程设计" \
+            "$(q "SELECT GROUP_CONCAT(name ORDER BY id SEPARATOR '|') FROM se2026.community_tag WHERE deleted=0")" \
+            "标签字典中文"
           check 1  "$(q "SELECT COUNT(*) FROM information_schema.columns WHERE table_schema='se2026' AND table_name='conversation' AND column_name='type' AND column_comment LIKE '%meeting%'")" "conversation.type 含 meeting"
           # 线③ 收尾：message 表新增 file_id（文件消息附件落点）
           check 1  "$(q "SELECT COUNT(*) FROM information_schema.columns WHERE table_schema='se2026' AND table_name='message' AND column_name='file_id'")" "message.file_id 列存在"
@@ -105,6 +110,11 @@ jobs:
           check 24 "$(q "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema='se2026'")" "全库表数"
           check 39 "$(q "SELECT COUNT(*) FROM information_schema.referential_constraints WHERE constraint_schema='se2026'")" "外键总数"
           check 8  "$(q "SELECT COUNT(*) FROM se2026.community_tag WHERE deleted=0")" "标签字典种子"
+          # 缺陷 2 回归（20261130-02）：标签名必须是预置中文。中文被按 cp1252 二次编码
+          # 写库时（缺 SET NAMES utf8mb4），这条会直接失败
+          check "互联网+|挑战杯|数学建模|大创项目|蓝桥杯|软件工程|毕业设计|课程设计" \
+            "$(q "SELECT GROUP_CONCAT(name ORDER BY id SEPARATOR '|') FROM se2026.community_tag WHERE deleted=0")" \
+            "标签字典中文"
           check 1  "$(q "SELECT COUNT(*) FROM information_schema.columns WHERE table_schema='se2026' AND table_name='conversation' AND column_name='type' AND column_comment LIKE '%meeting%'")" "conversation.type 含 meeting"
           # 线③ 收尾：message 表新增 file_id（文件消息附件落点）
           check 1  "$(q "SELECT COUNT(*) FROM information_schema.columns WHERE table_schema='se2026' AND table_name='message' AND column_name='file_id'")" "message.file_id 列存在"

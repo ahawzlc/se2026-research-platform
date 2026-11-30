@@ -11,7 +11,12 @@
 #   - conversation.type 仅改列注释（值域新增 meeting，供 F-1 会议讨论区使用），不动数据行；
 #     若线上该列定义与本脚本的 MODIFY 陈述不一致，先 SHOW COLUMNS 核对再套用；
 #   - 新增外键 10 个，全库外键总数 28 → 38（口径见 docs/02 外键约束一节）。
+#   - 第三节的标签种子含中文，必须显式 SET NAMES utf8mb4：客户端默认字符集若是
+#     cp1252/latin1，中文会被二次编码写进库（2026-11-30 线上事故，修复脚本见
+#     migrations/20261130-02-fix-community-tag-encoding.sql）。
 # ==============================================================================
+
+SET NAMES utf8mb4;
 
 # 第一节：DDL（6 张表，与 01-schema.sql 第六节一致）
 CREATE TABLE IF NOT EXISTS `community_tag` (
