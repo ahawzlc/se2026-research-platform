@@ -27,6 +27,7 @@ set -euo pipefail
 APP_DIR="${APP_DIR:-/opt/se2026}"
 ENV_FILE="${ENV_FILE:-$APP_DIR/deploy/.env.prod}"
 BASE_URL="${BASE_URL:-http://127.0.0.1:80}"
+BASE_URL="${BASE_URL%/}"   # 去掉误配的尾部斜杠，避免拼出 // 双斜杠
 CONTAINERS="${CONTAINERS:-se2026-mysql se2026-backend se2026-web}"
 FAIL_THRESHOLD="${FAIL_THRESHOLD:-2}"
 DISK_PATH="${DISK_PATH:-/}"
