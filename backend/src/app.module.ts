@@ -22,6 +22,7 @@ import { FriendsModule } from './friends/friends.module';
 import { RateLimitModule } from './common/rate-limit.module';
 import { CommunityModule } from './community/community.module';
 import { RealtimeModule } from './realtime/realtime.module';
+import { ApprovalsModule } from './approvals/approvals.module';
 
 @Module({
   imports: [
@@ -49,6 +50,7 @@ import { RealtimeModule } from './realtime/realtime.module';
     // 限流能力全局可用（好友申请防骚扰用，见 RateLimitModule 注释）
     RateLimitModule,
     CommunityModule,
+    ApprovalsModule,
   ],
   controllers: [HealthController],
   providers: [
