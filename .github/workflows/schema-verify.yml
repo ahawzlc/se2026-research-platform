@@ -1,11 +1,13 @@
 # ==============================================================================
 # 真库回放校验（卡 G-0 起常驻）：MySQL 8 容器里重放建库脚本，断言表/外键/种子
 # ------------------------------------------------------------------------------
-# 两条路径都要过：
+# 四步都要过：
 #   A 全新安装：01-schema.sql 直接重放（模拟数据卷为空的首启）；
 #   B 存量升级：基线分支的 init SQL 建出旧库，再依序回放 migrations/*.sql
 #     （模拟线上库升级；用 -f 跳过「已迁移过」的重复约束报错——那是 20261103-01
-#       头注释里约定的一次性脚本特性，非真错误）。
+#       头注释里约定的一次性脚本特性，非真错误）；
+#   C 迁移幂等：全部迁移带 -f 再回放一遍，不炸、数据不翻倍、结构不变；
+#   D 乱码还原：真造一次乱码再跑修复脚本，验证能把二次编码的中文还原。
 # 触发：deploy/mysql/**、schema.prisma 或本文件变动的 PR。
 # ==============================================================================
 
@@ -56,8 +58,8 @@ jobs:
           check() { # 期望值 实际值 说明
             [ "$2" = "$1" ] || { echo "::error::$3 期望 $1 实际 $2"; exit 1; }
           }
-          check 24 "$(q "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema='se2026'")" "全库表数"
-          check 39 "$(q "SELECT COUNT(*) FROM information_schema.referential_constraints WHERE constraint_schema='se2026'")" "外键总数"
+          check 25 "$(q "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema='se2026'")" "全库表数"
+          check 44 "$(q "SELECT COUNT(*) FROM information_schema.referential_constraints WHERE constraint_schema='se2026'")" "外键总数"
           check 8  "$(q "SELECT COUNT(*) FROM se2026.community_tag WHERE deleted=0")" "标签字典种子"
           # 缺陷 2 回归（20261130-02）：标签名必须是预置中文。中文被按 cp1252 二次编码
           # 写库时（缺 SET NAMES utf8mb4），这条会直接失败
@@ -89,6 +91,34 @@ jobs:
           check "email public_uid bio profile_visibility created_at" \
             "$(q "SELECT GROUP_CONCAT(column_name ORDER BY ordinal_position SEPARATOR ' ') FROM information_schema.columns WHERE table_schema='se2026' AND table_name='user' AND column_name IN ('email','public_uid','bio','profile_visibility','created_at')")" \
             "user 表列顺序"
+          # 线② 卡 A-1（2026-12-03）：approval 表——14 列、5 个索引（含主键）、3 个外键，status 默认 pending
+          check 14 "$(q "SELECT COUNT(*) FROM information_schema.columns WHERE table_schema='se2026' AND table_name='approval'")" "approval 表总列数"
+          check 5  "$(q "SELECT COUNT(DISTINCT index_name) FROM information_schema.statistics WHERE table_schema='se2026' AND table_name='approval'")" "approval 表索引个数"
+          check 3  "$(q "SELECT COUNT(*) FROM information_schema.referential_constraints WHERE constraint_schema='se2026' AND table_name='approval'")" "approval 表外键个数"
+          check "pending" "$(q "SELECT column_default FROM information_schema.columns WHERE table_schema='se2026' AND table_name='approval' AND column_name='status'")" "approval.status 默认 pending"
+          # project / achievement 的审批状态列：非空、默认 none（存量与未提交审批的新对象行为不变）
+          check 2 "$(q "SELECT COUNT(*) FROM information_schema.columns WHERE table_schema='se2026' AND table_name IN ('project','achievement') AND column_name='approval_status' AND column_default='none' AND is_nullable='NO'")" "approval_status 列（非空、默认 none）"
+          # 列顺序（迁移脚本用 AFTER 保证与全新安装同构）
+          check "status approval_status start_date" \
+            "$(q "SELECT GROUP_CONCAT(column_name ORDER BY ordinal_position SEPARATOR ' ') FROM information_schema.columns WHERE table_schema='se2026' AND table_name='project' AND column_name IN ('status','approval_status','start_date')")" \
+            "project 表列顺序"
+          check "file_id approval_status created_at" \
+            "$(q "SELECT GROUP_CONCAT(column_name ORDER BY ordinal_position SEPARATOR ' ') FROM information_schema.columns WHERE table_schema='se2026' AND table_name='achievement' AND column_name IN ('file_id','approval_status','created_at')")" \
+            "achievement 表列顺序"
+          # 线③ 卡 M-1+ 的纪要列随卡 A-1 冻结并入：meeting 加 7 列、2 个索引、2 个外键
+          check 7 "$(q "SELECT COUNT(*) FROM information_schema.columns WHERE table_schema='se2026' AND table_name='meeting' AND column_name LIKE 'minutes%'")" "meeting 纪要列数"
+          check 4 "$(q "SELECT COUNT(DISTINCT index_name) FROM information_schema.statistics WHERE table_schema='se2026' AND table_name='meeting'")" "meeting 表索引个数"
+          check 3 "$(q "SELECT COUNT(*) FROM information_schema.referential_constraints WHERE constraint_schema='se2026' AND table_name='meeting'")" "meeting 表外键个数（原有 1 + 新增 2）"
+          check "content minutes minutes_status minutes_source minutes_error minutes_file_id minutes_updated_by minutes_updated_at created_at" \
+            "$(q "SELECT GROUP_CONCAT(column_name ORDER BY ordinal_position SEPARATOR ' ') FROM information_schema.columns WHERE table_schema='se2026' AND table_name='meeting' AND column_name IN ('content','minutes','minutes_status','minutes_source','minutes_error','minutes_file_id','minutes_updated_by','minutes_updated_at','created_at')")" \
+            "meeting 表列顺序"
+          # 线③ 卡 C-2 预留：message.refs JSON 列，排在 ref_id 之后
+          check 1 "$(q "SELECT COUNT(*) FROM information_schema.columns WHERE table_schema='se2026' AND table_name='message' AND column_name='refs' AND data_type='json'")" "message.refs JSON 列存在"
+          check "ref_type ref_id refs created_at" \
+            "$(q "SELECT GROUP_CONCAT(column_name ORDER BY ordinal_position SEPARATOR ' ') FROM information_schema.columns WHERE table_schema='se2026' AND table_name='message' AND column_name IN ('ref_type','ref_id','refs','created_at')")" \
+            "message 表列顺序"
+          # notification.type 的注释新增三类审批通知（迁移脚本用 MODIFY COLUMN 同步）
+          check 1 "$(q "SELECT COUNT(*) FROM information_schema.columns WHERE table_schema='se2026' AND table_name='notification' AND column_name='type' AND column_comment LIKE '%approval_submitted%'")" "notification.type 注释含审批通知"
           echo "PATH_A_OK 全新安装路径通过"
 
       - name: 路径B 存量升级——基线 init SQL + 依序回放 migrations
@@ -107,8 +137,8 @@ jobs:
         run: |
           q() { mysql -h127.0.0.1 -uroot -N -e "$1"; }
           check() { [ "$2" = "$1" ] || { echo "::error::$3 期望 $1 实际 $2"; exit 1; }; }
-          check 24 "$(q "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema='se2026'")" "全库表数"
-          check 39 "$(q "SELECT COUNT(*) FROM information_schema.referential_constraints WHERE constraint_schema='se2026'")" "外键总数"
+          check 25 "$(q "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema='se2026'")" "全库表数"
+          check 44 "$(q "SELECT COUNT(*) FROM information_schema.referential_constraints WHERE constraint_schema='se2026'")" "外键总数"
           check 8  "$(q "SELECT COUNT(*) FROM se2026.community_tag WHERE deleted=0")" "标签字典种子"
           # 缺陷 2 回归（20261130-02）：标签名必须是预置中文。中文被按 cp1252 二次编码
           # 写库时（缺 SET NAMES utf8mb4），这条会直接失败
@@ -139,6 +169,34 @@ jobs:
           check "email public_uid bio profile_visibility created_at" \
             "$(q "SELECT GROUP_CONCAT(column_name ORDER BY ordinal_position SEPARATOR ' ') FROM information_schema.columns WHERE table_schema='se2026' AND table_name='user' AND column_name IN ('email','public_uid','bio','profile_visibility','created_at')")" \
             "user 表列顺序"
+          # 线② 卡 A-1（2026-12-03）：approval 表——14 列、5 个索引（含主键）、3 个外键，status 默认 pending
+          check 14 "$(q "SELECT COUNT(*) FROM information_schema.columns WHERE table_schema='se2026' AND table_name='approval'")" "approval 表总列数"
+          check 5  "$(q "SELECT COUNT(DISTINCT index_name) FROM information_schema.statistics WHERE table_schema='se2026' AND table_name='approval'")" "approval 表索引个数"
+          check 3  "$(q "SELECT COUNT(*) FROM information_schema.referential_constraints WHERE constraint_schema='se2026' AND table_name='approval'")" "approval 表外键个数"
+          check "pending" "$(q "SELECT column_default FROM information_schema.columns WHERE table_schema='se2026' AND table_name='approval' AND column_name='status'")" "approval.status 默认 pending"
+          # project / achievement 的审批状态列：非空、默认 none（存量与未提交审批的新对象行为不变）
+          check 2 "$(q "SELECT COUNT(*) FROM information_schema.columns WHERE table_schema='se2026' AND table_name IN ('project','achievement') AND column_name='approval_status' AND column_default='none' AND is_nullable='NO'")" "approval_status 列（非空、默认 none）"
+          # 列顺序（迁移脚本用 AFTER 保证与全新安装同构）
+          check "status approval_status start_date" \
+            "$(q "SELECT GROUP_CONCAT(column_name ORDER BY ordinal_position SEPARATOR ' ') FROM information_schema.columns WHERE table_schema='se2026' AND table_name='project' AND column_name IN ('status','approval_status','start_date')")" \
+            "project 表列顺序"
+          check "file_id approval_status created_at" \
+            "$(q "SELECT GROUP_CONCAT(column_name ORDER BY ordinal_position SEPARATOR ' ') FROM information_schema.columns WHERE table_schema='se2026' AND table_name='achievement' AND column_name IN ('file_id','approval_status','created_at')")" \
+            "achievement 表列顺序"
+          # 线③ 卡 M-1+ 的纪要列随卡 A-1 冻结并入：meeting 加 7 列、2 个索引、2 个外键
+          check 7 "$(q "SELECT COUNT(*) FROM information_schema.columns WHERE table_schema='se2026' AND table_name='meeting' AND column_name LIKE 'minutes%'")" "meeting 纪要列数"
+          check 4 "$(q "SELECT COUNT(DISTINCT index_name) FROM information_schema.statistics WHERE table_schema='se2026' AND table_name='meeting'")" "meeting 表索引个数"
+          check 3 "$(q "SELECT COUNT(*) FROM information_schema.referential_constraints WHERE constraint_schema='se2026' AND table_name='meeting'")" "meeting 表外键个数（原有 1 + 新增 2）"
+          check "content minutes minutes_status minutes_source minutes_error minutes_file_id minutes_updated_by minutes_updated_at created_at" \
+            "$(q "SELECT GROUP_CONCAT(column_name ORDER BY ordinal_position SEPARATOR ' ') FROM information_schema.columns WHERE table_schema='se2026' AND table_name='meeting' AND column_name IN ('content','minutes','minutes_status','minutes_source','minutes_error','minutes_file_id','minutes_updated_by','minutes_updated_at','created_at')")" \
+            "meeting 表列顺序"
+          # 线③ 卡 C-2 预留：message.refs JSON 列，排在 ref_id 之后
+          check 1 "$(q "SELECT COUNT(*) FROM information_schema.columns WHERE table_schema='se2026' AND table_name='message' AND column_name='refs' AND data_type='json'")" "message.refs JSON 列存在"
+          check "ref_type ref_id refs created_at" \
+            "$(q "SELECT GROUP_CONCAT(column_name ORDER BY ordinal_position SEPARATOR ' ') FROM information_schema.columns WHERE table_schema='se2026' AND table_name='message' AND column_name IN ('ref_type','ref_id','refs','created_at')")" \
+            "message 表列顺序"
+          # notification.type 的注释新增三类审批通知（迁移脚本用 MODIFY COLUMN 同步）
+          check 1 "$(q "SELECT COUNT(*) FROM information_schema.columns WHERE table_schema='se2026' AND table_name='notification' AND column_name='type' AND column_comment LIKE '%approval_submitted%'")" "notification.type 注释含审批通知"
           echo "PATH_B_OK 存量升级路径通过"
 
       - name: 断言C——迁移幂等（重复回放不炸、数据不翻倍）
@@ -147,6 +205,15 @@ jobs:
           q() { mysql -h127.0.0.1 -uroot -N -e "$1"; }
           [ "$(q "SELECT COUNT(*) FROM se2026.community_tag WHERE deleted=0")" = 8 ] \
             || { echo "::error::迁移重复执行后标签种子翻倍"; exit 1; }
+          # 卡 A-1：重复回放后结构不变——ADD COLUMN / KEY / CONSTRAINT 已被 -f 跳过，没有多出列或外键
+          [ "$(q "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema='se2026'")" = 25 ] \
+            || { echo "::error::迁移重复执行后表数变化"; exit 1; }
+          [ "$(q "SELECT COUNT(*) FROM information_schema.referential_constraints WHERE constraint_schema='se2026'")" = 44 ] \
+            || { echo "::error::迁移重复执行后外键数变化"; exit 1; }
+          [ "$(q "SELECT COUNT(*) FROM information_schema.columns WHERE table_schema='se2026' AND table_name='meeting'")" = 16 ] \
+            || { echo "::error::迁移重复执行后 meeting 列数变化"; exit 1; }
+          [ "$(q "SELECT COUNT(*) FROM information_schema.columns WHERE table_schema='se2026' AND table_name='approval'")" = 14 ] \
+            || { echo "::error::迁移重复执行后 approval 列数变化"; exit 1; }
           echo "PATH_C_OK 幂等通过"
 
       # 前两条路径的基线标签本就是正确中文，只能证明修复脚本无害。
