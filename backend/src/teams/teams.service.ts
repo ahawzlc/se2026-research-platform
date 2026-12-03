@@ -8,6 +8,7 @@ import { isUniqueViolation } from '../common/prisma-errors';
 import type { CreateTeamDto } from './dto/create-team.dto';
 import type { JoinTeamDto } from './dto/join-team.dto';
 import type { UpdateMemberRoleDto } from './dto/update-member-role.dto';
+import type { TransferOwnerDto } from './dto/transfer-owner.dto';
 import type { ListMembersQueryDto } from './dto/list-members.query';
 
 /** 邀请码字母表：大写字母 + 数字，去掉易混淆的 I / L / O / 0 / 1 */
@@ -44,6 +45,18 @@ export interface TeamMemberItem {
   email: string;
   role: string;
   joinedAt: string;
+}
+
+/** 退出课题组返回 */
+export interface LeaveTeamResult {
+  left: true;
+  /** 仅剩组长本人退出时自动解散课题组，此字段为 true */
+  dissolved: boolean;
+}
+
+interface LockedTeam {
+  id: bigint;
+  ownerId: bigint;
 }
 
 /**
@@ -283,7 +296,195 @@ export class TeamsService {
     return this.toMemberItem(updated);
   }
 
+  /**
+   * 退出课题组（Issue #77）。
+   *
+   * - 普通成员/管理员：直接软删本人 team_member，历史任务/成果/参与度数据保留；
+   * - 组长且组内还有其他有效成员：抛 409，要求先转让组长；
+   * - 组长且组内仅剩自己一人：同一事务软删本人成员行与课题组（退出并解散），旧邀请码失效。
+   * 事务内锁定 team 行，避免并发转让/解散/退出导致无组长状态。
+   */
+  async leaveTeam(
+    teamIdParam: string,
+    userId: string,
+  ): Promise<LeaveTeamResult> {
+    const teamId = this.parseId(teamIdParam);
+    if (!teamId) {
+      throw BizException.notFound('课题组不存在');
+    }
+
+    const memberUserId = BigInt(userId);
+    return this.prisma.$transaction(async (tx) => {
+      await this.lockTeam(tx, teamId);
+
+      const membership = await tx.teamMember.findFirst({
+        where: { teamId, userId: memberUserId, deleted: 0 },
+      });
+      if (!membership) {
+        throw BizException.forbidden('不是该课题组的成员，无权访问');
+      }
+
+      if (membership.role === 'owner') {
+        const otherCount = await tx.teamMember.count({
+          where: {
+            teamId,
+            deleted: 0,
+            userId: { not: memberUserId },
+          },
+        });
+        if (otherCount > 0) {
+          throw BizException.conflict('组长退出前请先将组长转让给其他成员');
+        }
+        await tx.teamMember.update({
+          where: { id: membership.id },
+          data: { deleted: 1 },
+        });
+        await tx.team.update({
+          where: { id: teamId },
+          data: { deleted: 1 },
+        });
+        return { left: true as const, dissolved: true };
+      }
+
+      await tx.teamMember.update({
+        where: { id: membership.id },
+        data: { deleted: 1 },
+      });
+      return { left: true as const, dissolved: false };
+    });
+  }
+
+  /**
+   * 转让组长身份（Issue #77）：仅当前组长可操作。
+   * 同一事务内更新 team.ownerId、将目标设为 owner、原组长降为 admin。
+   */
+  async transferOwner(
+    teamIdParam: string,
+    operatorId: string,
+    dto: TransferOwnerDto,
+  ): Promise<TeamMemberItem> {
+    const teamId = this.parseId(teamIdParam);
+    if (!teamId) {
+      throw BizException.notFound('课题组不存在');
+    }
+    const targetUserId = this.parseId(dto.newOwnerUserId);
+    if (!targetUserId) {
+      throw BizException.param('新组长用户 ID 必须为正整数字符串');
+    }
+
+    const operatorUserId = BigInt(operatorId);
+    return this.prisma.$transaction(async (tx) => {
+      await this.lockTeam(tx, teamId);
+
+      const operator = await tx.teamMember.findFirst({
+        where: { teamId, userId: operatorUserId, deleted: 0 },
+      });
+      if (!operator) {
+        throw BizException.forbidden('不是该课题组的成员，无权访问');
+      }
+      if (operator.role !== 'owner') {
+        throw BizException.forbidden('仅组长可转让组长身份');
+      }
+      if (targetUserId === operatorUserId) {
+        throw BizException.param('不能将组长转让给自己');
+      }
+
+      const target = await tx.teamMember.findFirst({
+        where: { teamId, userId: targetUserId, deleted: 0 },
+        include: { user: true },
+      });
+      if (!target) {
+        throw BizException.notFound('目标用户不是课题组成员');
+      }
+
+      await tx.team.update({
+        where: { id: teamId },
+        data: { ownerId: targetUserId },
+      });
+      await tx.teamMember.update({
+        where: { id: operator.id },
+        data: { role: 'admin' },
+      });
+      await tx.teamMember.update({
+        where: { id: target.id },
+        data: { role: 'owner' },
+      });
+
+      return this.toMemberItem({ ...target, role: 'owner' });
+    });
+  }
+
+  /**
+   * 移除课题组成员（Issue #77）：仅组长可操作，不可移除自己或组长。
+   */
+  async removeMember(
+    teamIdParam: string,
+    operatorId: string,
+    targetUserIdParam: string,
+  ): Promise<{ removed: true }> {
+    const teamId = this.parseId(teamIdParam);
+    if (!teamId) {
+      throw BizException.notFound('课题组不存在');
+    }
+
+    const operatorUserId = BigInt(operatorId);
+    return this.prisma.$transaction(async (tx) => {
+      await this.lockTeam(tx, teamId);
+
+      const operator = await tx.teamMember.findFirst({
+        where: { teamId, userId: operatorUserId, deleted: 0 },
+      });
+      if (!operator) {
+        throw BizException.forbidden('不是该课题组的成员，无权访问');
+      }
+      if (operator.role !== 'owner') {
+        throw BizException.forbidden('仅组长可移除成员');
+      }
+
+      const targetUserId = this.parseId(targetUserIdParam);
+      if (!targetUserId) {
+        throw BizException.notFound('该用户不是课题组成员');
+      }
+      if (targetUserId === operatorUserId) {
+        throw BizException.param('不能移除自己，请使用退出课题组');
+      }
+
+      const target = await tx.teamMember.findFirst({
+        where: { teamId, userId: targetUserId, deleted: 0 },
+      });
+      if (!target) {
+        throw BizException.notFound('该用户不是课题组成员');
+      }
+      if (target.role === 'owner') {
+        throw BizException.param('不能移除组长');
+      }
+
+      await tx.teamMember.update({
+        where: { id: target.id },
+        data: { deleted: 1 },
+      });
+      return { removed: true as const };
+    });
+  }
+
   // ---------------------------------------------------------------- 内部
+
+  /** 事务内锁定有效课题组行（SELECT ... FOR UPDATE），不存在或已删抛 404 */
+  private async lockTeam(
+    tx: Prisma.TransactionClient,
+    teamId: bigint,
+  ): Promise<LockedTeam> {
+    const [row] = await tx.$queryRaw<LockedTeam[]>`
+      SELECT id, owner_id AS ownerId
+      FROM team
+      WHERE id = ${teamId} AND deleted = 0
+      FOR UPDATE
+    `;
+    if (!row) {
+      throw BizException.notFound('课题组不存在');
+    }
+    return row;
+  }
 
   /** 生成 8 位无混淆字符的随机邀请码 */
   private generateInviteCode(): string {

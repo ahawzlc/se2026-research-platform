@@ -35,6 +35,12 @@ export interface TeamMemberItem {
 /** 可分配角色；owner 不通过接口修改 */
 export type AssignableRole = 'admin' | 'member'
 
+/** 退出课题组返回（仅剩组长一人时自动解散，dissolved 为 true） */
+export interface LeaveTeamResult {
+  left: boolean
+  dissolved: boolean
+}
+
 /** 创建课题组 */
 export function createTeam(payload: { name: string; description?: string }) {
   return http.post<CreatedTeam>('/api/v1/teams', payload)
@@ -60,4 +66,19 @@ export function fetchTeamMembers(teamId: string, query?: PageQuery) {
 /** 修改成员角色（仅组长） */
 export function updateMemberRole(teamId: string, userId: string, role: AssignableRole) {
   return http.put<TeamMemberItem>(`/api/v1/teams/${teamId}/members/${userId}/role`, { role })
+}
+
+/** 退出课题组（组长多人需先转让；仅剩组长本人时退出并解散） */
+export function leaveTeam(teamId: string) {
+  return http.post<LeaveTeamResult>(`/api/v1/teams/${teamId}/leave`)
+}
+
+/** 转让组长身份（仅组长；原组长降为管理员） */
+export function transferTeamOwner(teamId: string, newOwnerUserId: string) {
+  return http.put<TeamMemberItem>(`/api/v1/teams/${teamId}/owner`, { newOwnerUserId })
+}
+
+/** 移除课题组成员（仅组长） */
+export function removeTeamMember(teamId: string, userId: string) {
+  return http.delete<{ removed: boolean }>(`/api/v1/teams/${teamId}/members/${userId}`)
 }
