@@ -8,7 +8,7 @@ const router = useRouter()
   <div class="not-found">
     <p class="nf-code">404</p>
     <p class="nf-text">页面不存在或已被移除</p>
-    <el-button type="primary" @click="router.replace('/dashboard')">返回工作台</el-button>
+    <el-button type="primary" @click="router.replace('/overview')">返回首页</el-button>
   </div>
 </template>
 
