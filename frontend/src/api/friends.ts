@@ -27,9 +27,15 @@ export interface UserProfile {
   nickname: string
   avatar: string
   publicUid: string
-  bio: string
-  profileVisibility: ProfileVisibility
-  createdAt: string
+  /**
+   * 简介 / 注册时间 / 可见范围。
+   *
+   * **只有本人、好友、同课题组的查看者能拿到**（Issue #79）：
+   * 无关登录用户（含按自增 id 枚举）只返回基础身份字段，这几个是 undefined。
+   */
+  bio?: string
+  profileVisibility?: ProfileVisibility
+  createdAt?: string
   relation: UserRelation
   isSelf: boolean
 }
