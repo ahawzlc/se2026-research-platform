@@ -53,7 +53,7 @@ export interface ApprovalItem {
   note: string;
   /** 审批意见（驳回时即驳回理由）；未处理为空串 */
   comment: string;
-  /** 当前用户能否处理：是指定审批人、此刻仍是组长或管理员、且尚未处理 */
+  /** 当前用户能否处理：不是申请人、是指定审批人或课题组组长、此刻仍是组长或管理员、且尚未处理 */
   canDecide: boolean;
   createdAt: string;
   /** 未处理为空串 */
@@ -283,6 +283,33 @@ function isApproverRole(role: string | undefined): boolean {
   );
 }
 
+/** 判断「谁能批」要用到的审批单字段 */
+interface DecisionAuthority {
+  status: string;
+  applicantId: bigint;
+  approverId: bigint;
+}
+
+/**
+ * 某人此刻能否处理这张审批单。审批权限的唯一定义，审批与 canDecide 都走这里：
+ *   - 不是申请人本人（组长也不能批自己提交的单，否则「审批人不能是本人」会被组长身份绕过）；
+ *   - 是指定审批人，**或课题组组长本人**——组长兜底是为了不留死局：
+ *     审批人提交后被降级或退出课题组后，这张单仍然有人能处理；
+ *   - 此刻仍是组长或管理员（被降级的指定审批人不能再批）；
+ *   - 尚未处理。
+ */
+function canDecide(
+  approval: DecisionAuthority,
+  viewer: bigint,
+  role: string | undefined,
+): boolean {
+  if (approval.status !== 'pending' || approval.applicantId === viewer) {
+    return false;
+  }
+  const addressed = approval.approverId === viewer || role === 'owner';
+  return addressed && isApproverRole(role);
+}
+
 /**
  * 审批服务（线②，卡 A-1）。
  *
@@ -295,7 +322,7 @@ function isApproverRole(role: string | undefined): boolean {
  *       审批 = 把审批单从 pending 改成结论（改不到就是已被处理，409）——防双批；
  *   - 权限全部回查 team_member，不信 JWT roles（红线 9）：
  *       提交——申请人须为对象所属课题组的有效成员；
- *       审批——须是该单的指定审批人，且此刻仍是组长或管理员；
+ *       审批——须是该单的指定审批人或课题组组长，且此刻仍是组长或管理员；不能批自己提交的单；
  *       查看与审批单有关的任何信息——须是该单所属课题组的有效成员，否则 404（不泄露存在性）；
  *   - 通知经 NotificationsService.pushInTransaction 写入，与业务写入同成同败；审批本身不写埋点。
  */
@@ -411,11 +438,7 @@ export class ApprovalsService {
       row.refId,
     );
     const viewerId = BigInt(userId);
-    return this.toItem(
-      row,
-      ref,
-      row.approverId === viewerId && isApproverRole(role),
-    );
+    return this.toItem(row, ref, canDecide(row, viewerId, role));
   }
 
   /** 审批：通过（意见选填）或驳回（理由必填），结论落回被审批对象并通知申请人 */
@@ -432,11 +455,16 @@ export class ApprovalsService {
     const target = TARGETS[approval.type as ApprovalType];
     const comment = dto.comment ?? '';
 
-    // 权限先于状态：不是审批人的人无论这张单处理没处理都只会得到 403
-    if (approval.approverId !== operatorId) {
-      throw BizException.forbidden('仅指定的审批人可处理该审批');
+    // 权限先于状态：无权处理的人无论这张单处理没处理都只会得到 403。
+    // 判断顺序与 canDecide 一致，只是把原因拆成三句话说清楚
+    if (approval.applicantId === operatorId) {
+      throw BizException.forbidden('不能审批自己提交的申请');
     }
-    // 提交之后被降级为普通成员的审批人不能再批：以此刻的 role 为准
+    // 指定审批人，或课题组组长本人（组长兜底：审批人被降级或退组后单子仍有人能处理）
+    if (approval.approverId !== operatorId && role !== 'owner') {
+      throw BizException.forbidden('仅指定的审批人或课题组组长可处理该审批');
+    }
+    // 以此刻的 role 为准：提交之后被降级为普通成员的审批人不能再批
     if (!isApproverRole(role)) {
       throw BizException.forbidden('审批人需为课题组的组长或管理员');
     }
@@ -623,28 +651,19 @@ export class ApprovalsService {
         refs.set(`${type}:${item.id.toString()}`, item);
       }
     }
-    // canDecide 只对「指定给我且仍未处理」的单有意义：一次读出我在这些课题组的角色
-    const teamIds = [
-      ...new Set(
-        rows
-          .filter((row) => row.approverId === viewer)
-          .map((row) => row.teamId),
-      ),
-    ];
-    const memberships =
-      teamIds.length === 0
-        ? []
-        : await this.prisma.teamMember.findMany({
-            where: { userId: viewer, teamId: { in: teamIds }, deleted: 0 },
-            select: { teamId: true, role: true },
-          });
+    // canDecide 取决于查看者在各课题组的角色（指定审批人，或组长兜底）：一次读出，避免逐条查询
+    const teamIds = [...new Set(rows.map((row) => row.teamId))];
+    const memberships = await this.prisma.teamMember.findMany({
+      where: { userId: viewer, teamId: { in: teamIds }, deleted: 0 },
+      select: { teamId: true, role: true },
+    });
     const roles = new Map(memberships.map((item) => [item.teamId, item.role]));
 
     return rows.map((row) =>
       this.toItem(
         row,
         refs.get(`${row.type}:${row.refId.toString()}`) ?? null,
-        row.approverId === viewer && isApproverRole(roles.get(row.teamId)),
+        canDecide(row, viewer, roles.get(row.teamId)),
       ),
     );
   }
@@ -652,7 +671,7 @@ export class ApprovalsService {
   private toItem(
     row: ApprovalRow,
     ref: ApprovalRefRow | null,
-    viewerIsEligibleApprover: boolean,
+    canViewerDecide: boolean,
   ): ApprovalItem {
     return {
       id: toIdString(row.id),
@@ -678,7 +697,7 @@ export class ApprovalsService {
       },
       note: row.note,
       comment: row.comment,
-      canDecide: row.status === 'pending' && viewerIsEligibleApprover,
+      canDecide: canViewerDecide,
       createdAt: formatDateTime(row.createdAt),
       decidedAt: formatDateTime(row.decidedAt),
     };

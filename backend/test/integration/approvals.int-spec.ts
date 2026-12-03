@@ -609,18 +609,22 @@ maybe('审批中心真库集成（线②）', () => {
     }
     await api(loner.token).get(`/approvals/${approval.id}`).expect(404);
 
-    // 本组普通成员（不是这张单的指定审批人）：403
-    const notApprover = await decide(member, approval.id, 'approved').expect(
+    // 申请人本人试图批自己提交的单 → 403
+    const selfDecide = await decide(member, approval.id, 'approved').expect(
       403,
     );
-    expect(envelope<null>(notApprover).message).toBe(
-      '仅指定的审批人可处理该审批',
-    );
+    expect(envelope<null>(selfDecide).message).toBe('不能审批自己提交的申请');
+    // 本组另一普通成员（不是指定审批人也不是组长）→ 403
     const otherMember = await decide(member2, approval.id, 'approved').expect(
       403,
     );
     expect(envelope<null>(otherMember).message).toBe(
-      '仅指定的审批人可处理该审批',
+      '仅指定的审批人或课题组组长可处理该审批',
+    );
+    // 本组管理员但不是这张单的指定审批人（审批人是 owner）→ 403
+    const otherAdmin = await decide(admin, approval.id, 'approved').expect(403);
+    expect(envelope<null>(otherAdmin).message).toBe(
+      '仅指定的审批人或课题组组长可处理该审批',
     );
     // 本组成员可以看详情，但不能批
     expect(
@@ -674,6 +678,58 @@ maybe('审批中心真库集成（线②）', () => {
       ).data,
     ).toMatchObject({ canDecide: true });
     await decide(admin, toAdmin.id, 'approved').expect(200);
+
+    // 组长兜底：指定审批人（admin）被降级后，组长可以代为兜底审批，避免单子卡死
+    const fallbackProject = await createProject(member, `IT组长兜底_${RUN}`);
+    const fallback = await submit(member, {
+      type: 'project_founding',
+      refId: fallbackProject,
+      approverId: admin.userId,
+    });
+    await api(owner.token)
+      .put(`/teams/${teamA.id}/members/${admin.userId}/role`, {
+        role: 'member',
+      })
+      .expect(200);
+    try {
+      expect(
+        envelope<ApprovalItem>(
+          await api(owner.token).get(`/approvals/${fallback.id}`).expect(200),
+        ).data,
+      ).toMatchObject({ id: fallback.id, canDecide: true });
+      const res = await decide(
+        owner,
+        fallback.id,
+        'approved',
+        '组长兜底',
+      ).expect(200);
+      expect(envelope<ApprovalItem>(res).data).toMatchObject({
+        status: 'approved',
+        comment: '组长兜底',
+      });
+      expect(await noticesTo(member, fallback.id)).toHaveLength(1);
+    } finally {
+      await api(owner.token)
+        .put(`/teams/${teamA.id}/members/${admin.userId}/role`, {
+          role: 'admin',
+        })
+        .expect(200);
+    }
+
+    // 硬约束：组长自己提交的单（指定 admin 审批），组长本人也不能自批
+    const ownProject = await createProject(owner, `IT组长自批_${RUN}`);
+    const ownApproval = await submit(owner, {
+      type: 'project_founding',
+      refId: ownProject,
+      approverId: admin.userId,
+    });
+    expect(
+      envelope<ApprovalItem>(
+        await api(owner.token).get(`/approvals/${ownApproval.id}`).expect(200),
+      ).data,
+    ).toMatchObject({ id: ownApproval.id, canDecide: false });
+    const ownSelf = await decide(owner, ownApproval.id, 'approved').expect(403);
+    expect(envelope<null>(ownSelf).message).toBe('不能审批自己提交的申请');
   });
 
   it('审批人资格：本人 / 普通成员 / 他组成员都不能当审批人（400），对象不留痕', async () => {

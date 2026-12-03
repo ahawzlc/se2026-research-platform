@@ -137,6 +137,8 @@ function setupSubmit(ctx: ServiceContext) {
   ctx.tx.approval.create.mockResolvedValue({ id: 31n });
   ctx.prisma.approval.findFirstOrThrow.mockResolvedValue(buildApproval());
   ctx.prisma.project.findMany.mockResolvedValue([buildProject()]);
+  // 组装条目时要读查看者在各课题组的角色（算 canDecide）
+  ctx.prisma.teamMember.findMany.mockResolvedValue([]);
 }
 
 /** 装配一次「审批人 1 处理审批单 31」的默认前置读取 */
@@ -226,6 +228,7 @@ describe('ApprovalsService.submit', () => {
     ctx.prisma.achievement.findFirst.mockResolvedValue(buildAchievement());
     ctx.prisma.achievement.findMany.mockResolvedValue([buildAchievement()]);
     ctx.prisma.teamMember.findFirst.mockResolvedValue({ id: 100n });
+    ctx.prisma.teamMember.findMany.mockResolvedValue([]);
     ctx.tx.achievement.updateMany.mockResolvedValue({ count: 1 });
     ctx.tx.teamMember.findFirst.mockResolvedValue({ role: 'owner' });
     ctx.tx.user.findFirstOrThrow.mockResolvedValue({
@@ -634,25 +637,60 @@ describe('ApprovalsService.decide', () => {
     expect(ctx.prisma.$transaction).not.toHaveBeenCalled();
   });
 
-  it('非指定审批人（本组其他成员）→ 403；且权限先于状态——单子已处理也只得到 403', async () => {
+  it('非指定审批人：本组普通成员、非指定的管理员 → 403；且权限先于状态——单子已处理也只得到 403', async () => {
+    for (const role of ['member', 'admin']) {
+      const ctx = createService();
+      setupDecide(ctx);
+      // 操作者（2）不是这张单的指定审批人（审批人是 1）
+      ctx.prisma.teamMember.findFirst.mockResolvedValue({ role });
+
+      await expectBizError(
+        ctx.service.decide('2', '31', { decision: 'approved' }),
+        403,
+        '仅指定的审批人或课题组组长可处理该审批',
+      );
+
+      // 即使单子已经处理过、操作者还是管理员，只要不是指定的那个人就是 403
+      ctx.prisma.approval.findFirst.mockResolvedValue(
+        buildApproval({ status: 'approved' }),
+      );
+      await expectBizError(
+        ctx.service.decide('2', '31', { decision: 'approved' }),
+        403,
+        '仅指定的审批人或课题组组长可处理该审批',
+      );
+      expect(ctx.prisma.$transaction).not.toHaveBeenCalled();
+    }
+  });
+
+  it('组长兜底：不是指定审批人的组长也能处理（审批人被降级或退组后单子不至于卡死）', async () => {
     const ctx = createService();
-    setupDecide(ctx);
+    setupSuccess(ctx);
+    // 操作者（2）是课题组 7 的组长，但这张单指定的是审批人 1
+    ctx.prisma.teamMember.findFirst.mockResolvedValue({ role: 'owner' });
+
+    const result = await ctx.service.decide('2', '31', {
+      decision: 'approved',
+    });
+
+    expect(result.status).toBe('approved');
+    // 通知申请人的人是实际处理的组长
+    const [, input] = ctx.notifications.pushInTransaction.mock.calls[0];
+    expect(input.title).toBe(
+      '爱丽丝 通过了你提交的项目《校园二手书平台》的立项审批',
+    );
+  });
+
+  it('不能批自己提交的单：申请人即使身为组长也 403（否则「审批人不能是本人」会被组长身份绕过）', async () => {
+    const ctx = createService();
+    setupSuccess(ctx);
+    // 申请人（9）自己来批，且是课题组 7 的组长
     ctx.prisma.teamMember.findFirst.mockResolvedValue({ role: 'owner' });
 
     await expectBizError(
-      ctx.service.decide('2', '31', { decision: 'approved' }),
+      ctx.service.decide('9', '31', { decision: 'approved' }),
       403,
-      '仅指定的审批人可处理该审批',
-    );
-
-    // 即使单子已经处理过、操作者还是组长，只要不是指定的那个人就是 403
-    ctx.prisma.approval.findFirst.mockResolvedValue(
-      buildApproval({ status: 'approved' }),
-    );
-    await expectBizError(
-      ctx.service.decide('2', '31', { decision: 'approved' }),
-      403,
-      '仅指定的审批人可处理该审批',
+      '不能审批自己提交的申请',
     );
     expect(ctx.prisma.$transaction).not.toHaveBeenCalled();
   });
@@ -834,8 +872,10 @@ describe('ApprovalsService.list', () => {
 
   it('outbox：按「我发起的」过滤', async () => {
     const ctx = createService();
-    // 申请人视角：没有指定给我的单，组装时不查角色
-    ctx.prisma.teamMember.findMany.mockResolvedValueOnce([{ teamId: 7n }]);
+    // 申请人视角：先读「我加入的课题组」，再读「我在这些组的角色」（各一次）
+    ctx.prisma.teamMember.findMany
+      .mockResolvedValueOnce([{ teamId: 7n }])
+      .mockResolvedValueOnce([{ teamId: 7n, role: 'member' }]);
     ctx.prisma.approval.count.mockResolvedValue(1);
     ctx.prisma.approval.findMany.mockResolvedValue([buildApproval()]);
     ctx.prisma.project.findMany.mockResolvedValue([buildProject()]);
@@ -909,7 +949,7 @@ describe('ApprovalsService.list', () => {
     expect(ctx.prisma.approval.count).not.toHaveBeenCalled();
   });
 
-  it('混合类型：项目与成果各批量读一次（不逐条查），已处理或被降级的单 canDecide=false', async () => {
+  it('混合类型：项目与成果各批量读一次（不逐条查）；已处理、被降级、不是申请人的单 canDecide 按权限计算', async () => {
     const ctx = createService();
     setupTeams(ctx, 'member');
     ctx.prisma.approval.count.mockResolvedValue(3);
@@ -997,7 +1037,7 @@ describe('ApprovalsService.detail', () => {
     }
   });
 
-  it('已处理的单、被降级的审批人、非审批人的成员：canDecide 都是 false', async () => {
+  it('canDecide 按权限逐项计算：已处理 / 被降级 / 非指定的管理员 / 申请人本人 都是 false，非指定的组长是 true', async () => {
     const approved = createService();
     setupDecide(approved, { approval: buildApproval({ status: 'approved' }) });
     expect((await approved.service.detail('1', '31')).canDecide).toBe(false);
@@ -1006,9 +1046,20 @@ describe('ApprovalsService.detail', () => {
     setupDecide(demoted, { role: 'member' });
     expect((await demoted.service.detail('1', '31')).canDecide).toBe(false);
 
-    const other = createService();
-    setupDecide(other);
-    expect((await other.service.detail('2', '31')).canDecide).toBe(false);
+    // 本组的管理员，但这张单指定的不是他
+    const otherAdmin = createService();
+    setupDecide(otherAdmin, { role: 'admin' });
+    expect((await otherAdmin.service.detail('2', '31')).canDecide).toBe(false);
+
+    // 申请人本人（即使是组长）不能批自己的单
+    const applicant = createService();
+    setupDecide(applicant, { role: 'owner' });
+    expect((await applicant.service.detail('9', '31')).canDecide).toBe(false);
+
+    // 不是指定审批人的组长：可以兜底处理
+    const owner = createService();
+    setupDecide(owner, { role: 'owner' });
+    expect((await owner.service.detail('2', '31')).canDecide).toBe(true);
   });
 
   it('他组成员与不存在同口径 404', async () => {

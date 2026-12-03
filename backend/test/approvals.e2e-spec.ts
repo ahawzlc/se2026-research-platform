@@ -421,14 +421,22 @@ describe('审批中心 (e2e)', () => {
     const outsider = await api(approverToken).put(path, decide).expect(404);
     expect(envelope<null>(outsider).message).toBe('审批不存在');
 
-    // 本组成员但不是指定审批人（这张单的审批人是 2）→ 403
+    // 申请人本人试图审批自己提交的单（即便自己是组长）→ 403
     prisma.teamMember.findFirst.mockResolvedValue({ role: 'owner' });
+    prisma.approval.findFirst.mockResolvedValue(
+      approvalRow({ applicantId: 1n, approverId: 2n }),
+    );
+    const selfDecide = await api(approverToken).put(path, decide).expect(403);
+    expect(envelope<null>(selfDecide).message).toBe('不能审批自己提交的申请');
+
+    // 本组管理员但不是指定审批人（这张单的审批人是 2）→ 403
+    prisma.teamMember.findFirst.mockResolvedValue({ role: 'admin' });
     prisma.approval.findFirst.mockResolvedValue(
       approvalRow({ approverId: 2n }),
     );
     const notApprover = await api(approverToken).put(path, decide).expect(403);
     expect(envelope<null>(notApprover).message).toBe(
-      '仅指定的审批人可处理该审批',
+      '仅指定的审批人或课题组组长可处理该审批',
     );
 
     // 指定审批人但已被降为普通成员 → 403
