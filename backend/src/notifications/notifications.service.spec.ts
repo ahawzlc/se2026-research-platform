@@ -389,3 +389,89 @@ describe('NotificationsService 已读', () => {
     });
   });
 });
+
+describe('NotificationsService 实时推送（卡 W-1 接入）', () => {
+  function createServiceWithRealtime(realtime?: { emitToUser: jest.Mock }) {
+    const prisma = {
+      notification: {
+        create: jest.fn(),
+        count: jest.fn(),
+        findFirst: jest.fn(),
+        findMany: jest.fn(),
+        update: jest.fn(),
+        updateMany: jest.fn(),
+      },
+    };
+    const service = new NotificationsService(
+      prisma as unknown as PrismaService,
+      realtime as never,
+    );
+    return { service, prisma };
+  }
+
+  it('push 落库后向本人推 notification:new（payload 为通知条目）', async () => {
+    const realtime = { emitToUser: jest.fn() };
+    const { service, prisma } = createServiceWithRealtime(realtime);
+    prisma.notification.create.mockResolvedValue(buildNotification());
+
+    const item = await service.push({
+      toUserId: '1',
+      type: 'team_apply',
+      title: '张三 申请加入《互联网+项目》',
+    });
+
+    expect(realtime.emitToUser).toHaveBeenCalledWith(
+      1n,
+      'notification:new',
+      item,
+    );
+  });
+
+  it('pushInTransaction 落库后同样推送', async () => {
+    const realtime = { emitToUser: jest.fn() };
+    const { service } = createServiceWithRealtime(realtime);
+    const tx = {
+      notification: {
+        create: jest.fn().mockResolvedValue(buildNotification({ userId: 2n })),
+      },
+    };
+    await service.pushInTransaction(asTx(tx), {
+      toUserId: 2n,
+      type: 'friend_accepted',
+      title: '李四 通过了你的好友申请',
+    });
+    expect(realtime.emitToUser).toHaveBeenCalledWith(
+      2n,
+      'notification:new',
+      expect.objectContaining({ id: '11' }),
+    );
+  });
+
+  it('实时通道抛错不影响落库返回（尽力而为）', async () => {
+    const realtime = {
+      emitToUser: jest.fn(() => {
+        throw new Error('ws down');
+      }),
+    };
+    const { service, prisma } = createServiceWithRealtime(realtime);
+    prisma.notification.create.mockResolvedValue(buildNotification());
+
+    const item = await service.push({
+      toUserId: '1',
+      type: 'team_apply',
+      title: '张三 申请加入《互联网+项目》',
+    });
+    expect(item.id).toBe('11');
+  });
+
+  it('未注入实时通道（可选依赖）：行为与原有一致', async () => {
+    const { service, prisma } = createServiceWithRealtime(undefined);
+    prisma.notification.create.mockResolvedValue(buildNotification());
+    const item = await service.push({
+      toUserId: '1',
+      type: 'team_apply',
+      title: '张三 申请加入《互联网+项目》',
+    });
+    expect(item.id).toBe('11');
+  });
+});

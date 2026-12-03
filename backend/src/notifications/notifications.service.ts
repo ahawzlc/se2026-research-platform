@@ -1,8 +1,10 @@
-import { Injectable } from '@nestjs/common';
+import { Injectable, Optional } from '@nestjs/common';
 import type { Notification, Prisma } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 import { BizException } from '../common/result';
 import { formatDateTime, toIdString } from '../common/datetime';
+import { RealtimeService } from '../realtime/realtime.service';
+import { RT_EVENT } from '../realtime/realtime.events';
 import {
   NOTIFICATION_TYPES,
   NOTIFICATION_TITLE_MAX,
@@ -48,14 +50,20 @@ export interface NotificationItem {
  */
 @Injectable()
 export class NotificationsService {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    /** 实时通道（卡 W-1）：可选依赖——单测/网关未就绪时推送照样落库 */
+    @Optional() private readonly realtime?: RealtimeService,
+  ) {}
 
   /** 服务端写入一条通知（唯一写入口） */
   async push(input: PushNotificationInput): Promise<NotificationItem> {
     const created = await this.prisma.notification.create({
       data: this.toCreateData(input),
     });
-    return this.toItem(created);
+    const item = this.toItem(created);
+    this.emitRealtime(item, created.userId);
+    return item;
   }
 
   /**
@@ -72,7 +80,21 @@ export class NotificationsService {
     const created = await tx.notification.create({
       data: this.toCreateData(input),
     });
-    return this.toItem(created);
+    const item = this.toItem(created);
+    this.emitRealtime(item, created.userId);
+    return item;
+  }
+
+  /** 通知落库后推 `notification:new` 给本人（尽力而为，失败不影响落库结果） */
+  private emitRealtime(item: NotificationItem, userId: bigint): void {
+    if (!this.realtime) {
+      return;
+    }
+    try {
+      this.realtime.emitToUser(userId, RT_EVENT.NOTIFICATION_NEW, item);
+    } catch {
+      // 实时推送绝不阻塞业务
+    }
   }
 
   /** 校验入参并组装 notification 行（push 与 pushInTransaction 共用） */
