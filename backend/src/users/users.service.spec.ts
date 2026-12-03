@@ -31,6 +31,11 @@ function createService() {
       findFirst: jest.fn(),
       findMany: jest.fn(),
     },
+    // Issue #79：无关用户字段收敛需要查同组关系；默认「无同组」
+    teamMember: {
+      findFirst: jest.fn().mockResolvedValue(null),
+      findMany: jest.fn().mockResolvedValue([]),
+    },
   };
   const service = new UsersService(prisma as unknown as PrismaService);
   return { service, prisma };
@@ -241,5 +246,91 @@ describe('UsersService.allocatePublicUid', () => {
     const uid = await service.allocatePublicUid();
     expect(uid).toMatch(/^U\d{10}$/);
     expect(prisma.user.findFirst).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe('UsersService 无关用户字段收敛（Issue #79）', () => {
+  it('陌生人看 public 主页：不返回 bio / createdAt / profileVisibility', async () => {
+    const { service, prisma } = createService();
+    prisma.user.findFirst.mockResolvedValue(
+      buildUser({ id: 2n, bio: '我是目标用户的简介' }),
+    );
+    prisma.friendship.findMany.mockResolvedValue([]);
+    prisma.teamMember.findMany.mockResolvedValue([]);
+
+    const result = await service.profileById('1', '2');
+    expect(result.id).toBe('2');
+    expect(result.nickname).toBe('张三');
+    expect(result.publicUid).toBe('U0000000001');
+    expect(result.relation).toBe('none');
+    expect('bio' in result).toBe(false);
+    expect('createdAt' in result).toBe(false);
+    expect('profileVisibility' in result).toBe(false);
+    expect(JSON.stringify(result)).not.toContain('我是目标用户的简介');
+  });
+
+  it('好友看 public 主页：返回完整资料（含 bio 与注册时间）', async () => {
+    const { service, prisma } = createService();
+    prisma.user.findFirst.mockResolvedValue(buildUser({ id: 2n }));
+    prisma.friendship.findMany.mockResolvedValue([
+      { requesterId: 1n, addresseeId: 2n, status: 'accepted' },
+    ]);
+
+    const result = await service.profileById('1', '2');
+    expect(result.relation).toBe('friends');
+    expect('bio' in result).toBe(true);
+    expect('createdAt' in result).toBe(true);
+    // 好友路径不需要再查同组关系
+    expect(prisma.teamMember.findMany).not.toHaveBeenCalled();
+  });
+
+  it('同有效课题组的非好友：返回完整资料', async () => {
+    const { service, prisma } = createService();
+    prisma.user.findFirst.mockResolvedValue(buildUser({ id: 2n }));
+    prisma.friendship.findMany.mockResolvedValue([]);
+    prisma.teamMember.findMany.mockResolvedValue([{ teamId: 7n }]);
+    prisma.teamMember.findFirst.mockResolvedValue({ id: 900n });
+
+    const result = await service.profileById('1', '2');
+    expect(result.relation).toBe('none');
+    expect('bio' in result).toBe(true);
+    expect('createdAt' in result).toBe(true);
+  });
+
+  it('曾同组但共享的组均已解散：仍按陌生人精简', async () => {
+    const { service, prisma } = createService();
+    prisma.user.findFirst.mockResolvedValue(buildUser({ id: 2n }));
+    prisma.friendship.findMany.mockResolvedValue([]);
+    prisma.teamMember.findMany.mockResolvedValue([{ teamId: 7n }]);
+    // team.deleted = 1 时带 team: { deleted: 0 } 条件的查询命不中
+    prisma.teamMember.findFirst.mockResolvedValue(null);
+
+    const result = await service.profileById('1', '2');
+    expect('bio' in result).toBe(false);
+  });
+
+  it('申请中（pending）不算好友：精简', async () => {
+    const { service, prisma } = createService();
+    prisma.user.findFirst.mockResolvedValue(buildUser({ id: 2n }));
+    prisma.friendship.findMany.mockResolvedValue([
+      { requesterId: 1n, addresseeId: 2n, status: 'pending' },
+    ]);
+
+    const result = await service.profileById('1', '2');
+    expect(result.relation).toBe('pending_sent');
+    expect('bio' in result).toBe(false);
+  });
+
+  it('by-uid 查陌生人：同样精简（加好友入口只需要基础字段）', async () => {
+    const { service, prisma } = createService();
+    prisma.user.findFirst.mockResolvedValue(
+      buildUser({ id: 2n, publicUid: 'U0000000002' }),
+    );
+    prisma.friendship.findMany.mockResolvedValue([]);
+
+    const result = await service.profileByUid('1', 'U0000000002');
+    expect(result.id).toBe('2');
+    expect('bio' in result).toBe(false);
+    expect('createdAt' in result).toBe(false);
   });
 });

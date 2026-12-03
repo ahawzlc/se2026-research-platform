@@ -33,10 +33,16 @@ export interface UserProfileView {
   avatar: string;
   /** 对外 UID，唯一且创建后不可变 */
   publicUid: string;
-  bio: string;
-  /** 主页可见范围 */
-  profileVisibility: ProfileVisibility;
-  createdAt: string;
+  /**
+   * 简介 / 注册时间 / 可见范围。
+   *
+   * **仅本人、好友、同有效课题组的查看者返回**（Issue #79）：
+   * 无关登录用户只能拿到基础身份字段（id/nickname/avatar/publicUid），
+   * 防止按自增 id 枚举读走 bio 与注册时间。
+   */
+  bio?: string;
+  profileVisibility?: ProfileVisibility;
+  createdAt?: string;
   /** 我与该用户的关系 */
   relation: UserRelation;
   /** 是否为当前登录用户本人 */
@@ -180,7 +186,45 @@ export class UsersService {
     }
 
     const relation = await this.relationBetween(viewer, user.id);
-    return this.toProfileView(user, { relation, isSelf });
+    // Issue #79：无关用户字段收敛——仅本人/好友/同有效课题组拿完整资料，
+    // 其余陌生登录用户只保留基础身份字段（防自增 id 枚举读走 bio/注册时间）
+    const isFriend = relation === 'friends';
+    const sharesTeam =
+      !isSelf && !isFriend
+        ? await this.sharesActiveTeam(viewer, user.id)
+        : false;
+    const exposure: 'full' | 'limited' =
+      isSelf || isFriend || sharesTeam ? 'full' : 'limited';
+    return this.toProfileView(user, { relation, isSelf }, exposure);
+  }
+
+  /**
+   * 两个用户是否同处至少一个**有效**（未解散）课题组。
+   *
+   * 只在「非本人且非好友」时调用；已软删的 team_member 行与
+   * 已解散（team.deleted=1）的组都不算同组。
+   */
+  private async sharesActiveTeam(
+    viewerId: bigint,
+    targetId: bigint,
+  ): Promise<boolean> {
+    const targetTeams = await this.prisma.teamMember.findMany({
+      where: { userId: targetId, deleted: 0 },
+      select: { teamId: true },
+    });
+    if (targetTeams.length === 0) {
+      return false;
+    }
+    const shared = await this.prisma.teamMember.findFirst({
+      where: {
+        userId: viewerId,
+        deleted: 0,
+        team: { deleted: 0 },
+        teamId: { in: targetTeams.map((row) => row.teamId) },
+      },
+      select: { id: true },
+    });
+    return shared !== null;
   }
 
   /**
@@ -217,10 +261,11 @@ export class UsersService {
       : 'pending_received';
   }
 
-  /** 把用户行转成对外视图 */
+  /** 把用户行转成对外视图；exposure=limited 时收敛掉 bio/注册时间/可见范围（Issue #79） */
   private toProfileView(
     user: User,
     extra: { relation: UserRelation; isSelf: boolean },
+    exposure: 'full' | 'limited' = 'full',
   ): UserProfileView {
     return {
       id: toIdString(user.id),
@@ -229,10 +274,14 @@ export class UsersService {
       nickname: user.nickname,
       avatar: user.avatar,
       publicUid: user.publicUid ?? '',
-      bio: user.bio,
-      profileVisibility: (user.profileVisibility ??
-        'public') as ProfileVisibility,
-      createdAt: formatDateTime(user.createdAt),
+      ...(exposure === 'full'
+        ? {
+            bio: user.bio,
+            profileVisibility: (user.profileVisibility ??
+              'public') as ProfileVisibility,
+            createdAt: formatDateTime(user.createdAt),
+          }
+        : {}),
       relation: extra.relation,
       isSelf: extra.isSelf,
     };

@@ -164,9 +164,10 @@ watch(routeUserId, loadProfile)
 function openEditor(): void {
   if (!profile.value) return
   editForm.nickname = profile.value.nickname
-  editForm.bio = profile.value.bio
+  // 编辑入口只有本人可见；本人视角后端必返回完整字段，兜底仅做类型收窄
+  editForm.bio = profile.value.bio ?? ''
   editForm.avatar = profile.value.avatar
-  editForm.profileVisibility = profile.value.profileVisibility
+  editForm.profileVisibility = profile.value.profileVisibility ?? 'public'
   editVisible.value = true
 }
 
@@ -332,11 +333,14 @@ async function copyUid(): Promise<void> {
                 复制
               </el-button>
             </div>
-            <div class="profile-header__meta">加入于 {{ profile.createdAt }}</div>
+            <div v-if="profile.createdAt" class="profile-header__meta">加入于 {{ profile.createdAt }}</div>
           </div>
         </div>
 
         <p v-if="profile.bio" class="profile-header__bio">{{ profile.bio }}</p>
+        <p v-else-if="!profile.isSelf && profile.relation === 'none'" class="profile-header__bio profile-header__bio--empty">
+          简介仅对好友与同课题组可见
+        </p>
         <p v-else class="profile-header__bio profile-header__bio--empty">
           {{ profile.isSelf ? '还没有填写简介' : '该用户还没有填写简介' }}
         </p>
