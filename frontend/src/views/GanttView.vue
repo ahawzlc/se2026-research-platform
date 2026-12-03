@@ -1,56 +1,22 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, onBeforeUnmount, ref, watch } from 'vue'
 import * as echarts from 'echarts/core'
-import { BarChart } from 'echarts/charts'
-import {
-  GridComponent,
-  TooltipComponent,
-  LegendComponent,
-  TitleComponent
-} from 'echarts/components'
+import { CustomChart } from 'echarts/charts'
+import { GridComponent, TooltipComponent } from 'echarts/components'
 import { CanvasRenderer } from 'echarts/renderers'
 import type { ComposeOption } from 'echarts/core'
-import type { BarSeriesOption } from 'echarts/charts'
-import type {
-  GridComponentOption,
-  TooltipComponentOption,
-  LegendComponentOption,
-  TitleComponentOption
-} from 'echarts/components'
+import type { CustomSeriesOption } from 'echarts/charts'
+import type { GridComponentOption, TooltipComponentOption } from 'echarts/components'
 import { projectsApi } from '@/api'
-import { isMilestoneOverdue } from '@/utils/overview'
+import { today } from '@/utils/overview'
+import { buildGanttRows, ganttStatusLabel, getGanttDateRange, toGanttTime } from '@/utils/gantt'
+import type { GanttRow } from '@/utils/gantt'
 import type { ProjectItem } from '@/api/projects'
 
 /** 组合后的图表配置类型 */
-type ChartOption = ComposeOption<
-  | BarSeriesOption
-  | GridComponentOption
-  | TooltipComponentOption
-  | LegendComponentOption
-  | TitleComponentOption
->
+type ChartOption = ComposeOption<CustomSeriesOption | GridComponentOption | TooltipComponentOption>
 
-echarts.use([
-  BarChart,
-  GridComponent,
-  TooltipComponent,
-  LegendComponent,
-  TitleComponent,
-  CanvasRenderer
-])
-
-/** 甘特图数据行 */
-interface GanttRow {
-  name: string
-  /** 开始日期 yyyy-MM-dd */
-  start: string
-  /** 结束日期 yyyy-MM-dd */
-  end: string
-  /** 是否已过期 */
-  overdue: boolean
-  /** 里程碑 id（用于点击跳转） */
-  id: string
-}
+echarts.use([CustomChart, GridComponent, TooltipComponent, CanvasRenderer])
 
 const projects = ref<ProjectItem[]>([])
 const currentProjectId = ref('')
@@ -88,16 +54,7 @@ async function loadMilestones(): Promise<void> {
     const info = await projectsApi.fetchProject(currentProjectId.value)
     const milestones = await projectsApi.fetchMilestones(currentProjectId.value)
 
-    rows.value = milestones
-      .filter((m) => m.dueDate)
-      .map((m) => ({
-        id: m.id,
-        name: m.name,
-        start: info.startDate || m.dueDate,
-        end: m.dueDate,
-        overdue: isMilestoneOverdue(m)
-      }))
-      .sort((a, b) => a.end.localeCompare(b.end))
+    rows.value = buildGanttRows(info, milestones)
     await render()
   } catch {
     rows.value = []
@@ -105,23 +62,6 @@ async function loadMilestones(): Promise<void> {
   } finally {
     loading.value = false
   }
-}
-
-/** 计算图表所需的日期边界 */
-function dateRange(): { min: number; max: number } {
-  if (rows.value.length === 0) {
-    const now = Date.now()
-    return { min: now - 86400000 * 7, max: now + 86400000 * 30 }
-  }
-  const times = rows.value.flatMap((r) => [toTime(r.start), toTime(r.end)])
-  const min = Math.min(...times)
-  const max = Math.max(...times)
-  // 两侧各留 7 天余量，避免柱子贴边
-  return { min: min - 86400000 * 7, max: max + 86400000 * 7 }
-}
-
-function toTime(value: string): number {
-  return new Date(`${value}T00:00:00.000Z`).getTime()
 }
 
 /**
@@ -142,17 +82,18 @@ async function render(): Promise<void> {
   if (!chart) {
     chart = echarts.init(chartRef.value)
   }
-  const { min, max } = dateRange()
+  const currentDate = today()
+  const { min, max } = getGanttDateRange(rows.value, currentDate)
 
   const option: ChartOption = {
     tooltip: {
-      trigger: 'axis',
-      axisPointer: { type: 'shadow' },
+      trigger: 'item',
       formatter: (params) => {
         const first = Array.isArray(params) ? params[0] : params
+        if (!first) return ''
         const row = rows.value[first.dataIndex]
         if (!row) return ''
-        const status = row.overdue ? '已逾期' : '进行中'
+        const status = ganttStatusLabel(row)
         return `${row.name}<br/>${row.start} ~ ${row.end}<br/>${status}`
       }
     } as TooltipComponentOption,
@@ -161,7 +102,7 @@ async function render(): Promise<void> {
       type: 'time',
       min,
       max,
-      axisLabel: { formatter: '{MM}-{dd}' },
+      axisLabel: { formatter: '{MM}-{dd}', hideOverlap: true },
       splitLine: { show: true }
     },
     yAxis: {
@@ -171,15 +112,98 @@ async function render(): Promise<void> {
     },
     series: [
       {
-        type: 'bar',
-        // 每行两个数据：[开始时间, 结束时间]，横向渲染成一根条
-        data: rows.value.map((r) => ({
-          value: [toTime(r.start), toTime(r.end)],
-          itemStyle: {
-            color: r.overdue ? '#f56c6c' : '#409eff'
+        type: 'custom',
+        coordinateSystem: 'cartesian2d',
+        name: '里程碑区间',
+        dimensions: ['start', 'end', 'category'],
+        encode: { x: [0, 1], y: 2, tooltip: [0, 1, 2] },
+        renderItem: (params, api) => {
+          const categoryIndex = api.value(2) as number
+          const start = api.coord([api.value(0) as number, categoryIndex])
+          const end = api.coord([api.value(1) as number, categoryIndex])
+          const categorySize = api.size?.([0, 1])
+          const bandSize = Array.isArray(categorySize) ? Math.abs(categorySize[1] ?? 24) : 24
+          const height = Math.min(18, bandSize * 0.6)
+          // ECharts runtime supplies the Cartesian grid rectangle; its public declaration exposes only `type`.
+          const coordSys = params.coordSys as typeof params.coordSys & {
+            x: number
+            y: number
+            width: number
+            height: number
           }
-        })),
-        barWidth: 18
+          const shape = echarts.graphic.clipRectByRect(
+            {
+              x: start[0],
+              y: start[1] - height / 2,
+              width: Math.max(2, end[0] - start[0]),
+              height
+            },
+            {
+              x: coordSys.x,
+              y: coordSys.y,
+              width: coordSys.width,
+              height: coordSys.height
+            }
+          )
+          if (!shape) return null
+          return {
+            type: 'rect',
+            shape,
+            style: { fill: rows.value[params.dataIndex]?.overdue ? '#f56c6c' : '#409eff' }
+          }
+        },
+        data: rows.value.map((row, index) => [toGanttTime(row.start), toGanttTime(row.end), index])
+      },
+      {
+        type: 'custom',
+        coordinateSystem: 'cartesian2d',
+        name: '今天',
+        dimensions: ['date', 'category'],
+        encode: { x: 0, y: 1 },
+        silent: true,
+        z: 10,
+        renderItem: (params, api) => {
+          if (rows.value.length === 0) return null
+
+          const currentTime = api.value(0) as number
+          const coordinate = api.coord([currentTime, 0])
+          // Cartesian custom-series params expose only `type` publicly, while ECharts
+          // runtime provides the plot rectangle. Use it so the reference line spans
+          // every milestone row, including the first and last category bands.
+          const coordSys = params.coordSys as typeof params.coordSys & {
+            x: number
+            y: number
+            width: number
+            height: number
+          }
+          const x = coordinate[0]
+          const top = coordSys.y
+          const bottom = coordSys.y + coordSys.height
+
+          return {
+            type: 'group',
+            children: [
+              {
+                type: 'line',
+                shape: { x1: x, y1: top, x2: x, y2: bottom },
+                style: { stroke: '#e6a23c', lineWidth: 2, lineDash: [6, 4] }
+              },
+              {
+                type: 'text',
+                style: {
+                  x: x + 5,
+                  y: top + 3,
+                  text: '今天',
+                  fill: '#b88230',
+                  font: '12px sans-serif',
+                  textAlign: 'left',
+                  textVerticalAlign: 'top'
+                }
+              }
+            ]
+          }
+        },
+        data: [[toGanttTime(currentDate), 0]]
       }
     ]
   }
@@ -239,7 +263,23 @@ onBeforeUnmount(() => {
           title="该项目还没有带截止日期的里程碑"
           description="到「项目管理 → 里程碑」添加里程碑后，这里会展示项目进度甘特图。"
         />
-        <div v-else ref="chartRef" v-loading="loading" class="chart-box" />
+        <div v-else class="chart-wrap">
+          <div class="chart-legend" aria-label="甘特图图例">
+            <span>
+              <i class="legend-swatch normal" />
+              正常
+            </span>
+            <span>
+              <i class="legend-swatch overdue" />
+              逾期
+            </span>
+            <span>
+              <i class="legend-today" />
+              今天
+            </span>
+          </div>
+          <div ref="chartRef" v-loading="loading" class="chart-box" />
+        </div>
       </template>
     </el-card>
   </div>
@@ -270,5 +310,39 @@ onBeforeUnmount(() => {
 .chart-box {
   width: 100%;
   height: 420px;
+}
+
+.chart-legend {
+  display: flex;
+  gap: 16px;
+  justify-content: flex-end;
+  margin-bottom: 4px;
+  color: #606266;
+  font-size: 12px;
+}
+
+.chart-legend span {
+  display: inline-flex;
+  gap: 6px;
+  align-items: center;
+}
+
+.legend-swatch {
+  width: 10px;
+  height: 10px;
+  border-radius: 2px;
+}
+
+.legend-swatch.normal {
+  background: #409eff;
+}
+
+.legend-swatch.overdue {
+  background: #f56c6c;
+}
+
+.legend-today {
+  width: 14px;
+  border-top: 2px dashed #e6a23c;
 }
 </style>

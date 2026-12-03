@@ -17,8 +17,9 @@ import {
   selectMyTasks,
   today
 } from '@/utils/overview'
+import { buildGanttRows, ganttStatusLabel, getGanttDateRange, toGanttTime } from '@/utils/gantt'
 import type { TaskItem } from '@/api/tasks'
-import type { MilestoneItem } from '@/api/projects'
+import type { MilestoneItem, ProjectItem } from '@/api/projects'
 
 // ---------------------------------------------------------------- 附件大小
 
@@ -101,9 +102,7 @@ describe('逾期判定（口径：截止日早于今天且未完成）', () => {
   })
 
   it('已完成的逾期任务不算逾期', () => {
-    expect(
-      isTaskOverdue(task({ id: '1', dueDate: '2026-11-26', status: 'done' }))
-    ).toBe(false)
+    expect(isTaskOverdue(task({ id: '1', dueDate: '2026-11-26', status: 'done' }))).toBe(false)
   })
 
   it('无截止日的任务不算逾期', () => {
@@ -143,6 +142,90 @@ describe('里程碑逾期', () => {
 
   it('已完成 → 不逾期', () => {
     expect(isMilestoneOverdue(milestone({ status: 'done' }))).toBe(false)
+  })
+})
+
+describe('甘特图区间与显示顺序', () => {
+  freezeToday()
+
+  const milestone = (id: string, dueDate: string, status: MilestoneItem['status'] = 'pending') =>
+    ({ id, name: `节点${id}`, dueDate, status }) as MilestoneItem
+  const project = (startDate: string): ProjectItem =>
+    ({ startDate, endDate: '', id: 'p1' }) as ProjectItem
+
+  it('项目起始日早于截止日时使用项目起点，并按截止日从早到晚排序', () => {
+    const rows = buildGanttRows(project('2026-01-01'), [
+      milestone('late', '2026-04-10'),
+      milestone('early', '2026-02-05')
+    ])
+    expect(rows.map((row) => row.id)).toEqual(['early', 'late'])
+    expect(rows.map((row) => [row.start, row.end])).toEqual([
+      ['2026-01-01', '2026-02-05'],
+      ['2026-01-01', '2026-04-10']
+    ])
+  })
+
+  it.each([
+    ['未设置项目起始日', '', '2026-03-01', '2026-02-22'],
+    ['项目起始日晚于截止日', '2026-03-10', '2026-03-01', '2026-02-22'],
+    ['项目起始日等于截止日', '2026-03-01', '2026-03-01', '2026-02-22']
+  ])('%s时回退到截止日前7天', (_label, startDate, dueDate, expectedStart) => {
+    const [row] = buildGanttRows(project(startDate), [milestone('m1', dueDate)])
+    expect(row).toMatchObject({ start: expectedStart, end: dueDate })
+    expect(toGanttTime(row.start)).toBeLessThan(toGanttTime(row.end))
+  })
+
+  it('跨月/跨年回退保持日历日期，跳过无截止日期节点', () => {
+    const rows = buildGanttRows(project(''), [
+      milestone('year', '2026-01-03'),
+      milestone('month', '2026-03-02'),
+      milestone('none', '')
+    ])
+    expect(rows.map((row) => [row.id, row.start])).toEqual([
+      ['year', '2025-12-27'],
+      ['month', '2026-02-23']
+    ])
+  })
+
+  it('同截止日顺序稳定且逾期状态沿用共享口径', () => {
+    const rows = buildGanttRows(project(''), [
+      milestone('b', '2026-11-26'),
+      milestone('a', '2026-11-26'),
+      milestone('done', '2026-11-26', 'done')
+    ])
+    expect(rows.map((row) => row.id)).toEqual(['a', 'b', 'done'])
+    expect(rows.map((row) => row.overdue)).toEqual([true, true, false])
+  })
+
+  it('状态提示区分已完成、逾期和进行中', () => {
+    const [completed, overdue, active] = buildGanttRows(project(''), [
+      milestone('completed', '2026-11-26', 'done'),
+      milestone('overdue', '2026-11-26'),
+      milestone('active', '2026-12-10')
+    ])
+
+    expect(ganttStatusLabel(completed)).toBe('已完成')
+    expect(ganttStatusLabel(overdue)).toBe('已逾期')
+    expect(ganttStatusLabel(active)).toBe('进行中')
+  })
+
+  it('图表日期范围始终包含今天参考线，即使所有节点都在过去', () => {
+    const rows = buildGanttRows(project('2025-01-01'), [milestone('old', '2025-02-01')])
+    const currentDate = '2026-11-27'
+    const range = getGanttDateRange(rows, currentDate)
+    const todayTime = toGanttTime(currentDate)
+
+    expect(range.min).toBeLessThan(todayTime)
+    expect(range.max).toBeGreaterThan(todayTime)
+  })
+
+  it('没有里程碑行时仍返回围绕今天的有效时间范围', () => {
+    const currentDate = '2026-11-27'
+    const range = getGanttDateRange([], currentDate)
+    const todayTime = toGanttTime(currentDate)
+
+    expect(range.min).toBeLessThan(todayTime)
+    expect(range.max).toBeGreaterThan(todayTime)
   })
 })
 
