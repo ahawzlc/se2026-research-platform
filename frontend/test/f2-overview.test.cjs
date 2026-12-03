@@ -1,16 +1,16 @@
-/** F-2 工作台真实 SFC 回归；共享 F-3 的 API 边界沙箱。 */
+/** F-2 项目概览（原工作台迁移）真实 SFC 回归；共享 F-3 的 API 边界沙箱。 */
 /* global require */
 /* eslint-disable @typescript-eslint/no-require-imports -- Node 原生测试 */
 const { test } = require('node:test')
 const assert = require('node:assert/strict')
-const { mountDashboard: mount } = require('./helpers/f3-harness.cjs')
+const { mountOverview: mount } = require('./helpers/f3-harness.cjs')
 
 function meeting(id, hours) {
   const date = new Date(Date.now() + hours * 3_600_000 + 8 * 3_600_000)
   return { id, title: id, heldAt: date.toISOString().slice(0, 19).replace('T', ' ') }
 }
 
-test('107场未来会议按接口倒序返回，工作台仍展示最近8场', async (t) => {
+test('107场未来会议按接口倒序返回，项目概览仍展示最近8场', async (t) => {
   const rows = Array.from({ length: 107 }, (_, i) => meeting(`m${107 - i}`, 107 - i))
   const app = mount(rows)
   t.after(app.stop)

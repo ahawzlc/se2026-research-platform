@@ -11,11 +11,11 @@ const { parse, compileScript, compileTemplate } = require('vue/compiler-sfc')
 const ts = require('typescript')
 
 const frontend = path.resolve(__dirname, '../..')
-const filename = path.join(frontend, 'src/views/DashboardView.vue')
+const filename = path.join(frontend, 'src/views/OverviewView.vue')
 const { descriptor } = parse(fs.readFileSync(filename, 'utf8'), { filename })
-const script = compileScript(descriptor, { id: 'f3-dashboard' })
+const script = compileScript(descriptor, { id: 'f3-overview' })
 const template = compileTemplate({
-  id: 'f3-dashboard',
+  id: 'f3-overview',
   filename,
   source: descriptor.template.content,
   compilerOptions: { bindingMetadata: script.bindings }
@@ -78,7 +78,7 @@ function makeApi(options = {}, rows = []) {
   }
 }
 
-function mountDashboard(rows = [], options = {}) {
+function mountOverview(rows = [], options = {}) {
   let mounted
   const Clock = options.now ? fixedDate(options.now) : Date
   // 与 Pinia 一致：store.userInfo 是解包后的对象，不能拿 ref 冒充它。
@@ -106,9 +106,10 @@ function mountDashboard(rows = [], options = {}) {
               mounted = callback
             }
           }
+        if (name === 'vue-router')
+          return { useRoute: () => ({ query: {} }), useRouter: () => router }
         if (name === '@/api') return api
         if (name === '@/store/user') return { useUserStore: () => user }
-        if (name === '@/router') return { __esModule: true, default: router }
         if (name === '@/utils/overview') return utils
         throw new Error(`未声明的 SFC 依赖：${name}`)
       }
@@ -196,4 +197,4 @@ function mountBoard(api, now) {
   return { state, stop: () => scope.stop() }
 }
 
-module.exports = { fixedDate, loadUtils, makeApi, mountDashboard, mountBoard, task }
+module.exports = { fixedDate, loadUtils, makeApi, mountOverview, mountBoard, task }

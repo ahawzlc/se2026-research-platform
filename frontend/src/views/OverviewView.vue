@@ -1,23 +1,97 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
+import { authApi, meetingsApi } from '@/api'
 import type { ProjectItem } from '@/api/projects'
+import type { MeetingItem } from '@/api/meetings'
 import type { TaskItem, TaskPriority, TaskStatus } from '@/api/tasks'
-import { loadOverview, today } from '@/utils/overview'
-import type { OverviewSnapshot } from '@/utils/overview'
+import { filterMyTasks, isTaskOverdue, loadMyTasks, loadOverview, today } from '@/utils/overview'
+import type { OverviewSnapshot, TodoFilter } from '@/utils/overview'
+import { useUserStore } from '@/store/user'
 
 /**
  * 项目概览（卡 B-补1，SRS 故事 B07）：一屏回答「谁在做什么、哪些逾期」。
  * 逾期专区同时是 C-补1 逾期提醒的常驻入口；数据由 utils/overview 聚合既有接口。
+ *
+ * Issue #60（U-1）：原「工作台 /dashboard」退役，本页成为默认落地页——
+ * 我的待办（F-3）与未来 7 天会议（F-2）两张实时卡片从工作台原样迁入。
  */
 const route = useRoute()
 const router = useRouter()
+const userStore = useUserStore()
 
 const snapshot = ref<OverviewSnapshot | null>(null)
 const loading = ref(false)
 
 /** 概览跳转参数：?projectId= 时过滤到单项目（从项目卡片点「查看任务」进来） */
 const focusProjectId = ref((route.query.projectId as string) || '')
+
+// ---------------------------------------------------------------- 我的待办（F-3 迁入）
+const myTasks = ref<TaskItem[]>([])
+const todoFilter = ref<TodoFilter>('all')
+const todosLoading = ref(true)
+const todosFailed = ref(false)
+
+const filteredMyTasks = computed(() => filterMyTasks(myTasks.value, todoFilter.value))
+
+function openTaskBoard(task: TaskItem): void {
+  void router.push({ path: '/tasks', query: { projectId: task.projectId } })
+}
+
+async function loadTodos(): Promise<void> {
+  todosLoading.value = true
+  todosFailed.value = false
+  try {
+    if (!userStore.userInfo) {
+      const info = await authApi.fetchMe()
+      userStore.setUserInfo(info)
+    }
+    myTasks.value = await loadMyTasks(userStore.userInfo?.id)
+  } catch {
+    myTasks.value = []
+    todosFailed.value = true
+  } finally {
+    todosLoading.value = false
+  }
+}
+
+// ---------------------------------------------------------------- 未来 7 天会议（F-2 迁入）
+const recentMeetings = ref<MeetingItem[]>([])
+
+async function loadMeetings(): Promise<void> {
+  try {
+    const now = Date.now()
+    const week = now + 7 * 24 * 60 * 60 * 1000
+    const all: MeetingItem[] = []
+    let page = 1
+    while (true) {
+      const result = await meetingsApi.fetchMeetings({ page, size: 100 })
+      all.push(...result.list)
+      const last = result.list[result.list.length - 1]
+      // 接口按开始时间倒序；过去/未安排时间之后不再有未来会议。
+      const lastStart = last?.heldAt
+        ? new Date(last.heldAt.replace(' ', 'T') + '+08:00').getTime()
+        : 0
+      if (result.list.length < 100 || all.length >= result.total || lastStart < now) break
+      page += 1
+    }
+    recentMeetings.value = all
+      .filter((meeting) => {
+        if (!meeting.heldAt) return false
+        const startsAt = new Date(meeting.heldAt.replace(' ', 'T') + '+08:00').getTime()
+        return startsAt >= now && startsAt <= week
+      })
+      .sort((a, b) => a.heldAt.localeCompare(b.heldAt))
+      .slice(0, 8)
+  } catch {
+    recentMeetings.value = []
+  }
+}
+
+// ---------------------------------------------------------------- 概览主体
+/** 逾期计数（供测试与展示；明细在 snapshot 里） */
+const overdueTasks = ref(0)
+const overdueMilestones = ref(0)
 
 const visibleTasks = computed<TaskItem[]>(() => {
   if (!snapshot.value) return []
@@ -111,20 +185,81 @@ function goTasks(projectId: string): void {
 async function refresh(): Promise<void> {
   loading.value = true
   try {
-    snapshot.value = await loadOverview()
+    const snap = await loadOverview()
+    snapshot.value = snap
+    overdueTasks.value = snap.overdueTasks.length
+    overdueMilestones.value = snap.overdueMilestones.length
+  } catch {
+    // 汇总失败不影响待办/会议卡片，也不依赖 /auth/me（沿用原工作台口径）
   } finally {
     loading.value = false
   }
 }
 
-onMounted(() => {
-  void refresh()
+onMounted(async () => {
+  await Promise.all([refresh(), loadTodos(), loadMeetings()])
 })
 </script>
 
 <template>
   <div class="overview" v-loading="loading">
-    <!-- ① 逾期提醒（C-补1 常驻入口） -->
+    <!-- ① 我的待办 + 未来 7 天会议（原工作台迁移，Issue #60 U-1） -->
+    <el-row :gutter="16" class="home-row">
+      <el-col :xs="24" :lg="12">
+        <el-card shadow="never" class="my-todos">
+          <template #header>
+            <div class="todo-head">
+              <span>我的待办</span>
+              <el-radio-group v-model="todoFilter" size="small">
+                <el-radio-button value="all">全部</el-radio-button>
+                <el-radio-button value="overdue">我逾期的</el-radio-button>
+                <el-radio-button value="week">本周到期</el-radio-button>
+              </el-radio-group>
+            </div>
+          </template>
+
+          <p v-if="todosLoading" role="status" class="tip-text">正在加载待办任务…</p>
+          <el-alert v-else-if="todosFailed" type="warning" :closable="false" title="待办加载失败">
+            <el-button text @click="loadTodos">重试</el-button>
+          </el-alert>
+          <el-empty
+            v-else-if="filteredMyTasks.length === 0"
+            description="当前筛选下没有待办任务"
+            :image-size="60"
+          />
+          <button
+            v-for="task in filteredMyTasks"
+            :key="task.id"
+            type="button"
+            class="todo-item"
+            @click="openTaskBoard(task)"
+          >
+            <span class="todo-title">{{ task.title }}</span>
+            <span class="todo-project">{{ task.projectName }}</span>
+            <span v-if="task.dueDate" class="todo-due" :class="{ 'is-overdue': isTaskOverdue(task) }">
+              {{ isTaskOverdue(task) ? '已逾期 ' : '' }}{{ task.dueDate }}
+            </span>
+            <span v-else class="todo-due">未设置截止日期</span>
+          </button>
+        </el-card>
+      </el-col>
+      <el-col :xs="24" :lg="12">
+        <el-card v-if="recentMeetings.length" shadow="never" class="recent-meetings">
+          <template #header>
+            <div class="recent-head">
+              <span>未来 7 天会议</span>
+              <router-link to="/meetings">查看全部</router-link>
+            </div>
+          </template>
+          <div v-for="meeting in recentMeetings" :key="meeting.id" class="recent-item">
+            <router-link :to="`/meetings?meetingId=${meeting.id}`">{{ meeting.title }}</router-link>
+            <span>{{ meeting.heldAt }} · {{ meeting.projectName }}</span>
+          </div>
+        </el-card>
+      </el-col>
+    </el-row>
+
+    <!-- ② 逾期提醒（C-补1 常驻入口） -->
     <h2 class="section-title">逾期提醒</h2>
     <el-alert
       v-if="overdueCount > 0"
@@ -155,7 +290,7 @@ onMounted(() => {
       title="暂无逾期：所有未完成任务与里程碑均未过截止日期"
     />
 
-    <!-- ② 项目健康 -->
+    <!-- ③ 项目健康 -->
     <h2 class="section-title">项目健康</h2>
     <el-empty v-if="snapshot && snapshot.projects.length === 0" description="还没有项目" />
     <el-row v-else :gutter="16">
@@ -194,7 +329,7 @@ onMounted(() => {
       </el-col>
     </el-row>
 
-    <!-- ③ 谁在做什么 -->
+    <!-- ④ 谁在做什么 -->
     <h2 class="section-title">
       谁在做什么
       <el-button v-if="focusProjectId" link type="primary" size="small" @click="clearFocus">
@@ -253,6 +388,107 @@ onMounted(() => {
 
 .section-title:first-child {
   margin-top: 0;
+}
+
+.home-row {
+  margin-bottom: 4px;
+}
+
+.my-todos,
+.recent-meetings {
+  margin-bottom: 16px;
+  border-radius: 8px;
+}
+
+.todo-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.tip-text {
+  margin: 8px 0;
+  color: #909399;
+  font-size: 13px;
+}
+
+.todo-item {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 180px 150px;
+  align-items: center;
+  width: 100%;
+  padding: 10px 4px;
+  border: 0;
+  border-bottom: 1px dashed #ebeef5;
+  background: transparent;
+  color: #303133;
+  text-align: left;
+  cursor: pointer;
+}
+
+.todo-item:hover {
+  background: #f5f7fa;
+}
+
+.todo-title {
+  overflow: hidden;
+  font-weight: 500;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.todo-project,
+.todo-due {
+  overflow: hidden;
+  color: #909399;
+  font-size: 12px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.todo-due {
+  text-align: right;
+}
+
+.todo-due.is-overdue {
+  color: #f56c6c;
+  font-weight: 600;
+}
+
+.recent-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+}
+
+.recent-item {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 8px 0;
+  border-bottom: 1px dashed #ebeef5;
+  font-size: 13px;
+}
+
+.recent-item span {
+  color: #909399;
+}
+
+@media (max-width: 720px) {
+  .todo-head {
+    align-items: flex-start;
+    flex-direction: column;
+  }
+
+  .todo-item {
+    grid-template-columns: 1fr;
+    gap: 4px;
+  }
+
+  .todo-due {
+    text-align: left;
+  }
 }
 
 .overdue-list {

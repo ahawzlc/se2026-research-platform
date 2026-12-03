@@ -2,12 +2,16 @@ import { createRouter, createWebHistory } from 'vue-router'
 import type { RouteRecordRaw } from 'vue-router'
 import { useUserStore } from '@/store/user'
 
+export type AppDomain = 'workspace' | 'community'
+
 declare module 'vue-router' {
   interface RouteMeta {
     /** 页面标题，同时用于浏览器标题与顶栏 */
     title?: string
     /** 是否免登录 */
     public?: boolean
+    /** 所属顶栏大类（workspace=项目与课题组，community=广场与沟通；缺省表示通用个人页） */
+    domain?: AppDomain
     /** 模块负责人，便于对照分工 */
     owner?: string
   }
@@ -23,85 +27,85 @@ const routes: RouteRecordRaw[] = [
   {
     path: '/',
     component: () => import('@/layouts/BasicLayout.vue'),
-    redirect: '/dashboard',
+    redirect: '/overview',
     children: [
       {
+        // 旧 /dashboard 已退役（Issue #60），保留重定向兼容老书签与深链
         path: 'dashboard',
         name: 'dashboard',
-        component: () => import('@/views/DashboardView.vue'),
-        meta: { title: '工作台' }
+        redirect: '/overview'
       },
       {
         path: 'community',
         name: 'community',
         component: () => import('@/views/CommunityView.vue'),
-        meta: { title: '组队广场', owner: '线②' }
+        meta: { title: '组队广场', domain: 'community', owner: '线②' }
       },
       {
         path: 'community/:id',
         name: 'community-post',
         component: () => import('@/views/CommunityPostView.vue'),
-        meta: { title: '招募帖详情', owner: '线②' }
+        meta: { title: '招募帖详情', domain: 'community', owner: '线②' }
       },
       {
         path: 'overview',
         name: 'overview',
         component: () => import('@/views/OverviewView.vue'),
-        meta: { title: '项目概览', owner: 'B' }
+        meta: { title: '项目概览', domain: 'workspace', owner: 'B' }
       },
       {
         path: 'projects',
         name: 'projects',
         component: () => import('@/views/ProjectsView.vue'),
-        meta: { title: '项目管理', owner: 'B' }
+        meta: { title: '项目管理', domain: 'workspace', owner: 'B' }
       },
       {
         path: 'tasks',
         name: 'tasks',
         component: () => import('@/views/TasksView.vue'),
-        meta: { title: '任务看板', owner: 'B' }
+        meta: { title: '任务看板', domain: 'workspace', owner: 'B' }
       },
       {
         path: 'gantt',
         name: 'gantt',
         component: () => import('@/views/GanttView.vue'),
-        meta: { title: '甘特图', owner: 'B' }
+        meta: { title: '甘特图', domain: 'workspace', owner: 'B' }
       },
       {
         path: 'literatures',
         name: 'literatures',
         component: () => import('@/views/LiteraturesView.vue'),
-        meta: { title: '文献管理', owner: 'C' }
+        meta: { title: '文献管理', domain: 'workspace', owner: 'C' }
       },
       {
         path: 'meetings',
         name: 'meetings',
         component: () => import('@/views/MeetingsView.vue'),
-        meta: { title: '会议管理', owner: 'C' }
+        meta: { title: '会议与讨论', domain: 'community', owner: 'C' }
       },
       {
         path: 'achievements',
         name: 'achievements',
         component: () => import('@/views/AchievementsView.vue'),
-        meta: { title: '成果管理', owner: 'C' }
+        meta: { title: '成果管理', domain: 'workspace', owner: 'C' }
       },
       {
         path: 'messages',
         name: 'messages',
         component: () => import('@/views/MessagesView.vue'),
-        meta: { title: '协作消息', owner: 'C' }
+        meta: { title: '协作消息', domain: 'community', owner: 'C' }
       },
       {
         path: 'contribution',
         name: 'contribution',
         component: () => import('@/views/ParticipationView.vue'),
-        meta: { title: '参与度分析', owner: 'D' }
+        meta: { title: '参与度分析', domain: 'workspace', owner: 'D' }
       },
       {
         path: 'members',
         name: 'members',
         component: () => import('@/views/MembersView.vue'),
-        meta: { title: '课题组成员', owner: 'A' }
+        meta: { title: '课题组成员', domain: 'workspace', owner: 'A' }
       },
       {
         path: 'notifications',
@@ -131,7 +135,7 @@ const routes: RouteRecordRaw[] = [
         path: 'friends',
         name: 'friends',
         component: () => import('@/views/FriendsView.vue'),
-        meta: { title: '好友' }
+        meta: { title: '好友', domain: 'community' }
       }
     ]
   },

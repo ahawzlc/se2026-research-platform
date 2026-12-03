@@ -7,7 +7,7 @@ const {
   fixedDate,
   loadUtils,
   makeApi,
-  mountDashboard,
+  mountOverview,
   mountBoard,
   task
 } = require('./helpers/f3-harness.cjs')
@@ -150,7 +150,7 @@ test('凌晨 1 点：共享日期/横幅/卡片/里程碑同口径；今天和�
   const yesterday = task('yesterday', { dueDate: '2026-11-26' })
   const today = task('today', { dueDate: '2026-11-27' })
   const done = task('done', { dueDate: '2026-11-26', status: 'done' })
-  const app = mountDashboard([], {
+  const app = mountOverview([], {
     now: NOW,
     projects: [{ id: 'p1', name: '项目一' }],
     fetchTasks: async () => ({ list: [yesterday, today, done], total: 3 })
@@ -182,7 +182,7 @@ test('临期 3 天也使用本地日期，跨年第四天不纳入', () => {
 })
 
 test('Dashboard 把 store.userInfo.id 传入真实加载器，不请求 /auth/me', async (t) => {
-  const app = mountDashboard([], {
+  const app = mountOverview([], {
     now: NOW,
     userInfo: { id: 'u7' },
     fetchTasks: async ({ assigneeId }) => {
@@ -199,7 +199,7 @@ test('Dashboard 把 store.userInfo.id 传入真实加载器，不请求 /auth/me
 
 test('没有用户信息时先 /auth/me，再按返回 id 取待办', async (t) => {
   const events = []
-  const app = mountDashboard([], {
+  const app = mountOverview([], {
     now: NOW,
     userInfo: null,
     fetchMe: async () => {
@@ -219,7 +219,7 @@ test('没有用户信息时先 /auth/me，再按返回 id 取待办', async (t) 
 })
 
 test('/auth/me 失败只影响待办，横幅与会议仍加载', async (t) => {
-  const app = mountDashboard([{ id: 'near', heldAt: '2026-11-27 09:30:00' }], {
+  const app = mountOverview([{ id: 'near', heldAt: '2026-11-27 09:30:00' }], {
     now: NOW,
     userInfo: null,
     projects: [{ id: 'p1', name: '项目一' }],
@@ -240,7 +240,7 @@ test('/auth/me 失败只影响待办，横幅与会议仍加载', async (t) => {
 })
 
 test('汇总请求失败不影响待办；已完成/他人任务不能混入真实页面状态', async (t) => {
-  const app = mountDashboard([], {
+  const app = mountOverview([], {
     now: NOW,
     projects: [{ id: 'p1' }],
     fetchTasks: async ({ assigneeId }) => {
@@ -258,7 +258,7 @@ test('汇总请求失败不影响待办；已完成/他人任务不能混入真�
 })
 
 test('点击待办调用一次路由，携带对应项目 id', async (t) => {
-  const app = mountDashboard([], {
+  const app = mountOverview([], {
     now: NOW,
     fetchTasks: async () => ({ list: [task('mine', { projectId: 'project-7' })], total: 1 })
   })
@@ -277,7 +277,7 @@ test('加载期间不显示空态；失败可重试，重试成功后显示空�
     rejectFirst = reject
   })
   let calls = 0
-  const app = mountDashboard([], {
+  const app = mountOverview([], {
     now: NOW,
     fetchTasks: async () => {
       if (calls++ === 0) return first

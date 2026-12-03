@@ -1,14 +1,24 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { authApi, notificationsApi } from '@/api'
+import { authApi, conversationsApi, friendsApi, notificationsApi } from '@/api'
 import type { NotificationItem } from '@/api/notifications'
 import ProfileSettingsDialog from '@/components/ProfileSettingsDialog.vue'
 import { useUserStore } from '@/store/user'
+import { useTeamStore } from '@/store/team'
+import { DOMAIN_CONFIGS, DOMAIN_LIST, resolveActiveMenu } from './nav-config'
+import type { AppDomain } from '@/router'
 
 const route = useRoute()
 const router = useRouter()
 const userStore = useUserStore()
+const teamStore = useTeamStore()
+
+const ROLE_LABELS: Record<string, string> = {
+  owner: '组长',
+  admin: '管理员',
+  member: '成员'
+}
 
 // token 持久化在 localStorage，userInfo 只在内存：刷新后凭 token 重新拉取；
 // 失败（401）由 Axios 响应拦截器统一清态并跳登录，这里无需额外处理
@@ -19,10 +29,11 @@ onMounted(() => {
       .then((info) => userStore.setUserInfo(info))
       .catch(() => {})
   }
-  // 通知铃铛（卡 G-1）：未读数 30s 轮询，与消息页未读同节奏、各自独立互不覆盖
-  void pollUnread()
+  void teamStore.loadTeams()
+  // 顶栏角标（Issue #60 U-1）：通知 / 好友申请 / 消息未读 30s 轮询
+  void pollBadges()
   pollTimer = setInterval(() => {
-    void pollUnread()
+    void pollBadges()
   }, POLL_INTERVAL_MS)
 })
 
@@ -30,19 +41,46 @@ onBeforeUnmount(() => {
   if (pollTimer) clearInterval(pollTimer)
 })
 
-// ---------------------------------------------------------------- 通知铃铛
+// ---------------------------------------------------------------- 顶栏角标轮询
 const POLL_INTERVAL_MS = 30_000
 const unreadCount = ref(0)
 const recentList = ref<NotificationItem[]>([])
+const friendPendingCount = ref(0)
+const messageUnreadCount = ref(0)
 let pollTimer: ReturnType<typeof setInterval> | null = null
 
-async function pollUnread(): Promise<void> {
+async function pollBadges(): Promise<void> {
   if (!userStore.token) return
+  // 三项各自容错：任一失败不影响其余角标
+  void pollUnread()
+  void pollFriendPending()
+  void pollMessageUnread()
+}
+
+async function pollUnread(): Promise<void> {
   try {
     const data = await notificationsApi.fetchUnreadCount()
     unreadCount.value = data.count
   } catch {
     // 轮询失败静默处理，不打扰用户
+  }
+}
+
+async function pollFriendPending(): Promise<void> {
+  try {
+    const data = await friendsApi.fetchFriendRequests()
+    friendPendingCount.value = data.incoming.length
+  } catch {
+    // 静默
+  }
+}
+
+async function pollMessageUnread(): Promise<void> {
+  try {
+    const data = await conversationsApi.fetchUnread()
+    messageUnreadCount.value = data.reduce((sum, item) => sum + item.unreadCount, 0)
+  } catch {
+    // 静默
   }
 }
 
@@ -90,32 +128,41 @@ function goAllNotifications(): void {
   void router.push('/notifications')
 }
 
-const menuItems = [
-  { path: '/dashboard', title: '工作台' },
-  { path: '/community', title: '组队广场' },
-  { path: '/overview', title: '项目概览' },
-  { path: '/projects', title: '项目管理' },
-  { path: '/tasks', title: '任务看板' },
-  { path: '/gantt', title: '甘特图' },
-  { path: '/literatures', title: '文献管理' },
-  { path: '/meetings', title: '会议管理' },
-  { path: '/achievements', title: '成果管理' },
-  { path: '/messages', title: '协作消息' },
-  { path: '/friends', title: '好友' },
-  { path: '/contribution', title: '参与度分析' },
-  { path: '/members', title: '课题组成员' }
-]
+function goFriendRequests(): void {
+  void router.push('/friends?tab=requests')
+}
+
+// ---------------------------------------------------------------- 双大类导航
+/** 当前大类：路由自带 domain 时跟随；通用个人页（通知/主页）保持上一次选择 */
+const activeDomain = ref<AppDomain>(
+  (route.meta.domain as AppDomain | undefined) ?? 'workspace'
+)
+
+watch(
+  () => route.meta.domain,
+  (domain) => {
+    if (domain) activeDomain.value = domain
+  }
+)
+
+/** 顶部切换大类：跳到该大类的默认页（侧栏菜单随之切换） */
+function handleDomainChange(domain: AppDomain): void {
+  void router.push(DOMAIN_CONFIGS[domain].defaultPath)
+}
 
 // 子页面（如 /community/12）让所属菜单项保持高亮
-const activeMenu = computed(
-  () => menuItems.find((item) => route.path.startsWith(`${item.path}/`))?.path ?? route.path
-)
+const activeMenu = computed(() => resolveActiveMenu(route.path, activeDomain.value))
 const pageTitle = computed(() => route.meta.title ?? '')
 const displayName = computed(() => userStore.userInfo?.nickname || '未登录')
+
+function handleTeamChange(id: string): void {
+  teamStore.setCurrentTeamId(id)
+}
 
 function handleCommand(command: string): void {
   if (command === 'logout') {
     userStore.reset()
+    teamStore.reset()
     void router.replace({ name: 'login' })
   } else if (command === 'settings') {
     settingsVisible.value = true
@@ -136,16 +183,70 @@ const settingsVisible = ref(false)
     <el-aside width="var(--app-aside-width)" class="app-aside">
       <div class="app-brand">科研协作平台</div>
       <el-menu :default-active="activeMenu" router class="app-menu">
-        <el-menu-item v-for="item in menuItems" :key="item.path" :index="item.path">
-          {{ item.title }}
-        </el-menu-item>
+        <el-menu-item-group
+          v-for="group in DOMAIN_CONFIGS[activeDomain].groups"
+          :key="group.label"
+          :title="group.label"
+        >
+          <el-menu-item v-for="item in group.items" :key="item.path" :index="item.path">
+            {{ item.title }}
+          </el-menu-item>
+        </el-menu-item-group>
       </el-menu>
     </el-aside>
 
     <el-container>
       <el-header class="app-header">
-        <span class="app-header-title">{{ pageTitle }}</span>
+        <div class="app-header-left">
+          <el-radio-group
+            :model-value="activeDomain"
+            size="small"
+            @change="(v: string | number | boolean) => handleDomainChange(v as AppDomain)"
+          >
+            <el-radio-button v-for="d in DOMAIN_LIST" :key="d.key" :value="d.key">
+              {{ d.label }}
+            </el-radio-button>
+          </el-radio-group>
+          <el-select
+            v-if="teamStore.teams.length > 0"
+            :model-value="teamStore.currentTeamId || 'all'"
+            class="team-switcher"
+            size="small"
+            @change="(v: string | number | boolean | undefined) => handleTeamChange(v === 'all' ? '' : String(v ?? ''))"
+          >
+            <el-option label="全部课题组" value="all" />
+            <el-option
+              v-for="team in teamStore.teams"
+              :key="team.id"
+              :label="`${team.name}（${ROLE_LABELS[team.role] ?? team.role}）`"
+              :value="team.id"
+            />
+          </el-select>
+        </div>
+
         <div class="app-header-right">
+          <span class="app-header-title">{{ pageTitle }}</span>
+
+          <!-- 消息未读角标：线③ C-1 私信独立页(/chat)落地后改为指向 /chat -->
+          <el-badge
+            :value="messageUnreadCount"
+            :hidden="messageUnreadCount === 0"
+            :max="99"
+            class="bell-badge"
+          >
+            <span class="bell-icon" title="协作消息" @click="router.push('/messages')">💬</span>
+          </el-badge>
+
+          <!-- 好友入口从侧边栏移到顶栏（Issue #60）：角标为待处理申请数 -->
+          <el-badge
+            :value="friendPendingCount"
+            :hidden="friendPendingCount === 0"
+            :max="99"
+            class="bell-badge"
+          >
+            <span class="bell-icon" title="好友" @click="goFriendRequests">👥</span>
+          </el-badge>
+
           <el-popover placement="bottom-end" :width="360" trigger="click" @show="loadRecent">
             <template #reference>
               <el-badge
@@ -234,6 +335,16 @@ const settingsVisible = ref(false)
   height: var(--app-header-height);
   background: #ffffff;
   border-bottom: 1px solid var(--app-border);
+}
+
+.app-header-left {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.team-switcher {
+  width: 220px;
 }
 
 .app-header-title {

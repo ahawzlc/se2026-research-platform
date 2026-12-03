@@ -22,7 +22,7 @@ function main() {
   if (baseline.status !== 0)
     throw new Error(`先修复未变异的基线：\n${baseline.stdout}\n${baseline.stderr}`)
   const utils = 'src/utils/overview.ts'
-  const dashboard = 'src/views/DashboardView.vue'
+  const overview = 'src/views/OverviewView.vue'
   const mutations = [
     ['取消负责人过滤', utils, 'task.assigneeId === userId && ', ''],
     [
@@ -32,10 +32,10 @@ function main() {
       'task.assigneeId === userId'
     ],
     ['只读第一页', utils, 'all.push(...result.list)', 'all.push(...result.list); return all'],
-    ['不传当前用户 id', dashboard, 'loadMyTasks(userStore.userInfo?.id)', 'loadMyTasks()'],
+    ['不传当前用户 id', overview, 'loadMyTasks(userStore.userInfo?.id)', 'loadMyTasks()'],
     [
       '取消逾期红标 class',
-      dashboard,
+      overview,
       ':class="{ \'is-overdue\': isTaskOverdue(task) }"',
       ':class="{ \'is-overdue\': false }"'
     ],

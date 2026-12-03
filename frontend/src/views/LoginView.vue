@@ -52,7 +52,7 @@ async function handleSubmit(): Promise<void> {
     userStore.setToken(result.token)
     userStore.setUserInfo(result.user)
     ElMessage.success(mode.value === 'login' ? '登录成功' : '注册成功')
-    const redirect = typeof route.query.redirect === 'string' ? route.query.redirect : '/dashboard'
+    const redirect = typeof route.query.redirect === 'string' ? route.query.redirect : '/overview'
     await router.replace(redirect)
   } catch {
     // 错误提示由 Axios 响应拦截器统一处理，此处无需重复提示
