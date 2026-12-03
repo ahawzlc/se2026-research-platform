@@ -1,9 +1,21 @@
-import { Body, Controller, Get, Param, Post, Put, Query } from '@nestjs/common';
+import {
+  Body,
+  Controller,
+  Delete,
+  Get,
+  HttpCode,
+  HttpStatus,
+  Param,
+  Post,
+  Put,
+  Query,
+} from '@nestjs/common';
 import { ApiOperation, ApiTags } from '@nestjs/swagger';
 import { TeamsService } from './teams.service';
 import { CreateTeamDto } from './dto/create-team.dto';
 import { JoinTeamDto } from './dto/join-team.dto';
 import { UpdateMemberRoleDto } from './dto/update-member-role.dto';
+import { TransferOwnerDto } from './dto/transfer-owner.dto';
 import { ListMembersQueryDto } from './dto/list-members.query';
 import { CurrentUser } from '../common/decorators/current-user.decorator';
 import type { CurrentUserPayload } from '../common/decorators/current-user.decorator';
@@ -50,5 +62,36 @@ export class TeamsController {
     @Body() dto: UpdateMemberRoleDto,
   ) {
     return this.teams.updateMemberRole(id, user.userId, userId, dto);
+  }
+
+  @Post(':id/leave')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({
+    summary: '退出课题组（组长多人时需先转让；仅剩组长本人时退出并解散）',
+  })
+  leave(@CurrentUser() user: CurrentUserPayload, @Param('id') id: string) {
+    return this.teams.leaveTeam(id, user.userId);
+  }
+
+  @Put(':id/owner')
+  @ApiOperation({
+    summary: '转让组长身份（仅组长可操作；原组长降为管理员）',
+  })
+  transferOwner(
+    @CurrentUser() user: CurrentUserPayload,
+    @Param('id') id: string,
+    @Body() dto: TransferOwnerDto,
+  ) {
+    return this.teams.transferOwner(id, user.userId, dto);
+  }
+
+  @Delete(':id/members/:userId')
+  @ApiOperation({ summary: '移除课题组成员（仅组长可操作）' })
+  removeMember(
+    @CurrentUser() user: CurrentUserPayload,
+    @Param('id') id: string,
+    @Param('userId') userId: string,
+  ) {
+    return this.teams.removeMember(id, user.userId, userId);
   }
 }

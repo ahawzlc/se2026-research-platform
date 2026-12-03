@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref } from 'vue'
-import { ElMessage } from 'element-plus'
+import { ElMessage, ElMessageBox } from 'element-plus'
 import type { FormInstance, FormRules } from 'element-plus'
 import { teamsApi } from '@/api'
 import type { AssignableRole, CreatedTeam, MyTeamItem, TeamMemberItem } from '@/api/teams'
@@ -11,7 +11,7 @@ const currentTeamId = ref('')
 const currentTeam = computed(() =>
   teams.value.find((team) => team.id === currentTeamId.value)
 )
-/** 是否组长：控制角色修改入口的显隐 */
+/** 是否组长：控制角色修改、转让组长与移除成员入口的显隐 */
 const isOwner = computed(() => currentTeam.value?.role === 'owner')
 
 /** 成员表格状态（组规模小，固定每页 50，翻页仍走分页接口） */
@@ -20,6 +20,11 @@ const total = ref(0)
 const page = ref(1)
 const size = ref(50)
 const loading = ref(false)
+const leaveLoading = ref(false)
+const actionUserId = ref('')
+
+/** 仅剩组长本人时，退出会一并解散该课题组 */
+const isSoleOwner = computed(() => isOwner.value && !loading.value && total.value <= 1)
 
 async function loadTeams(): Promise<void> {
   teams.value = await teamsApi.fetchMyTeams()
@@ -76,6 +81,104 @@ async function handleRoleChange(row: TeamMemberItem, role: AssignableRole): Prom
   } catch {
     // 失败提示由拦截器统一处理；回拉列表还原下拉状态
     await loadMembers()
+  }
+}
+
+// ---------------------------------------------------------------- 退出 / 转让 / 移除
+
+async function handleLeave(): Promise<void> {
+  if (!currentTeam.value || !currentTeamId.value) return
+  if (isOwner.value && total.value > 1) {
+    ElMessage.warning('您是当前课题组组长，请先在下方成员列表中将组长转让给其他成员后再退出')
+    return
+  }
+
+  const teamName = currentTeam.value.name
+  const confirmText = isSoleOwner.value
+    ? `当前课题组「${teamName}」仅剩您一名成员，退出后将自动解散该课题组且原邀请码失效，确定继续吗？`
+    : `确定要退出课题组「${teamName}」吗？退出后将无法访问该组下的项目与协作内容，历史记录会保留，日后仍可凭邀请码重新加入。`
+  const confirmTitle = isSoleOwner.value ? '退出并解散课题组' : '退出课题组'
+
+  try {
+    await ElMessageBox.confirm(confirmText, confirmTitle, {
+      type: 'warning',
+      confirmButtonText: isSoleOwner.value ? '确认解散并退出' : '确认退出',
+      cancelButtonText: '取消'
+    })
+  } catch {
+    return
+  }
+
+  leaveLoading.value = true
+  try {
+    const result = await teamsApi.leaveTeam(currentTeamId.value)
+    ElMessage.success(result.dissolved ? '已退出并解散课题组' : '已退出课题组')
+    await loadTeams()
+  } catch {
+    // 失败提示由拦截器统一处理
+  } finally {
+    leaveLoading.value = false
+  }
+}
+
+async function handleTransferOwner(row: TeamMemberItem): Promise<void> {
+  if (!currentTeamId.value) return
+  const displayName = row.nickname || row.username
+  try {
+    await ElMessageBox.confirm(
+      `确定将「${displayName}」设为新组长吗？转让后您的角色将变为管理员。`,
+      '转让组长',
+      {
+        type: 'warning',
+        confirmButtonText: '确认转让',
+        cancelButtonText: '取消'
+      }
+    )
+  } catch {
+    return
+  }
+
+  actionUserId.value = row.userId
+  try {
+    await teamsApi.transferTeamOwner(currentTeamId.value, row.userId)
+    ElMessage.success(`已将组长转让给「${displayName}」`)
+    await loadTeams()
+  } catch {
+    // 失败提示由拦截器统一处理
+  } finally {
+    actionUserId.value = ''
+  }
+}
+
+async function handleRemoveMember(row: TeamMemberItem): Promise<void> {
+  if (!currentTeamId.value) return
+  const displayName = row.nickname || row.username
+  try {
+    await ElMessageBox.confirm(
+      `确定将「${displayName}」移出当前课题组吗？其历史记录将保留，日后可凭邀请码重新加入。`,
+      '移除成员',
+      {
+        type: 'warning',
+        confirmButtonText: '确认移除',
+        cancelButtonText: '取消'
+      }
+    )
+  } catch {
+    return
+  }
+
+  actionUserId.value = row.userId
+  try {
+    await teamsApi.removeTeamMember(currentTeamId.value, row.userId)
+    ElMessage.success(`已将「${displayName}」移出课题组`)
+    if (members.value.length <= 1 && page.value > 1) {
+      page.value -= 1
+    }
+    await loadMembers()
+  } catch {
+    // 失败提示由拦截器统一处理
+  } finally {
+    actionUserId.value = ''
   }
 }
 
@@ -186,6 +289,16 @@ onMounted(() => {
         </el-select>
         <span v-if="currentTeam" class="team-meta">入组时间：{{ currentTeam.joinedAt }}</span>
         <div class="toolbar-actions">
+          <el-button
+            v-if="currentTeam"
+            type="danger"
+            plain
+            :loading="leaveLoading"
+            :disabled="loading"
+            @click="handleLeave"
+          >
+            {{ isSoleOwner ? '退出并解散' : '退出课题组' }}
+          </el-button>
           <el-button @click="joinVisible = true">凭邀请码入组</el-button>
           <el-button type="primary" @click="createVisible = true">创建课题组</el-button>
         </div>
@@ -221,6 +334,31 @@ onMounted(() => {
           </template>
         </el-table-column>
         <el-table-column prop="joinedAt" label="加入时间" width="180" />
+        <el-table-column v-if="isOwner" label="操作" width="160">
+          <template #default="{ row }">
+            <template v-if="row.role !== 'owner'">
+              <el-button
+                link
+                type="primary"
+                size="small"
+                :loading="actionUserId === row.userId"
+                @click="handleTransferOwner(row)"
+              >
+                设为组长
+              </el-button>
+              <el-button
+                link
+                type="danger"
+                size="small"
+                :loading="actionUserId === row.userId"
+                @click="handleRemoveMember(row)"
+              >
+                移除
+              </el-button>
+            </template>
+            <span v-else class="owner-self-hint">—</span>
+          </template>
+        </el-table-column>
       </el-table>
 
       <div class="pager">
@@ -325,6 +463,10 @@ onMounted(() => {
   margin-left: 6px;
   font-size: 12px;
   color: #909399;
+}
+
+.owner-self-hint {
+  color: #c0c4cc;
 }
 
 .pager {

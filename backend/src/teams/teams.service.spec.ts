@@ -46,12 +46,15 @@ const userBrief = {
 
 function createService() {
   const tx = {
-    team: { create: jest.fn() },
+    team: { create: jest.fn(), update: jest.fn() },
     teamMember: {
       create: jest.fn(),
       findFirst: jest.fn(),
       updateMany: jest.fn(),
+      update: jest.fn(),
+      count: jest.fn(),
     },
+    $queryRaw: jest.fn(),
   };
   const prisma = {
     team: { findFirst: jest.fn() },
@@ -464,5 +467,248 @@ describe('TeamsService.updateMemberRole', () => {
     });
     expect(result.role).toBe('admin');
     expect(result.userId).toBe('2');
+  });
+});
+
+/** 退出/转让/移除共用：让 lockTeam 返回有效行（FOR UPDATE 原生 SQL） */
+function lockTeamOk(ctx: ReturnType<typeof createService>) {
+  ctx.tx.$queryRaw.mockResolvedValue([{ id: 7n, ownerId: 1n }]);
+}
+
+describe('TeamsService.leaveTeam（Issue #77）', () => {
+  it('路径 id 非数字或组不存在抛 404（锁行返回空）', async () => {
+    const ctx = createService();
+    await expectBizError(
+      ctx.service.leaveTeam('abc', '1'),
+      404,
+      '课题组不存在',
+    );
+    ctx.tx.$queryRaw.mockResolvedValue([]);
+    await expectBizError(
+      ctx.service.leaveTeam('999', '1'),
+      404,
+      '课题组不存在',
+    );
+  });
+
+  it('非本组成员抛 403', async () => {
+    const ctx = createService();
+    lockTeamOk(ctx);
+    ctx.tx.teamMember.findFirst.mockResolvedValue(null);
+    await expectBizError(
+      ctx.service.leaveTeam('7', '2'),
+      403,
+      '不是该课题组的成员，无权访问',
+    );
+  });
+
+  it('组长且组内还有其他成员：抛 409 提示先转让', async () => {
+    const ctx = createService();
+    lockTeamOk(ctx);
+    ctx.tx.teamMember.findFirst.mockResolvedValue(
+      buildMember({ role: 'owner' }),
+    );
+    ctx.tx.teamMember.count.mockResolvedValue(2);
+    await expectBizError(
+      ctx.service.leaveTeam('7', '1'),
+      409,
+      '组长退出前请先将组长转让给其他成员',
+    );
+    expect(ctx.tx.teamMember.update).not.toHaveBeenCalled();
+    expect(ctx.tx.team.update).not.toHaveBeenCalled();
+  });
+
+  it('组长且仅剩自己一人：同事务软删成员行与课题组（退出并解散）', async () => {
+    const ctx = createService();
+    lockTeamOk(ctx);
+    ctx.tx.teamMember.findFirst.mockResolvedValue(
+      buildMember({ role: 'owner' }),
+    );
+    ctx.tx.teamMember.count.mockResolvedValue(0);
+
+    const result = await ctx.service.leaveTeam('7', '1');
+
+    expect(result).toEqual({ left: true, dissolved: true });
+    expect(ctx.tx.teamMember.update).toHaveBeenCalledWith({
+      where: { id: 100n },
+      data: { deleted: 1 },
+    });
+    expect(ctx.tx.team.update).toHaveBeenCalledWith({
+      where: { id: 7n },
+      data: { deleted: 1 },
+    });
+    // 事务内先锁 team 行再读成员，防止并发转让/解散
+    const [sql] = ctx.tx.$queryRaw.mock.calls[0] as [unknown];
+    expect(String(sql)).toContain('FOR UPDATE');
+  });
+
+  it('普通成员/管理员退出：只软删本人成员行，不动课题组', async () => {
+    const ctx = createService();
+    lockTeamOk(ctx);
+    ctx.tx.teamMember.findFirst.mockResolvedValue(
+      buildMember({ id: 101n, userId: 2n, role: 'admin' }),
+    );
+
+    const result = await ctx.service.leaveTeam('7', '2');
+
+    expect(result).toEqual({ left: true, dissolved: false });
+    expect(ctx.tx.teamMember.update).toHaveBeenCalledWith({
+      where: { id: 101n },
+      data: { deleted: 1 },
+    });
+    expect(ctx.tx.team.update).not.toHaveBeenCalled();
+    expect(ctx.tx.teamMember.count).not.toHaveBeenCalled();
+  });
+});
+
+describe('TeamsService.transferOwner（Issue #77）', () => {
+  function setup() {
+    const ctx = createService();
+    lockTeamOk(ctx);
+    return ctx;
+  }
+
+  it('非组长操作抛 403；转让给自己抛 400', async () => {
+    const ctx = setup();
+    ctx.tx.teamMember.findFirst.mockResolvedValue(
+      buildMember({ id: 101n, userId: 2n, role: 'member' }),
+    );
+    await expectBizError(
+      ctx.service.transferOwner('7', '2', { newOwnerUserId: '1' }),
+      403,
+      '仅组长可转让组长身份',
+    );
+
+    const ctx2 = setup();
+    ctx2.tx.teamMember.findFirst.mockResolvedValue(
+      buildMember({ role: 'owner' }),
+    );
+    await expectBizError(
+      ctx2.service.transferOwner('7', '1', { newOwnerUserId: '1' }),
+      400,
+      '不能将组长转让给自己',
+    );
+  });
+
+  it('目标不是有效成员抛 404；newOwnerUserId 非数字抛 400', async () => {
+    const ctx = setup();
+    ctx.tx.teamMember.findFirst
+      .mockResolvedValueOnce(buildMember({ role: 'owner' }))
+      .mockResolvedValueOnce(null);
+    await expectBizError(
+      ctx.service.transferOwner('7', '1', { newOwnerUserId: '9' }),
+      404,
+      '目标用户不是课题组成员',
+    );
+
+    const ctx2 = setup();
+    ctx2.tx.teamMember.findFirst.mockResolvedValue(
+      buildMember({ role: 'owner' }),
+    );
+    await expectBizError(
+      ctx2.service.transferOwner('7', '1', { newOwnerUserId: 'x' }),
+      400,
+      '新组长用户 ID 必须为正整数字符串',
+    );
+  });
+
+  it('转让成功：同一事务更新 ownerId、目标升 owner、原组长降 admin', async () => {
+    const ctx = setup();
+    ctx.tx.teamMember.findFirst
+      .mockResolvedValueOnce(buildMember({ role: 'owner' })) // 操作者
+      .mockResolvedValueOnce({
+        ...buildMember({ id: 101n, userId: 2n, role: 'member' }),
+        user: userBrief,
+      }); // 目标
+    ctx.tx.team.update.mockResolvedValue({});
+
+    const result = await ctx.service.transferOwner('7', '1', {
+      newOwnerUserId: '2',
+    });
+
+    expect(ctx.tx.team.update).toHaveBeenCalledWith({
+      where: { id: 7n },
+      data: { ownerId: 2n },
+    });
+    expect(ctx.tx.teamMember.update).toHaveBeenNthCalledWith(1, {
+      where: { id: 100n },
+      data: { role: 'admin' },
+    });
+    expect(ctx.tx.teamMember.update).toHaveBeenNthCalledWith(2, {
+      where: { id: 101n },
+      data: { role: 'owner' },
+    });
+    expect(result.role).toBe('owner');
+    expect(result.userId).toBe('2');
+  });
+});
+
+describe('TeamsService.removeMember（Issue #77）', () => {
+  function setup() {
+    const ctx = createService();
+    lockTeamOk(ctx);
+    return ctx;
+  }
+
+  it('非组长抛 403；移除自己抛 400；移除组长抛 400；目标不存在抛 404', async () => {
+    const ctx = setup();
+    ctx.tx.teamMember.findFirst.mockResolvedValue(
+      buildMember({ id: 101n, userId: 2n, role: 'member' }),
+    );
+    await expectBizError(
+      ctx.service.removeMember('7', '2', '3'),
+      403,
+      '仅组长可移除成员',
+    );
+
+    const ctx2 = setup();
+    ctx2.tx.teamMember.findFirst.mockResolvedValue(
+      buildMember({ role: 'owner' }),
+    );
+    await expectBizError(
+      ctx2.service.removeMember('7', '1', '1'),
+      400,
+      '不能移除自己，请使用退出课题组',
+    );
+
+    const ctx3 = setup();
+    ctx3.tx.teamMember.findFirst
+      .mockResolvedValueOnce(buildMember({ role: 'owner' }))
+      .mockResolvedValueOnce(
+        buildMember({ id: 102n, userId: 3n, role: 'owner' }),
+      );
+    await expectBizError(
+      ctx3.service.removeMember('7', '1', '3'),
+      400,
+      '不能移除组长',
+    );
+
+    const ctx4 = setup();
+    ctx4.tx.teamMember.findFirst
+      .mockResolvedValueOnce(buildMember({ role: 'owner' }))
+      .mockResolvedValueOnce(null);
+    await expectBizError(
+      ctx4.service.removeMember('7', '1', '9'),
+      404,
+      '该用户不是课题组成员',
+    );
+  });
+
+  it('组长移除普通成员：软删目标成员行', async () => {
+    const ctx = setup();
+    ctx.tx.teamMember.findFirst
+      .mockResolvedValueOnce(buildMember({ role: 'owner' }))
+      .mockResolvedValueOnce(
+        buildMember({ id: 101n, userId: 2n, role: 'member' }),
+      );
+
+    const result = await ctx.service.removeMember('7', '1', '2');
+
+    expect(result).toEqual({ removed: true });
+    expect(ctx.tx.teamMember.update).toHaveBeenCalledWith({
+      where: { id: 101n },
+      data: { deleted: 1 },
+    });
+    expect(ctx.tx.team.update).not.toHaveBeenCalled();
   });
 });
