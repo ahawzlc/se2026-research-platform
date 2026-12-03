@@ -21,6 +21,7 @@ import { UsersModule } from './users/users.module';
 import { FriendsModule } from './friends/friends.module';
 import { RateLimitModule } from './common/rate-limit.module';
 import { CommunityModule } from './community/community.module';
+import { RealtimeModule } from './realtime/realtime.module';
 
 @Module({
   imports: [
@@ -30,6 +31,7 @@ import { CommunityModule } from './community/community.module';
     }),
     ScheduleModule.forRoot(),
     PrismaModule,
+    RealtimeModule,
     ActivityModule,
     StatsModule,
     AuthModule,
