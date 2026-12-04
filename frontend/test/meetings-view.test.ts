@@ -476,7 +476,9 @@ describe('会议讨论区（T-2 / F-1）', () => {
     await openDetail(wrapper)
 
     // 选一个附件（el-upload 的 on-change 是 prop，直接调 prop）
-    const upload = wrapper.findComponent({ name: 'ElUpload' })
+    // 注意：页面上现在有**两个** el-upload（讨论区附件 + 会议纪要材料），
+    // 必须按 class 定位讨论区那个，否则会拿到纪要的上传控件（评审回归）。
+    const upload = wrapper.findComponent('.discussion-upload')
     const onChange = (upload.props() as Record<string, unknown>)['onChange'] as
       | ((f: unknown) => void)
       | undefined

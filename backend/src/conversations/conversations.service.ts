@@ -356,7 +356,11 @@ export class ConversationsService {
               project: { teamId: teamIdIn, deleted: 0 },
               ...(like ? { title: like } : {}),
             },
-            select: { id: true, title: true, project: { select: { name: true } } },
+            select: {
+              id: true,
+              title: true,
+              project: { select: { name: true } },
+            },
             orderBy: { id: 'desc' },
             take: 20,
           })
@@ -369,7 +373,11 @@ export class ConversationsService {
               teamId: teamIdIn,
               ...(like ? { title: like } : {}),
             },
-            select: { id: true, title: true, project: { select: { name: true } } },
+            select: {
+              id: true,
+              title: true,
+              project: { select: { name: true } },
+            },
             orderBy: { id: 'desc' },
             take: 20,
           })
@@ -422,7 +430,11 @@ export class ConversationsService {
       else if (item.refType === 'achievement') achievementIds.push(id);
       else if (item.refType === 'literature') literatureIds.push(id);
     }
-    if (projectIds.length === 0 && achievementIds.length === 0 && literatureIds.length === 0) {
+    if (
+      projectIds.length === 0 &&
+      achievementIds.length === 0 &&
+      literatureIds.length === 0
+    ) {
       return;
     }
 
@@ -436,17 +448,29 @@ export class ConversationsService {
       achievementIds.length > 0
         ? this.prisma.achievement.findMany({
             where: { id: { in: achievementIds }, deleted: 0 },
-            select: { id: true, title: true, project: { select: { name: true } } },
+            select: {
+              id: true,
+              title: true,
+              project: { select: { name: true } },
+            },
           })
         : [],
       literatureIds.length > 0
         ? this.prisma.literature.findMany({
             where: { id: { in: literatureIds }, deleted: 0 },
-            select: { id: true, title: true, project: { select: { name: true } } },
+            select: {
+              id: true,
+              title: true,
+              project: { select: { name: true } },
+            },
           })
-        : [],    ]);
+        : [],
+    ]);
 
-    const titleByKey = new Map<string, { title: string; projectName: string }>();
+    const titleByKey = new Map<
+      string,
+      { title: string; projectName: string }
+    >();
     for (const p of projects ?? []) {
       titleByKey.set(`project:${p.id}`, { title: p.name, projectName: '' });
     }
@@ -1358,7 +1382,11 @@ export class ConversationsService {
       else if (item.refType === 'meeting') meetingIds.push(id);
       else if (item.refType === 'task') taskIds.push(id);
     }
-    if (projectIds.length === 0 && meetingIds.length === 0 && taskIds.length === 0) {
+    if (
+      projectIds.length === 0 &&
+      meetingIds.length === 0 &&
+      taskIds.length === 0
+    ) {
       return;
     }
 
@@ -1396,13 +1424,16 @@ export class ConversationsService {
 
     // 收集需要查名的 teamId，一次取回（避免逐会话查名）
     const teamIds = [...new Set([...teamIdByRef.values()])];
-    const teams = teamIds.length > 0
-      ? await this.prisma.team.findMany({
-          where: { id: { in: teamIds }, deleted: 0 },
-          select: { id: true, name: true },
-        })
-      : [];
-    const nameByTeamId = new Map((teams ?? []).map((t) => [t.id.toString(), t.name]));
+    const teams =
+      teamIds.length > 0
+        ? await this.prisma.team.findMany({
+            where: { id: { in: teamIds }, deleted: 0 },
+            select: { id: true, name: true },
+          })
+        : [];
+    const nameByTeamId = new Map(
+      (teams ?? []).map((t) => [t.id.toString(), t.name]),
+    );
 
     for (const item of items) {
       if (!item.refId) continue;
@@ -1436,9 +1467,6 @@ export class ConversationsService {
       select: { id: true, name: true },
     });
     const teamNameById = new Map(teams.map((t) => [t.id.toString(), t.name]));
-    const myRoleByTeam = new Map(
-      memberships.map((m) => [m.teamId.toString(), m.role]),
-    );
 
     const peerMembers = await this.prisma.teamMember.findMany({
       where: { teamId: { in: teamIds }, userId: { not: me }, deleted: 0 },
