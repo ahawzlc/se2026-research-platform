@@ -21,6 +21,10 @@ interface MessageRow {
     mimeType: string | null;
     deleted: number;
   } | null;
+  /** 引用类型（Issue #70 C-2；引用消息才有） */
+  refType?: string | null;
+  /** 引用对象 id（Issue #70 C-2） */
+  refId?: bigint | null;
 }
 
 function createService() {
@@ -864,7 +868,10 @@ describe('ConversationsService.sendConversationMessage（文件消息）', () =>
  * 自己发的消息**不计未读**（unreadIncrement = 0）。
  */
 describe('ConversationsService 实时推送（卡 W-2）', () => {
-  function primeSend(prisma: ReturnType<typeof createService>['prisma'], tx: ReturnType<typeof createService>['tx']) {
+  function primeSend(
+    prisma: ReturnType<typeof createService>['prisma'],
+    tx: ReturnType<typeof createService>['tx'],
+  ) {
     prisma.conversationMember.findFirst.mockResolvedValue({ id: 1n });
     prisma.conversation.findFirst.mockResolvedValue({
       type: 'group',
@@ -944,9 +951,15 @@ describe('ConversationsService 实时推送（卡 W-2）', () => {
  * 复用 message 表已有的 ref_type / ref_id 两列（此前无人写入），**零表结构改动**。
  */
 describe('ConversationsService 引用消息（Issue #70 C-2）', () => {
-  function primeSend(prisma: ReturnType<typeof createService>['prisma'], tx: ReturnType<typeof createService>['tx']) {
+  function primeSend(
+    prisma: ReturnType<typeof createService>['prisma'],
+    tx: ReturnType<typeof createService>['tx'],
+  ) {
     prisma.conversationMember.findFirst.mockResolvedValue({ id: 1n });
-    prisma.conversation.findFirst.mockResolvedValue({ type: 'group', refId: null });
+    prisma.conversation.findFirst.mockResolvedValue({
+      type: 'group',
+      refId: null,
+    });
     prisma.teamMember.findMany.mockResolvedValue([{ teamId: 7n }]);
     tx.message.create.mockResolvedValue({
       id: 500n,
@@ -990,7 +1003,14 @@ describe('ConversationsService 引用消息（Issue #70 C-2）', () => {
     prisma.project.findFirst.mockResolvedValue(null);
 
     await expect(
-      service.sendConversationMessage('1', '5', '引用', undefined, 'project', '88'),
+      service.sendConversationMessage(
+        '1',
+        '5',
+        '引用',
+        undefined,
+        'project',
+        '88',
+      ),
     ).rejects.toMatchObject({ code: 400, message: '引用的项目不存在' });
   });
 
@@ -1001,7 +1021,14 @@ describe('ConversationsService 引用消息（Issue #70 C-2）', () => {
     prisma.project.findFirst.mockResolvedValue({ id: 88n, teamId: 9n });
 
     await expect(
-      service.sendConversationMessage('1', '5', '引用', undefined, 'project', '88'),
+      service.sendConversationMessage(
+        '1',
+        '5',
+        '引用',
+        undefined,
+        'project',
+        '88',
+      ),
     ).rejects.toMatchObject({ code: 403, message: '无权引用该项目的成员' });
   });
 
@@ -1043,7 +1070,9 @@ describe('ConversationsService 引用消息（Issue #70 C-2）', () => {
         refId: 88n,
       },
     ]);
-    prisma.project.findMany.mockResolvedValue([{ id: 88n, name: '智能感知平台' }]);
+    prisma.project.findMany.mockResolvedValue([
+      { id: 88n, name: '智能感知平台' },
+    ]);
 
     const result = await service.listMessages(5n, 50);
     expect(result[0].ref).toEqual({
