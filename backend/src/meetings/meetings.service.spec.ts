@@ -480,9 +480,7 @@ describe('MeetingsService 未读角标（Issue #71 M-2）', () => {
       { userId: 1n, teamId: 7n } as { userId: bigint },
     ]);
     prisma.meeting.count.mockResolvedValue(1);
-    prisma.meeting.findMany.mockResolvedValue([
-      buildMeeting({ id: 5n }),
-    ]);
+    prisma.meeting.findMany.mockResolvedValue([buildMeeting({ id: 5n })]);
 
     // 我参与的会议讨论区（会话 id 90），已读位点在 t1
     const t1 = new Date('2026-11-24T00:00:00Z');
@@ -528,7 +526,9 @@ describe('MeetingsService 未读角标（Issue #71 M-2）', () => {
 
     const result = await service.list('1', { page: 1, size: 10 });
 
-    const byId = new Map(result.list.map((item) => [item.id, item.unreadCount]));
+    const byId = new Map(
+      result.list.map((item) => [item.id, item.unreadCount]),
+    );
     expect(byId.get('5')).toBe(2);
     expect(byId.get('6')).toBe(1);
   });

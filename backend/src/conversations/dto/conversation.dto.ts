@@ -18,7 +18,11 @@ import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
  * 一条消息只引用一个对象——高频动作是「引用这条项目 / 这篇文献」，
  * 多引用要 JSON 列或子表，会把 W1 表结构冻结变成反复讨论。
  */
-export const MESSAGE_REF_TYPES = ['project', 'achievement', 'literature'] as const;
+export const MESSAGE_REF_TYPES = [
+  'project',
+  'achievement',
+  'literature',
+] as const;
 export type MessageRefType = (typeof MESSAGE_REF_TYPES)[number];
 
 /** 创建/获取项目讨论区入参 */
