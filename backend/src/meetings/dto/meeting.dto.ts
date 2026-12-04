@@ -99,3 +99,31 @@ export class UpdateMeetingDto {
   @IsString({ each: true })
   attendeeIds?: string[];
 }
+
+/**
+ * 人工填写 / 编辑会议纪要入参（卡 M-1+，线③）。
+ *
+ * 纪要是自由文本（Markdown 风格），后端不解析校验格式——
+ * 人可编辑的字段就该让人随便写；结构化解析只用于「待办转任务」时。
+ */
+export class SaveMinutesDto {
+  @ApiProperty({ description: '纪要正文（Markdown；最长 20000 个字符）' })
+  @IsString()
+  @MaxLength(20000, { message: '纪要最长 20000 个字符' })
+  minutes!: string;
+}
+
+/**
+ * 上传会议材料入参（卡 M-1+，线③）。
+ *
+ * fileId 指向已通过统一上传接口落库的 file.id——
+ * 会议材料走与其他附件完全一样的上传流程，不另开一条路。
+ */
+export class UploadMeetingMaterialDto {
+  @ApiProperty({ description: '已上传文件的 id（file.id）' })
+  @IsString()
+  @IsNotEmpty({ message: 'fileId 不能为空' })
+  @MaxLength(20, { message: 'fileId 最长 20 个字符' })
+  @Matches(/^\d+$/, { message: 'fileId 非法' })
+  fileId!: string;
+}
