@@ -83,7 +83,7 @@ export interface HandleResult {
     status: PostStatus
     team: { id: string; name: string } | null
   }
-  /** 仅「本次审批自动创建了课题组」时返回：邀请码只在创建时给出一次 */
+  /** 仅「本次审批自动创建了课题组」时返回；组长之后可在成员管理页重看 */
   inviteCode?: string
 }
 

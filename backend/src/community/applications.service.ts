@@ -36,7 +36,7 @@ export interface HandleResult {
     status: string;
     team: { id: string; name: string } | null;
   };
-  /** 仅「本次审批自动创建了课题组」时返回：邀请码只在创建时给出一次 */
+  /** 仅「本次审批自动创建了课题组」时返回；组长之后可经 GET /teams/:id/invite-code 重看 */
   inviteCode?: string;
 }
 
@@ -282,7 +282,7 @@ export class CommunityApplicationsService {
             data: { teamId: created.id },
           });
           teamId = created.id;
-          // 邀请码只随创建给出一次，交还给组长用于线下拉人
+          // 邀请码随创建返回给组长，之后可随时经 GET /teams/:id/invite-code 重看
           inviteCode = created.inviteCode;
         }
 
