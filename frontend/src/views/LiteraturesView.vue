@@ -7,6 +7,7 @@ import { fileApi, literaturesApi, projectsApi, teamsApi } from '@/api'
 import type { LiteratureItem, ReadStatus } from '@/api/literatures'
 import type { ProjectItem } from '@/api/projects'
 import type { MyTeamItem } from '@/api/teams'
+import { formatFileSize } from '@/utils/display'
 
 /** 阅读状态中文名与标签配色（枚举与后端 READ_STATUSES 对齐，不得自造） */
 const READ_STATUS_META: Record<ReadStatus, { label: string; tag: 'info' | 'warning' | 'success' }> = {
@@ -268,15 +269,31 @@ onMounted(() => {
           </div>
         </template>
       </el-table-column>
-      <el-table-column label="来源" min-width="160">
+      <el-table-column label="来源" min-width="220">
         <template #default="{ row }">
-          <a v-if="row.sourceUrl" :href="row.sourceUrl" target="_blank" rel="noopener" class="file-link">
-            外链
-          </a>
-          <a v-else-if="row.fileUrl" :href="row.fileUrl" target="_blank" class="file-link">
-            {{ row.fileName }}
-          </a>
-          <span v-else class="muted">—</span>
+          <!-- 外链与附件各自独立展示：同时登记两者时都要可见（Issue #95） -->
+          <div v-if="row.sourceUrl" class="source-row">
+            <a :href="row.sourceUrl" target="_blank" rel="noopener" class="file-link">
+              <span aria-hidden="true">🔗</span>
+              外链
+            </a>
+          </div>
+          <div v-if="row.fileUrl" class="source-row">
+            <a
+              :href="row.fileUrl"
+              target="_blank"
+              rel="noopener"
+              :download="row.fileName"
+              class="file-link file-download"
+              :title="`点击下载：${row.fileName}（${formatFileSize(row.fileSize)}）`"
+            >
+              <span aria-hidden="true">📎</span>
+              <span class="file-name">{{ row.fileName }}</span>
+              <span class="file-size">({{ formatFileSize(row.fileSize) }})</span>
+              <span class="file-action">下载</span>
+            </a>
+          </div>
+          <span v-if="!row.sourceUrl && !row.fileUrl" class="muted">—</span>
         </template>
       </el-table-column>
       <el-table-column label="阅读状态" width="130">
@@ -298,8 +315,19 @@ onMounted(() => {
       </el-table-column>
       <el-table-column prop="uploaderName" label="登记人" width="120" />
       <el-table-column prop="createdAt" label="登记时间" width="170" />
-      <el-table-column label="操作" width="130" fixed="right">
+      <el-table-column label="操作" width="180" fixed="right">
         <template #default="{ row }">
+          <!-- 有附件时提供显式下载入口；download 属性让同源文件按原文件名落盘（Issue #95） -->
+          <el-button
+            v-if="row.fileId"
+            link
+            type="primary"
+            tag="a"
+            :href="row.fileUrl"
+            :download="row.fileName"
+          >
+            下载
+          </el-button>
           <el-button link type="primary" @click="openEdit(row)">编辑</el-button>
           <el-button link type="danger" @click="handleRemove(row)">删除</el-button>
         </template>
@@ -421,6 +449,39 @@ onMounted(() => {
 
 .file-link:hover {
   text-decoration: underline;
+}
+
+/* 来源列：外链与附件分行展示，避免同时存在时互相挤占 */
+.source-row + .source-row {
+  margin-top: 4px;
+}
+
+.file-download {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  max-width: 100%;
+}
+
+.file-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.file-size {
+  color: #909399;
+  font-size: 12px;
+}
+
+/* 「下载」提示：让入口一眼看出是下载而非在线预览 */
+.file-action {
+  flex-shrink: 0;
+  padding: 0 6px;
+  font-size: 12px;
+  color: var(--el-color-primary);
+  background: var(--el-color-primary-light-9);
+  border-radius: 9px;
 }
 
 .muted {
