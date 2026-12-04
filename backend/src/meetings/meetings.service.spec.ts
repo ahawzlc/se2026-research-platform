@@ -91,6 +91,13 @@ function createService() {
       findFirst: jest.fn<Promise<unknown>, [unknown]>(),
       findMany: jest.fn<Promise<Array<{ userId: bigint }>>, [unknown]>(),
     },
+    // 未读角标聚合（Issue #71 M-2）需要查讨论区会话与消息
+    conversation: {
+      findMany: jest.fn<Promise<unknown[]>, [unknown]>().mockResolvedValue([]),
+    },
+    message: {
+      findMany: jest.fn<Promise<unknown[]>, [unknown]>().mockResolvedValue([]),
+    },
     $transaction: jest.fn((fn: (client: typeof tx) => Promise<unknown>) =>
       fn(tx),
     ),
@@ -453,5 +460,116 @@ describe('MeetingsService.status（由时间推导，不入库）', () => {
       'unscheduled',
     ]);
     expect(result.list[0].heldAt).toBe('2026-11-24 00:00:01');
+  });
+});
+
+/**
+ * 未读角标（Issue #71 M-2）。
+ *
+ * 口径与消息页完全一致：按 conversation_member.last_read_at 算，
+ * 自己发的消息因为推进了 last_read_at 而不计未读。
+ *
+ * 关键约束：**不能有 N+1**——列表一页 100 场会议，
+ * 查库次数必须与会议数无关（用例里断言 conversation.findMany / message.findMany
+ * 各只调一次）。
+ */
+describe('MeetingsService 未读角标（Issue #71 M-2）', () => {
+  it('按 last_read_at 统计讨论区未读数', async () => {
+    const { service, prisma } = createService();
+    prisma.teamMember.findMany.mockResolvedValue([
+      { userId: 1n, teamId: 7n } as { userId: bigint },
+    ]);
+    prisma.meeting.count.mockResolvedValue(1);
+    prisma.meeting.findMany.mockResolvedValue([
+      buildMeeting({ id: 5n }),
+    ]);
+
+    // 我参与的会议讨论区（会话 id 90），已读位点在 t1
+    const t1 = new Date('2026-11-24T00:00:00Z');
+    prisma.conversation.findMany.mockResolvedValue([
+      {
+        id: 90n,
+        refId: 5n,
+        members: [{ lastReadAt: t1 }],
+      },
+    ]);
+    // 3 条消息：2 条在已读位点之后（未读），1 条在之前（已读）
+    prisma.message.findMany.mockResolvedValue([
+      { conversationId: 90n, createdAt: new Date('2026-11-24T01:00:00Z') },
+      { conversationId: 90n, createdAt: new Date('2026-11-24T02:00:00Z') },
+      { conversationId: 90n, createdAt: new Date('2026-11-23T01:00:00Z') },
+    ]);
+
+    const result = await service.list('1', { page: 1, size: 10 });
+
+    expect(result.list[0].unreadCount).toBe(2);
+  });
+
+  it('多场会议并排计数准确（每场各自的讨论区）', async () => {
+    const { service, prisma } = createService();
+    prisma.teamMember.findMany.mockResolvedValue([
+      { userId: 1n, teamId: 7n } as { userId: bigint },
+    ]);
+    prisma.meeting.count.mockResolvedValue(2);
+    prisma.meeting.findMany.mockResolvedValue([
+      buildMeeting({ id: 5n }),
+      buildMeeting({ id: 6n }),
+    ]);
+
+    prisma.conversation.findMany.mockResolvedValue([
+      { id: 90n, refId: 5n, members: [{ lastReadAt: null }] },
+      { id: 91n, refId: 6n, members: [{ lastReadAt: null }] },
+    ]);
+    prisma.message.findMany.mockResolvedValue([
+      { conversationId: 90n, createdAt: new Date('2026-11-24T01:00:00Z') },
+      { conversationId: 90n, createdAt: new Date('2026-11-24T02:00:00Z') },
+      { conversationId: 91n, createdAt: new Date('2026-11-24T01:00:00Z') },
+    ]);
+
+    const result = await service.list('1', { page: 1, size: 10 });
+
+    const byId = new Map(result.list.map((item) => [item.id, item.unreadCount]));
+    expect(byId.get('5')).toBe(2);
+    expect(byId.get('6')).toBe(1);
+  });
+
+  it('无 N+1：查库次数与会议数无关（各只查一次）', async () => {
+    const { service, prisma } = createService();
+    prisma.teamMember.findMany.mockResolvedValue([
+      { userId: 1n, teamId: 7n } as { userId: bigint },
+    ]);
+    prisma.meeting.count.mockResolvedValue(3);
+    prisma.meeting.findMany.mockResolvedValue([
+      buildMeeting({ id: 5n }),
+      buildMeeting({ id: 6n }),
+      buildMeeting({ id: 7n }),
+    ]);
+    prisma.conversation.findMany.mockResolvedValue([
+      { id: 90n, refId: 5n, members: [{ lastReadAt: null }] },
+      { id: 91n, refId: 6n, members: [{ lastReadAt: null }] },
+      { id: 92n, refId: 7n, members: [{ lastReadAt: null }] },
+    ]);
+    prisma.message.findMany.mockResolvedValue([
+      { conversationId: 90n, createdAt: new Date('2026-11-24T01:00:00Z') },
+    ]);
+
+    await service.list('1', { page: 1, size: 10 });
+
+    expect(prisma.conversation.findMany).toHaveBeenCalledTimes(1);
+    expect(prisma.message.findMany).toHaveBeenCalledTimes(1);
+  });
+
+  it('没有讨论区的会议未读为 0（不报错）', async () => {
+    const { service, prisma } = createService();
+    prisma.teamMember.findMany.mockResolvedValue([
+      { userId: 1n, teamId: 7n } as { userId: bigint },
+    ]);
+    prisma.meeting.count.mockResolvedValue(1);
+    prisma.meeting.findMany.mockResolvedValue([buildMeeting({ id: 5n })]);
+    prisma.conversation.findMany.mockResolvedValue([]);
+
+    const result = await service.list('1', { page: 1, size: 10 });
+
+    expect(result.list[0].unreadCount).toBe(0);
   });
 });

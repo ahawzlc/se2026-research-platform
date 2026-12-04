@@ -107,6 +107,8 @@ const detail = ref<MeetingItem | null>(null)
  * 「未排期」（未填开始时间）不算结束，照常可发。
  */
 const discussionConversationId = ref('')
+/** 当前讨论区对应的会议 id（用于同步列表未读角标，Issue #71 M-2） */
+const discussionMeetingId = ref('')
 const discussionMessages = ref<MessageItem[]>([])
 const discussionLoading = ref(false)
 const discussionReadOnly = ref(false)
@@ -142,6 +144,17 @@ function handleDiscussionScroll(): void {
 }
 
 /**
+ * 清掉列表上的未读角标（Issue #71 M-2）。
+ *
+ * 进入讨论区看过消息就算已读，列表上的红点要立刻消失，
+ * 不能等下次刷新列表才更新。
+ */
+function clearMeetingUnread(meetingId: string): void {
+  const target = meetings.value.find((m) => m.id === meetingId)
+  if (target) target.unreadCount = 0
+}
+
+/**
  * 打开会议详情后加载讨论区（失败不阻断详情展示）。
  *
  * 带请求序号保护：快速切换会议时，先发的请求可能后到，
@@ -152,6 +165,7 @@ async function loadDiscussion(meetingId: string): Promise<void> {
   const request = ++discussionRequest
   discussionMessages.value = []
   discussionConversationId.value = ''
+  discussionMeetingId.value = meetingId
   discussionReadOnly.value = false
   discussionReadOnlyReason.value = ''
   discussionLoadFailed.value = false
@@ -173,6 +187,8 @@ async function loadDiscussion(meetingId: string): Promise<void> {
       // 已读失败不阻断浏览；下次进入会话会再标一次
     })
     if (request !== discussionRequest) return
+    // 列表上的未读角标同步归零（Issue #71 M-2）
+    clearMeetingUnread(meetingId)
     await scrollDiscussionToBottom()
     // 未结束的会议开始 30 秒轮询；已结束/已删除的是只读存档，不会再有新消息
     if (request === discussionRequest && !discussionReadOnly.value) {
@@ -230,7 +246,8 @@ async function pollDiscussion(): Promise<void> {
     // 已读失败不阻断；下次轮询还会再试
   })
   if (request !== discussionRequest) return
-  // 用户没往上翻才滚到底部
+  // 列表未读角标同步归零（Issue #71 M-2）
+  if (discussionMeetingId.value) clearMeetingUnread(discussionMeetingId.value)  // 用户没往上翻才滚到底部
   if (discussionPinnedToBottom.value) {
     await scrollDiscussionToBottom()
   }
@@ -649,6 +666,13 @@ onBeforeUnmount(() => {
           <el-table-column label="主题" min-width="190">
             <template #default="{ row }">
               <span class="meeting-title">{{ row.title }}</span>
+              <!-- 未读角标（Issue #71 M-2）：讨论区有新消息 -->
+              <el-badge
+                v-if="row.unreadCount > 0"
+                :value="row.unreadCount > 99 ? '99+' : row.unreadCount"
+                class="meeting-unread"
+                type="danger"
+              />
             </template>
           </el-table-column>
 
@@ -991,6 +1015,12 @@ onBeforeUnmount(() => {
 
 .meeting-title {
   font-weight: 600;
+}
+
+/* 未读角标（Issue #71 M-2） */
+.meeting-unread {
+  margin-left: 6px;
+  vertical-align: middle;
 }
 
 .pager {
