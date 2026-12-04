@@ -109,6 +109,28 @@ maybe('课题组退出与成员管理真库集成（Issue #77）', () => {
       .expect(201);
   });
 
+  it('组长可回查邀请码，非组长被 403 拦截（Issue #92）', async () => {
+    const ownerRes = await request(app.getHttpServer())
+      .get(`/api/v1/teams/${teamId}/invite-code`)
+      .set('Authorization', `Bearer ${owner.token}`)
+      .expect(200);
+    expect(envelope<{ inviteCode: string }>(ownerRes).data).toEqual({
+      inviteCode,
+    });
+
+    // 普通成员（memberA 此时仍是成员）不是组长
+    await request(app.getHttpServer())
+      .get(`/api/v1/teams/${teamId}/invite-code`)
+      .set('Authorization', `Bearer ${memberA.token}`)
+      .expect(403);
+
+    // 课题组不存在
+    await request(app.getHttpServer())
+      .get('/api/v1/teams/999999999/invite-code')
+      .set('Authorization', `Bearer ${owner.token}`)
+      .expect(404);
+  });
+
   it('普通成员退出后立即失去访问权限，且重入时复用原行不插第二行', async () => {
     const leaveRes = await request(app.getHttpServer())
       .post(`/api/v1/teams/${teamId}/leave`)

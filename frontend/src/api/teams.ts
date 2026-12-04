@@ -11,7 +11,7 @@ export interface MyTeamItem {
   joinedAt: string
 }
 
-/** 建组返回（邀请码仅此处给出，后端不再提供回查） */
+/** 建组返回（组长之后可在成员管理页通过「查看邀请码」随时重看） */
 export interface CreatedTeam {
   id: string
   name: string
@@ -54,6 +54,11 @@ export function joinTeam(inviteCode: string) {
 /** 我加入的课题组列表 */
 export function fetchMyTeams() {
   return http.get<MyTeamItem[]>('/api/v1/teams/my')
+}
+
+/** 查看课题组邀请码（仅组长；可随时重看） */
+export function fetchTeamInviteCode(teamId: string) {
+  return http.get<{ inviteCode: string }>(`/api/v1/teams/${teamId}/invite-code`)
 }
 
 /** 课题组成员列表（分页） */
