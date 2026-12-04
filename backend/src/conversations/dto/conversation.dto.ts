@@ -1,4 +1,5 @@
 import {
+  IsIn,
   IsInt,
   IsNotEmpty,
   IsOptional,
@@ -10,6 +11,15 @@ import {
 } from 'class-validator';
 import { Type } from 'class-transformer';
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
+
+/**
+ * 可被消息引用的对象类型（Issue #70 C-2）。
+ *
+ * 一条消息只引用一个对象——高频动作是「引用这条项目 / 这篇文献」，
+ * 多引用要 JSON 列或子表，会把 W1 表结构冻结变成反复讨论。
+ */
+export const MESSAGE_REF_TYPES = ['project', 'achievement', 'literature'] as const;
+export type MessageRefType = (typeof MESSAGE_REF_TYPES)[number];
 
 /** 创建/获取项目讨论区入参 */
 export class CreateGroupConversationDto {
@@ -91,6 +101,30 @@ export class SendMessageDto {
   @MaxLength(20, { message: 'fileId 最长 20 个字符' })
   @Matches(/^\d+$/, { message: 'fileId 非法' })
   fileId?: string;
+
+  /**
+   * 引用的平台内对象类型（Issue #70 C-2）。
+   *
+   * **复用 message 表已有的 ref_type / ref_id 两列**（此前未被任何业务写入），
+   * 不新增列——W1 表结构冻结不需要为线③ 改表（见 Issue #64 的线③ 回帖）。
+   *
+   * 只允许引用**项目 / 成果 / 文献**三类；后端会校验目标存在且当前用户可见。
+   */
+  @ApiPropertyOptional({
+    description: '引用对象类型：project / achievement / literature',
+    enum: MESSAGE_REF_TYPES,
+  })
+  @IsOptional()
+  @IsIn(MESSAGE_REF_TYPES, { message: 'refType 取值非法' })
+  refType?: MessageRefType;
+
+  @ApiPropertyOptional({ description: '引用对象 id（与 refType 配套）' })
+  @IsOptional()
+  @IsString()
+  @IsNotEmpty({ message: 'refId 不能为空' })
+  @MaxLength(20, { message: 'refId 最长 20 个字符' })
+  @Matches(/^\d+$/, { message: 'refId 非法' })
+  refId?: string;
 }
 
 /** 拉取消息查询参数 */

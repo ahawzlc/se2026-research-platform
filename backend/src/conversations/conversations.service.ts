@@ -33,6 +33,21 @@ export interface MessageItem {
   msgType: string;
   /** 附件（msgType=file 时非空）：文件名、URL、大小、MIME */
   file?: FileAttachmentItem;
+  /**
+   * 引用类型（Issue #70 C-2）：project / achievement / literature。
+   *
+   * 只要消息带了引用就有值——**即使目标已被删除**，
+   * 前端据此显示「引用内容已删除」而不是静默吞掉。
+   */
+  refType?: string;
+  /** 引用对象 id；目标已删除时仍在（前端不给死链，只提示已删除） */
+  refId?: string;
+  /**
+   * 引用的平台内对象（Issue #70 C-2）。
+   *
+   * 引用目标被删除时后端**不下发**此字段，前端降级为「引用内容已删除」提示。
+   */
+  ref?: MessageRefItem;
   createdAt: string;
 }
 
@@ -43,6 +58,30 @@ export interface FileAttachmentItem {
   url: string;
   size: string;
   mimeType: string;
+}
+
+/**
+ * 消息引用的对象（Issue #70 C-2）。
+ *
+ * 引用目标可能已被删除——此时后端不下发 ref 字段，
+ * 前端降级为纯文本展示，不给死链。
+ */
+export interface MessageRefItem {
+  /** project / achievement / literature */
+  refType: string;
+  refId: string;
+  /** 引用对象的标题（被删时后端不下发整个 ref） */
+  title: string;
+  /** 引用对象所属项目名（用于卡片副标题） */
+  projectName: string;
+}
+
+/** 引用目标检索结果（Issue #70 C-2） */
+export interface MessageRefSearchItem {
+  refType: string;
+  refId: string;
+  title: string;
+  projectName: string;
 }
 
 /** 会话列表条目（含最后一条消息与未读数） */
@@ -209,7 +248,10 @@ export class ConversationsService {
       orderBy: { id: 'desc' },
       take: limit,
     });
-    return rows.reverse().map((row) => this.toMessageItem(row));
+    const items = rows.reverse().map((row) => this.toMessageItem(row));
+    // 补齐引用目标的标题（Issue #70 C-2）：一次批量查，避免逐条查库
+    await this.fillMessageRefs(items);
+    return items;
   }
 
   /**
@@ -235,6 +277,10 @@ export class ConversationsService {
       mimeType: string | null;
       deleted: number;
     } | null;
+    /** 引用类型（Issue #70 C-2） */
+    refType?: string | null;
+    /** 引用对象 id（Issue #70 C-2） */
+    refId?: bigint | null;
   }): MessageItem {
     const item: MessageItem = {
       id: toIdString(row.id),
@@ -254,7 +300,243 @@ export class ConversationsService {
         mimeType: row.file.mimeType ?? '',
       };
     }
+    // 引用（Issue #70 C-2）：refType/refId 原样带出，
+    // 目标是否还在由 fillMessageRefs 判断
+    if (row.refType) item.refType = row.refType;
+    if (row.refId !== null && row.refId !== undefined) {
+      item.refId = toIdString(row.refId);
+    }
     return item;
+  }
+
+  /**
+   * 引用目标检索（Issue #70 C-2）。
+   *
+   * 前端选引用对象时一次请求拿回三类候选（项目 / 成果 / 文献），
+   * 避免前端分别打三个列表接口再自己合并。
+   *
+   * **只返回当前用户可见的**：按所在课题组的成员身份过滤（红线 9）。
+   */
+  async searchMessageRefs(
+    userId: string,
+    keywordParam: string | undefined,
+    typeParam: string | undefined,
+  ): Promise<MessageRefSearchItem[]> {
+    const keyword = keywordParam?.trim() ?? '';
+    const type = typeParam?.trim() ?? '';
+    const teamIds = await listUserTeamIds(this.prisma, userId);
+    if (teamIds.length === 0) return [];
+
+    const teamIdIn = { in: teamIds };
+    const like = keyword
+      ? { contains: keyword, mode: 'insensitive' as const }
+      : undefined;
+
+    const wantProject = !type || type === 'project';
+    const wantAchievement = !type || type === 'achievement';
+    const wantLiterature = !type || type === 'literature';
+
+    const [projects, achievements, literatures] = await Promise.all([
+      wantProject
+        ? this.prisma.project.findMany({
+            where: {
+              deleted: 0,
+              teamId: teamIdIn,
+              ...(like ? { name: like } : {}),
+            },
+            select: { id: true, name: true },
+            orderBy: { id: 'desc' },
+            take: 20,
+          })
+        : [],
+      wantAchievement
+        ? this.prisma.achievement.findMany({
+            where: {
+              deleted: 0,
+              project: { teamId: teamIdIn, deleted: 0 },
+              ...(like ? { title: like } : {}),
+            },
+            select: { id: true, title: true, project: { select: { name: true } } },
+            orderBy: { id: 'desc' },
+            take: 20,
+          })
+        : [],
+      wantLiterature
+        ? this.prisma.literature.findMany({
+            where: {
+              deleted: 0,
+              // 文献挂在课题组上（team_id 非空），project 可为空
+              teamId: teamIdIn,
+              ...(like ? { title: like } : {}),
+            },
+            select: { id: true, title: true, project: { select: { name: true } } },
+            orderBy: { id: 'desc' },
+            take: 20,
+          })
+        : [],
+    ]);
+
+    const items: MessageRefSearchItem[] = [];
+    for (const p of projects ?? []) {
+      items.push({
+        refType: 'project',
+        refId: toIdString(p.id),
+        title: p.name,
+        projectName: '',
+      });
+    }
+    for (const a of achievements ?? []) {
+      items.push({
+        refType: 'achievement',
+        refId: toIdString(a.id),
+        title: a.title,
+        projectName: a.project?.name ?? '',
+      });
+    }
+    for (const l of literatures ?? []) {
+      items.push({
+        refType: 'literature',
+        refId: toIdString(l.id),
+        title: l.title,
+        projectName: l.project?.name ?? '',
+      });
+    }
+    return items;
+  }
+
+  /**
+   * 批量补齐消息引用的目标信息（Issue #70 C-2）。
+   *
+   * 引用目标被删除时**不下发 ref 字段**——前端降级为纯文本，不给死链
+   * （与附件的处理口径一致）。
+   */
+  private async fillMessageRefs(items: MessageItem[]): Promise<void> {
+    const projectIds: bigint[] = [];
+    const achievementIds: bigint[] = [];
+    const literatureIds: bigint[] = [];
+
+    for (const item of items) {
+      if (!item.refType || !item.refId) continue;
+      const id = BigInt(item.refId);
+      if (item.refType === 'project') projectIds.push(id);
+      else if (item.refType === 'achievement') achievementIds.push(id);
+      else if (item.refType === 'literature') literatureIds.push(id);
+    }
+    if (projectIds.length === 0 && achievementIds.length === 0 && literatureIds.length === 0) {
+      return;
+    }
+
+    const [projects, achievements, literatures] = await Promise.all([
+      projectIds.length > 0
+        ? this.prisma.project.findMany({
+            where: { id: { in: projectIds }, deleted: 0 },
+            select: { id: true, name: true },
+          })
+        : [],
+      achievementIds.length > 0
+        ? this.prisma.achievement.findMany({
+            where: { id: { in: achievementIds }, deleted: 0 },
+            select: { id: true, title: true, project: { select: { name: true } } },
+          })
+        : [],
+      literatureIds.length > 0
+        ? this.prisma.literature.findMany({
+            where: { id: { in: literatureIds }, deleted: 0 },
+            select: { id: true, title: true, project: { select: { name: true } } },
+          })
+        : [],    ]);
+
+    const titleByKey = new Map<string, { title: string; projectName: string }>();
+    for (const p of projects ?? []) {
+      titleByKey.set(`project:${p.id}`, { title: p.name, projectName: '' });
+    }
+    for (const a of achievements ?? []) {
+      titleByKey.set(`achievement:${a.id}`, {
+        title: a.title,
+        projectName: a.project?.name ?? '',
+      });
+    }
+    for (const l of literatures ?? []) {
+      titleByKey.set(`literature:${l.id}`, {
+        title: l.title,
+        projectName: l.project?.name ?? '',
+      });
+    }
+
+    for (const item of items) {
+      if (!item.refType || !item.refId) continue;
+      const found = titleByKey.get(`${item.refType}:${item.refId}`);
+      // 目标已删除 → 不下发 ref，前端降级为纯文本
+      if (!found) continue;
+      item.ref = {
+        refType: item.refType,
+        refId: item.refId,
+        title: found.title,
+        projectName: found.projectName,
+      };
+    }
+  }
+
+  /**
+   * 校验消息引用的目标（Issue #70 C-2）。
+   *
+   * 校验两件事：
+   *   1. 目标**存在且未删除**；
+   *   2. 当前用户**有权限看到**它（跨组不可见）。
+   *
+   * 权限口径与各业务列表一致：
+   *   - 项目 / 文献：当前用户必须是该对象所属课题组的成员；
+   *   - 成果：成果挂在项目下，同理按项目所属课题组判。
+   *
+   * 校验不过 → 400（前端不会构造这种请求，属于参数错误）。
+   */
+  private async resolveMessageRef(
+    userId: string,
+    refType: string,
+    refIdParam: string,
+  ): Promise<bigint> {
+    const refId = requireId(refIdParam, 'refId 非法');
+    const teamIds = await listUserTeamIds(this.prisma, userId);
+    const teamIdSet = new Set(teamIds.map((id) => id.toString()));
+
+    if (refType === 'project') {
+      const project = await this.prisma.project.findFirst({
+        where: { id: refId, deleted: 0 },
+        select: { id: true, teamId: true },
+      });
+      if (!project) throw BizException.param('引用的项目不存在');
+      if (!teamIdSet.has(project.teamId.toString())) {
+        throw BizException.forbidden('无权引用该项目的成员');
+      }
+      return project.id;
+    }
+
+    if (refType === 'achievement') {
+      const achievement = await this.prisma.achievement.findFirst({
+        where: { id: refId, deleted: 0 },
+        select: { id: true, project: { select: { teamId: true } } },
+      });
+      if (!achievement) throw BizException.param('引用的成果不存在');
+      if (!teamIdSet.has(achievement.project.teamId.toString())) {
+        throw BizException.forbidden('无权引用该成果的成员');
+      }
+      return achievement.id;
+    }
+
+    if (refType === 'literature') {
+      const literature = await this.prisma.literature.findFirst({
+        where: { id: refId, deleted: 0 },
+        select: { id: true, teamId: true, project: { select: { name: true } } },
+      });
+      if (!literature) throw BizException.param('引用的文献不存在');
+      // 文献挂在课题组上（team_id 非空），project 可为空
+      if (!teamIdSet.has(literature.teamId.toString())) {
+        throw BizException.forbidden('无权引用该文献的成员');
+      }
+      return literature.id;
+    }
+
+    throw BizException.param('refType 取值非法');
   }
 
   /** 向会话发送一条消息（B-3 用；C-5 用 sendConversationMessage 替代） */
@@ -645,6 +927,8 @@ export class ConversationsService {
     idParam: string,
     content: string,
     fileIdParam?: string,
+    refTypeParam?: string,
+    refIdParam?: string,
   ): Promise<MessageItem> {
     const conversationId = await this.requireMemberConversation(
       userId,
@@ -659,6 +943,12 @@ export class ConversationsService {
       ? await this.resolveOwnFile(fileIdParam, senderId)
       : null;
 
+    // 引用校验（Issue #70 C-2）：目标必须存在且当前用户可见
+    const refId =
+      refTypeParam && refIdParam
+        ? await this.resolveMessageRef(userId, refTypeParam, refIdParam)
+        : null;
+
     const message = await this.prisma.$transaction(async (tx) => {
       const created = await tx.message.create({
         data: {
@@ -667,6 +957,9 @@ export class ConversationsService {
           content,
           msgType: fileId ? 'file' : 'text',
           ...(fileId ? { fileId } : {}),
+          ...(refId !== null && refTypeParam
+            ? { refType: refTypeParam, refId }
+            : {}),
         },
         include: {
           sender: { select: { username: true, nickname: true } },
@@ -699,6 +992,8 @@ export class ConversationsService {
     });
 
     const item = this.toMessageItem(message);
+    // 引用信息补齐（Issue #70 C-2）：把标题带上，前端才能渲染引用卡片
+    await this.fillMessageRefs([item]);
 
     // 实时推送（卡 W-2，线③）：
     //   - 推给会话房间 `conv:<id>`——已打开该会话的客户端实时追加气泡；

@@ -52,6 +52,23 @@ export interface ChatCandidateItem {
   isFriend: boolean
 }
 
+/** 可被消息引用的对象类型（Issue #70 C-2） */
+export type MessageRefType = 'project' | 'achievement' | 'literature'
+
+/**
+ * 消息引用的对象（Issue #70 C-2）。
+ *
+ * 引用目标被删除时后端**不下发** `ref` 字段——
+ * 前端此时显示「引用内容已删除」，不给死链。
+ */
+export interface MessageRef {
+  refType: MessageRefType
+  refId: string
+  title: string
+  /** 引用对象所属项目名（卡片副标题）；项目本身为空串 */
+  projectName: string
+}
+
 /** 消息条目（按时间正序返回） */
 export interface MessageItem {
   id: string
@@ -69,6 +86,16 @@ export interface MessageItem {
     size: string
     mimeType: string
   }
+  /**
+   * 引用类型（Issue #70 C-2）：有引用就非空。
+   *
+   * 即使目标已被删除仍在——前端据此显示「引用内容已删除」而不是静默吞掉。
+   */
+  refType?: MessageRefType
+  /** 引用对象 id */
+  refId?: string
+  /** 引用卡片信息；目标已删除时后端不下发 */
+  ref?: MessageRef
   createdAt: string
 }
 
@@ -143,12 +170,30 @@ export function fetchMessages(id: string, limit = 50) {
  *
  * 带 `fileId` 时为**文件消息**（线③ 收尾）：附件本体在 file 表，
  * content 存一句说明（如「会议纪要」）。fileId 必须是**自己**上传的附件。
+ *
+ * 带 `ref` 时为**引用消息**（Issue #70 C-2）：引用项目 / 成果 / 文献，
+ * 后端复用 message.ref_type / ref_id 两列存储，不新增表结构。
  */
-export function sendMessage(id: string, content: string, fileId?: string) {
+export function sendMessage(
+  id: string,
+  content: string,
+  fileId?: string,
+  ref?: { refType: MessageRefType; refId: string }
+) {
   return http.post<MessageItem>(`/api/v1/conversations/${id}/messages`, {
     content,
-    ...(fileId ? { fileId } : {})
+    ...(fileId ? { fileId } : {}),
+    ...(ref ? { refType: ref.refType, refId: ref.refId } : {})
   })
+}
+
+/**
+ * 引用目标检索（Issue #70 C-2）。
+ *
+ * 一次拿回项目 / 成果 / 文献三类候选，只含当前用户可见的。
+ */
+export function fetchMessageRefs(query?: { keyword?: string; type?: MessageRefType }) {
+  return http.get<MessageRef[]>('/api/v1/conversations/refs/search', { params: query })
 }
 
 /** 未读消息汇总（前端 30s 轮询） */

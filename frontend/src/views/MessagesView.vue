@@ -7,6 +7,9 @@ import type { ProjectItem } from '@/api/projects'
 import { useUserStore } from '@/store/user'
 import { useTeamStore } from '@/store/team'
 import { formatFileSize } from '@/utils/display'
+import MessageRefCard from '@/components/MessageRefCard.vue'
+import MessageRefPicker from '@/components/MessageRefPicker.vue'
+import type { SelectedRef } from '@/components/MessageRefPicker.vue'
 
 /** 会话类型中文名与标签配色（comment 为 B-3 任务评论复用的锚定会话，零未读） */
 const TYPE_META: Record<ConversationType, { label: string; tag: 'info' | 'success' | 'warning' | 'danger' }> = {
@@ -106,6 +109,9 @@ const draft = ref('')
 const sending = ref(false)
 const scrollRef = ref<HTMLElement>()
 
+/** 待发送的引用（Issue #70 C-2）：项目 / 成果 / 文献 */
+const pendingRef = ref<SelectedRef | null>(null)
+
 /**
  * 当前会话是否只读。
  *
@@ -195,11 +201,20 @@ async function handleSend(): Promise<void> {
       // 先记下来：万一发消息失败，重试时直接复用这个已上传的附件
       uploadedFileId.value = uploaded.id
     }
-    const message = await conversationsApi.sendMessage(activeId.value, content, fileId)
+    const message = await conversationsApi.sendMessage(
+      activeId.value,
+      content,
+      fileId,
+      // 没有引用时不传第四个参数——保持调用形状与既有测试一致
+      ...(pendingRef.value
+        ? [{ refType: pendingRef.value.refType, refId: pendingRef.value.refId }]
+        : [])
+    )
     messages.value.push(message)
     draft.value = ''
     pendingFile.value = undefined
     uploadedFileId.value = undefined
+    pendingRef.value = null
     await scrollToBottom()
     // 同步左侧预览（消息零埋点，无需其他联动）
     const conv = conversations.value.find((c) => c.id === activeId.value)
@@ -482,6 +497,8 @@ onBeforeUnmount(() => {
                 <span class="msg-file-name">{{ msg.file.originalName }}</span>
                 <span class="msg-file-size">{{ formatFileSize(msg.file.size) }}</span>
               </a>
+              <!-- 引用卡片（Issue #70 C-2）：引用项目 / 成果 / 文献，新标签页打开 -->
+              <MessageRefCard :message="msg" />
               <div class="msg-time">{{ msg.createdAt }}</div>
             </div>
           </div>
@@ -525,6 +542,8 @@ onBeforeUnmount(() => {
               <span class="msg-upload-text">附件</span>
             </el-button>
           </el-upload>
+          <!-- 引用选择器（Issue #70 C-2） -->
+          <MessageRefPicker v-model="pendingRef" :disabled="!activeId || activeReadOnly" />
           <el-button
             type="primary"
             :loading="sending"

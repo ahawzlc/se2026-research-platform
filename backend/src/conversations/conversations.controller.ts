@@ -90,6 +90,19 @@ export class ConversationsController {
     return this.conversations.listChatCandidates(user.userId);
   }
 
+  @Get('refs/search')
+  @ApiOperation({
+    summary:
+      '引用目标检索（Issue #70 C-2；项目 / 成果 / 文献，只返回当前用户可见的）',
+  })
+  searchRefs(
+    @CurrentUser() user: CurrentUserPayload,
+    @Query('keyword') keyword?: string,
+    @Query('type') type?: string,
+  ) {
+    return this.conversations.searchMessageRefs(user.userId, keyword, type);
+  }
+
   @Post('private-with')
   @ApiOperation({
     summary:
@@ -128,7 +141,7 @@ export class ConversationsController {
   @Post(':id/messages')
   @ApiOperation({
     summary:
-      '发送消息（零埋点；消息不计入参与度；带 fileId 时为文件消息，线③ 收尾）',
+      '发送消息（零埋点；消息不计入参与度；带 fileId 时为文件消息，线③ 收尾；带 refType/refId 时为引用消息，Issue #70）',
   })
   send(
     @CurrentUser() user: CurrentUserPayload,
@@ -140,6 +153,8 @@ export class ConversationsController {
       id,
       dto.content,
       dto.fileId,
+      dto.refType,
+      dto.refId,
     );
   }
 

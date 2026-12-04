@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { onMounted, reactive, ref } from 'vue'
+import { onMounted, nextTick, reactive, ref } from 'vue'
+import { useRoute } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import type { UploadRequestOptions } from 'element-plus'
 import type { FormInstance, FormRules } from 'element-plus'
@@ -79,6 +80,9 @@ async function handleReadStatusChange(row: LiteratureItem, status: ReadStatus): 
 
 const dialogVisible = ref(false)
 const dialogMode = ref<'create' | 'edit'>('create')
+/** 深链高亮的文献 id（Issue #70 C-2） */
+const linkedId = ref('')
+const route = useRoute()
 const dialogLoading = ref(false)
 const formRef = ref<FormInstance>()
 const editingId = ref('')
@@ -217,6 +221,16 @@ onMounted(() => {
   void loadList()
   void projectsApi.fetchProjects({ page: 1, size: 100 }).then((r) => (projects.value = r.list))
   void teamsApi.fetchMyTeams().then((r) => (myTeams.value = r))
+  // 深链（Issue #70 C-2）：引用卡片在新标签页打开 /literatures?id=<id>，
+  // 这里把对应那条高亮并滚到视野里（文献没有详情弹窗，列表定位即可）。
+  const id = route.query.id
+  if (typeof id === 'string' && id) {
+    linkedId.value = id
+    void nextTick(() => {
+      const el = document.querySelector(`[data-lit-id="${id}"]`)
+      el?.scrollIntoView({ behavior: 'smooth', block: 'center' })
+    })
+  }
 })
 </script>
 
@@ -260,10 +274,14 @@ onMounted(() => {
       </div>
     </template>
 
-    <el-table v-loading="loading" :data="list">
+    <el-table
+      v-loading="loading"
+      :data="list"
+      :row-class-name="({ row }: { row: LiteratureItem }) => (row.id === linkedId ? 'lit-linked' : '')"
+    >
       <el-table-column label="标题" min-width="240">
         <template #default="{ row }">
-          <span class="lit-title">{{ row.title }}</span>
+          <span :data-lit-id="row.id" class="lit-title">{{ row.title }}</span>
           <div v-if="row.tags.length > 0" class="lit-tags">
             <span v-for="tag in row.tags" :key="tag" class="tag-chip">{{ tag }}</span>
           </div>
@@ -426,6 +444,11 @@ onMounted(() => {
 .lit-title {
   font-weight: 500;
   color: #303133;
+}
+
+/* 深链高亮行（Issue #70 C-2）：从引用卡片跳进来时定位到的那条 */
+:deep(.lit-linked) {
+  background: #ecf5ff !important;
 }
 
 .lit-tags {
