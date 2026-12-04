@@ -1,11 +1,11 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { authApi, conversationsApi, fileApi, projectsApi, teamsApi } from '@/api'
+import { authApi, conversationsApi, fileApi, projectsApi } from '@/api'
 import type { ConversationItem, ConversationType, MessageItem } from '@/api/conversations'
 import type { ProjectItem } from '@/api/projects'
-import type { TeamMemberItem } from '@/api/teams'
 import { useUserStore } from '@/store/user'
+import { useTeamStore } from '@/store/team'
 import { formatFileSize } from '@/utils/display'
 
 /** 会话类型中文名与标签配色（comment 为 B-3 任务评论复用的锚定会话，零未读） */
@@ -30,9 +30,42 @@ const conversations = ref<ConversationItem[]>([])
 const listLoading = ref(false)
 const activeId = ref('')
 
+/**
+ * 类型 Tab（Issue #68 C-1）：私信已剥离到 /chat，
+ * 这里只留协作讨论区三类——项目讨论区 / 会议讨论区 / 任务评论。
+ */
+type ScopeKey = 'all' | 'group' | 'meeting' | 'comment'
+const SCOPE_META: Record<ScopeKey, { label: string; type?: ConversationType }> = {
+  all: { label: '全部' },
+  group: { label: '项目讨论区', type: 'group' },
+  meeting: { label: '会议讨论区', type: 'meeting' },
+  comment: { label: '任务评论', type: 'comment' }
+}
+const activeScope = ref<ScopeKey>('all')
+
+/**
+ * 课题组筛选（Issue #68 C-1 多课题组筛选）。
+ *
+ * 空的表示「全部课题组」——身处多个课题组的同学需要能按组筛。
+ */
+const teamFilter = ref('')
+
+/** 我加入的课题组（顶栏切换器同源） */
+const teamStore = useTeamStore()
+
 const activeConversation = computed(() =>
   conversations.value.find((c) => c.id === activeId.value)
 )
+
+/** 按类型 Tab + 课题组筛选后的会话 */
+const visibleConversations = computed(() => {
+  const scope = SCOPE_META[activeScope.value]
+  return conversations.value.filter((c) => {
+    if (scope.type && c.type !== scope.type) return false
+    if (teamFilter.value && c.teamId !== teamFilter.value) return false
+    return true
+  })
+})
 
 async function loadConversations(): Promise<void> {
   listLoading.value = true
@@ -231,58 +264,10 @@ async function scrollToBottom(): Promise<void> {
 
 // ---------------------------------------------------------------- 发起会话
 
-const privateVisible = ref(false)
-const privateLoading = ref(false)
-const peerUserId = ref('')
-/** 按 UID 发起（线③ 卡 E-3：私信不再要求同组，故允许直接输入 UID） */
-const peerUid = ref('')
-/** 私信候选：我所在课题组的全部成员（去重、排除自己）；组外的人走 UID 输入 */
-const candidateMembers = ref<TeamMemberItem[]>([])
-
 const groupVisible = ref(false)
 const groupLoading = ref(false)
 const groupProjectId = ref('')
 const projects = ref<ProjectItem[]>([])
-
-async function loadCandidates(): Promise<void> {
-  const teams = await teamsApi.fetchMyTeams()
-  const byId = new Map<string, TeamMemberItem>()
-  for (const team of teams) {
-    const result = await teamsApi.fetchTeamMembers(team.id, { page: 1, size: 100 })
-    for (const m of result.list) {
-      if (m.userId !== myUserId.value) byId.set(m.userId, m)
-    }
-  }
-  candidateMembers.value = [...byId.values()]
-}
-
-function openPrivateDialog(): void {
-  peerUserId.value = ''
-  peerUid.value = ''
-  privateVisible.value = true
-  if (candidateMembers.value.length === 0) {
-    void loadCandidates()
-  }
-}
-
-async function handlePrivateCreate(): Promise<void> {
-  const uid = peerUid.value.trim()
-  if (!peerUserId.value && !uid) return
-  privateLoading.value = true
-  try {
-    const conv = uid
-      ? await conversationsApi.openPrivateConversationByUid(uid)
-      : await conversationsApi.ensurePrivateConversation(peerUserId.value)
-    privateVisible.value = false
-    await loadConversations()
-    const target = conversations.value.find((c) => c.id === conv.id)
-    if (target) await openConversation(target)
-  } catch {
-    // 提示由拦截器统一处理
-  } finally {
-    privateLoading.value = false
-  }
-}
 
 /**
  * 入口接缝（线② 卡 E-1「私信 TA」）：带 /messages?peer=<userId> 进入时，
@@ -379,25 +364,52 @@ onBeforeUnmount(() => {
     <el-card shadow="never" class="conv-card" :body-style="{ padding: 0 }">
       <template #header>
         <div class="conv-header">
-          <span class="conv-title">会话</span>
+          <span class="conv-title">协作讨论区</span>
           <div class="conv-actions">
             <el-button size="small" @click="router.push('/friends')">好友</el-button>
-            <el-button size="small" @click="openPrivateDialog">私信</el-button>
+            <el-button size="small" @click="router.push('/chat')">私信聊天</el-button>
             <el-button size="small" type="primary" @click="openGroupDialog">讨论区</el-button>
           </div>
         </div>
       </template>
 
+      <!-- 类型 Tab + 课题组筛选（Issue #68 C-1） -->
+      <div class="conv-filters">
+        <el-radio-group v-model="activeScope" size="small">
+          <el-radio-button
+            v-for="(meta, key) in SCOPE_META"
+            :key="key"
+            :value="key"
+          >
+            {{ meta.label }}
+          </el-radio-button>
+        </el-radio-group>
+        <el-select
+          v-model="teamFilter"
+          size="small"
+          clearable
+          placeholder="全部课题组"
+          class="team-filter"
+        >
+          <el-option
+            v-for="team in teamStore.teams"
+            :key="team.id"
+            :label="team.name"
+            :value="team.id"
+          />
+        </el-select>
+      </div>
+
       <div v-loading="listLoading" class="conv-list">
         <el-empty
-          v-if="conversations.length === 0 && !listLoading"
+          v-if="visibleConversations.length === 0 && !listLoading"
           description="暂无会话"
           :image-size="60"
         >
-          <p class="empty-hint">点右上角「私信」或「讨论区」发起第一个会话</p>
+          <p class="empty-hint">点右上角「讨论区」发起第一个讨论区；私信在「私信聊天」页</p>
         </el-empty>
         <div
-          v-for="conv in conversations"
+          v-for="conv in visibleConversations"
           :key="conv.id"
           class="conv-item"
           :class="{ 'is-active': conv.id === activeId }"
@@ -408,6 +420,10 @@ onBeforeUnmount(() => {
               {{ TYPE_META[conv.type as ConversationType].label }}
             </el-tag>
             <span class="conv-name">{{ conv.title || TYPE_META[conv.type as ConversationType].label }}</span>
+            <!-- 课题组标签（Issue #68 C-1）：同一会话在不同人视角下所属组可能不同 -->
+            <el-tag v-if="conv.teamName" size="small" type="info" effect="plain">
+              {{ conv.teamName }}
+            </el-tag>
             <el-badge
               v-if="conv.unreadCount > 0"
               :value="conv.unreadCount > 99 ? '99+' : conv.unreadCount"
@@ -520,47 +536,9 @@ onBeforeUnmount(() => {
         </div>
       </div>
       <div v-else class="chat-empty">
-        <el-empty description="从左侧选择一个会话，或发起私信 / 项目讨论区" />
+        <el-empty description="从左侧选择一个讨论区，或新建项目讨论区" />
       </div>
     </el-card>
-
-    <!-- 发起私信 -->
-    <el-dialog v-model="privateVisible" title="发起私信" width="440px">
-      <el-select
-        v-model="peerUserId"
-        filterable
-        class="full-width"
-        placeholder="选择同课题组成员"
-      >
-        <el-option
-          v-for="m in candidateMembers"
-          :key="m.userId"
-          :label="`${m.nickname || m.username}（@${m.username}）`"
-          :value="m.userId"
-        />
-      </el-select>
-      <el-divider>或按 UID 找人</el-divider>
-      <el-input
-        v-model="peerUid"
-        placeholder="输入对方 UID（如 U0000000123）"
-        clearable
-        @keyup.enter="handlePrivateCreate"
-      />
-      <p class="dialog-hint">
-        非好友之间每个方向只能发一条消息；成为好友后可自由交流
-      </p>
-      <template #footer>
-        <el-button @click="privateVisible = false">取消</el-button>
-        <el-button
-          type="primary"
-          :disabled="!peerUserId && !peerUid.trim()"
-          :loading="privateLoading"
-          @click="handlePrivateCreate"
-        >
-          开始私信
-        </el-button>
-      </template>
-    </el-dialog>
 
     <!-- 进入项目讨论区 -->
     <el-dialog v-model="groupVisible" title="项目讨论区" width="440px">
@@ -612,6 +590,19 @@ onBeforeUnmount(() => {
 .conv-actions {
   display: flex;
   gap: 6px;
+}
+
+/* 类型 Tab + 课题组筛选（Issue #68 C-1） */
+.conv-filters {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px 12px;
+  border-bottom: 1px solid #ebeef5;
+}
+
+.team-filter {
+  width: 100%;
 }
 
 .conv-list {

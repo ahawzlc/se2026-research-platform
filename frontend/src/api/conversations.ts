@@ -22,6 +22,34 @@ export interface ConversationItem {
   /** comment 类型恒为 0 */
   unreadCount: number
   updatedAt: string
+  /**
+   * 所属课题组 id（Issue #68 C-1）。
+   *
+   * 锚定在项目 / 会议 / 任务上的会话有唯一归属；私信没有（双方可能同属多个组），
+   * 故私信与「无归属」的会话这里为空串。
+   */
+  teamId: string
+  /** 所属课题组名称；查不到时为空字符串 */
+  teamName: string
+}
+
+/**
+ * 私信候选条目（Issue #68 C-1）。
+ *
+ * 按课题组分组返回：同一个人可能同时在多个课题组，
+ * 所以同一人会出现多次，各挂各的组。
+ */
+export interface ChatCandidateItem {
+  userId: string
+  nickname: string
+  avatar: string
+  publicUid: string
+  teamId: string
+  teamName: string
+  /** 我与他在该组里的角色：owner / admin / member */
+  role: string
+  /** 是否是我的好友 */
+  isFriend: boolean
 }
 
 /** 消息条目（按时间正序返回） */
@@ -51,8 +79,19 @@ export interface UnreadItem {
 }
 
 /** 会话列表（按最近活动倒序，含未读数；仅自己参与的会话） */
-export function fetchConversations(query?: PageQuery & { type?: ConversationType }) {
+export function fetchConversations(
+  query?: PageQuery & { type?: ConversationType; teamId?: string }
+) {
   return http.get<PageResult<ConversationItem>>('/api/v1/conversations', { params: query })
+}
+
+/**
+ * 私信候选列表（Issue #68 C-1 /chat 左栏「同组成员」）。
+ *
+ * 按课题组分组返回，同一个人可能出现在多个组里。
+ */
+export function fetchChatCandidates() {
+  return http.get<ChatCandidateItem[]>('/api/v1/conversations/chat/candidates')
 }
 
 /** 创建/获取项目讨论区（一个项目一个 group 会话） */

@@ -1,5 +1,7 @@
 import { ConversationsService } from './conversations.service';
 import { PrismaService } from '../prisma/prisma.service';
+import { RealtimeService } from '../realtime/realtime.service';
+import { RT_EVENT } from '../realtime/realtime.events';
 
 /** 消息行快照 */
 interface MessageRow {
@@ -33,6 +35,11 @@ function createService() {
       updateMany: jest.fn<Promise<{ count: number }>, [unknown]>(),
     },
   };
+  // 实时推送桩（卡 W-2）：记录推送调用，供用例断言
+  const realtime = {
+    emitToUser: jest.fn<void, [bigint | string, string, unknown]>(),
+    emitToConversation: jest.fn<void, [bigint | string, string, unknown]>(),
+  };
   const prisma = {
     conversation: {
       findFirst: jest.fn<Promise<unknown>, [unknown]>(),
@@ -56,6 +63,7 @@ function createService() {
     },
     meeting: {
       findFirst: jest.fn<Promise<unknown>, [unknown]>(),
+      findMany: jest.fn<Promise<unknown[]>, [unknown]>(),
     },
     file: {
       findFirst: jest.fn<Promise<unknown>, [unknown]>(),
@@ -66,19 +74,27 @@ function createService() {
     },
     friendship: {
       findFirst: jest.fn<Promise<unknown>, [unknown]>(),
+      findMany: jest.fn<Promise<unknown[]>, [unknown]>(),
     },
     user: {
       findFirst: jest.fn<Promise<unknown>, [unknown]>(),
     },
     project: {
       findFirst: jest.fn<Promise<unknown>, [unknown]>(),
+      findMany: jest.fn<Promise<unknown[]>, [unknown]>(),
+    },
+    team: {
+      findMany: jest.fn<Promise<unknown[]>, [unknown]>(),
     },
     $transaction: jest.fn((fn: (client: typeof tx) => Promise<unknown>) =>
       fn(tx),
     ),
   };
-  const service = new ConversationsService(prisma as unknown as PrismaService);
-  return { service, prisma, tx };
+  const service = new ConversationsService(
+    prisma as unknown as PrismaService,
+    realtime as unknown as RealtimeService,
+  );
+  return { service, prisma, tx, realtime };
 }
 
 describe('ConversationsService.ensureAnchorConversation', () => {
@@ -835,5 +851,89 @@ describe('ConversationsService.sendConversationMessage（文件消息）', () =>
     const result = await service.listMessages(5n, 50);
     expect(result[0].msgType).toBe('file');
     expect(result[0].file).toBeUndefined();
+  });
+});
+
+/**
+ * 卡 W-2（线③）：实时推送。
+ *
+ * 发消息后要推两路：
+ *   - 会话房间 `conv:<id>`：已打开该会话的客户端实时追加气泡；
+ *   - 每个成员的个人房间 `user:<id>`：未打开该会话的客户端实时累加未读角标。
+ *
+ * 自己发的消息**不计未读**（unreadIncrement = 0）。
+ */
+describe('ConversationsService 实时推送（卡 W-2）', () => {
+  function primeSend(prisma: ReturnType<typeof createService>['prisma'], tx: ReturnType<typeof createService>['tx']) {
+    prisma.conversationMember.findFirst.mockResolvedValue({ id: 1n });
+    prisma.conversation.findFirst.mockResolvedValue({
+      type: 'group',
+      refId: null,
+    });
+    tx.message.create.mockResolvedValue({
+      id: 400n,
+      conversationId: 5n,
+      senderId: 1n,
+      content: '实时消息',
+      msgType: 'text',
+      createdAt: new Date('2026-12-04T03:00:00Z'),
+      sender: { username: 'zhangsan', nickname: '张三' },
+    });
+  }
+
+  it('发消息 → 推给会话房间（message:new）', async () => {
+    const { service, prisma, tx, realtime } = createService();
+    primeSend(prisma, tx);
+
+    await service.sendConversationMessage('1', '5', '实时消息');
+
+    expect(realtime.emitToConversation).toHaveBeenCalledWith(
+      5n,
+      RT_EVENT.MESSAGE_NEW,
+      expect.objectContaining({
+        id: '400',
+        conversationId: '5',
+        content: '实时消息',
+      }),
+    );
+  });
+
+  it('发消息 → 推给每个成员的个人房间，自己那路 unreadIncrement = 0', async () => {
+    const { service, prisma, tx, realtime } = createService();
+    primeSend(prisma, tx);
+    // 成员：发送者 1n 与对方 2n
+    prisma.conversationMember.findMany.mockResolvedValue([
+      { userId: 1n },
+      { userId: 2n },
+    ]);
+
+    await service.sendConversationMessage('1', '5', '实时消息');
+
+    expect(realtime.emitToUser).toHaveBeenCalledTimes(2);
+    // 自己：不计未读
+    expect(realtime.emitToUser).toHaveBeenCalledWith(
+      1n,
+      RT_EVENT.MESSAGE_NEW,
+      expect.objectContaining({ unreadIncrement: 0 }),
+    );
+    // 对方：未读 +1
+    expect(realtime.emitToUser).toHaveBeenCalledWith(
+      2n,
+      RT_EVENT.MESSAGE_NEW,
+      expect.objectContaining({ unreadIncrement: 1 }),
+    );
+  });
+
+  it('标记已读 → 推 conversation:read（多标签页角标同步归零）', async () => {
+    const { service, prisma, realtime } = createService();
+    prisma.conversationMember.findFirst.mockResolvedValue({ id: 1n });
+
+    await service.markRead('1', '5');
+
+    expect(realtime.emitToUser).toHaveBeenCalledWith(
+      '1',
+      RT_EVENT.CONVERSATION_READ,
+      expect.objectContaining({ conversationId: '5' }),
+    );
   });
 });
