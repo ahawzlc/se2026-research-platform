@@ -9,6 +9,9 @@ import type { MessageItem } from '@/api/conversations'
 import type { ProjectItem } from '@/api/projects'
 import type { TeamMemberItem } from '@/api/teams'
 import { formatFileSize } from '@/utils/display'
+import MessageRefCard from '@/components/MessageRefCard.vue'
+import MessageRefPicker from '@/components/MessageRefPicker.vue'
+import type { SelectedRef } from '@/components/MessageRefPicker.vue'
 
 const route = useRoute()
 const router = useRouter()
@@ -119,6 +122,8 @@ const discussionLoadFailed = ref(false)
 const discussionDraft = ref('')
 const discussionSending = ref(false)
 const discussionScrollRef = ref<HTMLElement>()
+/** 讨论区待发送的引用（Issue #70 C-2） */
+const discussionPendingRef = ref<SelectedRef | null>(null)
 
 /** 讨论区轮询间隔：卡面口径 30 秒 */
 const DISCUSSION_POLL_INTERVAL_MS = 30_000
@@ -327,12 +332,22 @@ async function sendDiscussionMessage(): Promise<void> {
     const message = await conversationsApi.sendMessage(
       discussionConversationId.value,
       content,
-      fileId
+      fileId,
+      // 没有引用时不传第四个参数——保持调用形状与既有测试一致
+      ...(discussionPendingRef.value
+        ? [
+            {
+              refType: discussionPendingRef.value.refType,
+              refId: discussionPendingRef.value.refId
+            }
+          ]
+        : [])
     )
     discussionMessages.value.push(message)
     discussionDraft.value = ''
     discussionPendingFile.value = undefined
     discussionUploadedFileId.value = undefined
+    discussionPendingRef.value = null
     await scrollDiscussionToBottom()
   } catch {
     // 提示由拦截器统一处理。
@@ -928,6 +943,8 @@ onBeforeUnmount(() => {
                   <span class="discussion-file-name">{{ msg.file.originalName }}</span>
                   <span class="discussion-file-size">{{ formatFileSize(msg.file.size) }}</span>
                 </a>
+                <!-- 引用卡片（Issue #70 C-2） -->
+                <MessageRefCard :message="msg" />
                 <span class="discussion-time">{{ msg.createdAt }}</span>
               </div>
             </div>
@@ -967,6 +984,11 @@ onBeforeUnmount(() => {
                   <span class="discussion-upload-text">附件</span>
                 </el-button>
               </el-upload>
+              <!-- 引用选择器（Issue #70 C-2） -->
+              <MessageRefPicker
+                v-model="discussionPendingRef"
+                :disabled="discussionReadOnly || !discussionConversationId"
+              />
               <el-button
                 type="primary"
                 :loading="discussionSending"

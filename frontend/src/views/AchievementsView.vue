@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref } from 'vue'
+import { useRoute } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import type { UploadRequestOptions } from 'element-plus'
 import type { FormInstance, FormRules } from 'element-plus'
@@ -34,6 +35,7 @@ const total = ref(0)
 const page = ref(1)
 const size = ref(10)
 const loading = ref(false)
+const route = useRoute()
 
 /** 参与人选择器的数据源：当前项目所属课题组的成员（与任务负责人同源） */
 const teamMembers = ref<TeamMemberItem[]>([])
@@ -217,8 +219,28 @@ function formatSize(bytes: string): string {
   return `${(n / 1024 / 1024).toFixed(1)} MB`
 }
 
-onMounted(() => {
-  void loadProjects()
+onMounted(async () => {
+  await loadProjects()
+  // 深链（Issue #70 C-2）：引用卡片在新标签页打开 /achievements?id=<id>，
+  // 这里直接打开对应成果的详情。
+  const id = route.query.id
+  if (typeof id === 'string' && id) {
+    const item = list.value.find((a) => a.id === id)
+    if (item) {
+      await openDetail(item)
+    } else {
+      // 不在当前项目筛选结果里：直接按 id 取详情
+      detailVisible.value = true
+      detailLoading.value = true
+      try {
+        detail.value = await achievementsApi.fetchAchievement(id)
+      } catch {
+        detail.value = null
+      } finally {
+        detailLoading.value = false
+      }
+    }
+  }
 })
 </script>
 

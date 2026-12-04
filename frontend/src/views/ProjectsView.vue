@@ -375,6 +375,25 @@ onMounted(async () => {
   const projectId = route.query.projectId
   if (typeof projectId === 'string' && typeof route.query.milestoneId === 'string')
     await openMilestones(projectId).catch(() => { milestoneVisible.value = false })
+  // 深链（Issue #70 C-2）：引用卡片在新标签页打开 /projects?id=<id>，
+  // 这里直接打开该项目详情抽屉。
+  const id = route.query.id
+  if (typeof id === 'string' && id) {
+    const item = projects.value.find((p) => p.id === id)
+    if (item) {
+      await openDetail(item)
+    } else {
+      detailVisible.value = true
+      detailLoading.value = true
+      try {
+        detail.value = await projectsApi.fetchProject(id)
+      } catch {
+        detail.value = null
+      } finally {
+        detailLoading.value = false
+      }
+    }
+  }
 })
 </script>
 
