@@ -1,15 +1,15 @@
-> **卡 O-1 的告警送达通道（2026-12-03 起采用方案 B）**
->
-> 群机器人 webhook 方案保留在脚本里（`.env.prod` 配 `ALERT_WEBHOOK_URL` 即启用），
-> 但**默认不配置**：服务器异常时改为由本 workflow 失败触发 GitHub 的失败通知邮件
-> （发送到仓库所有者 GitHub 账号邮箱，可在 Settings → Notifications 调整）。
->
-> - 服务器侧 30 秒 cron 巡检 + 状态机（连续 2 次失败才告警、恢复清标记）不变，
->   本 workflow 只是**每小时读取一次巡检状态**：存在未恢复的 `.alerted` 标记即失败；
-> - 因此告警送达延迟上限约 1 小时（原 webhook 口径为 1 分钟）——
->   2026-12-03 用户拍板「群告警不关键」，接受该口径；
-> - `workflow_dispatch` 支持手动巡检；`schedule` 仅在默认分支上的版本生效
->  （v1.2 合入 main 后自动启用每小时巡检）。
+# 卡 O-1 的告警送达通道（2026-12-03 起采用方案 B）
+#
+# 群机器人 webhook 方案保留在脚本里（`.env.prod` 配 `ALERT_WEBHOOK_URL` 即启用），
+# 但默认不配置：服务器异常时改为由本 workflow 失败触发 GitHub 的失败通知邮件
+# （发送到仓库所有者 GitHub 账号邮箱，可在 Settings → Notifications 调整）。
+#
+# - 服务器侧 30 秒 cron 巡检 + 状态机（连续 2 次失败才告警、恢复清标记）不变，
+#   本 workflow 只是每小时读取一次巡检状态：存在未恢复的 `.alerted` 标记即失败；
+# - 因此告警送达延迟上限约 1 小时（原 webhook 口径为 1 分钟）——
+#   2026-12-03 用户拍板「群告警不关键」，接受该口径；
+# - `workflow_dispatch` 支持手动巡检；`schedule` 仅在默认分支上的版本生效
+#   （v1.2 合入 main 后自动启用每小时巡检）。
 
 name: 监控告警（O-1，GitHub 邮件通道）
 
@@ -39,7 +39,8 @@ jobs:
           ssh -p "$DEPLOY_PORT" "$DEPLOY_USER@$DEPLOY_HOST" 'bash -s' <<'REMOTE'
             set -euo pipefail
             STATE=/opt/se2026/monitor/state
-            ALERTED=$(ls "$STATE"/*.alerted 2>/dev/null | wc -l)
+            # 健康态（无 *.alerted 文件）时 ls 退出 2，pipefail 会让脚本死在赋值行 → 误报，须 || true
+            ALERTED=$(ls "$STATE"/*.alerted 2>/dev/null | wc -l || true)
             if [ "$ALERTED" -gt 0 ]; then
               echo "生产监控存在未恢复的告警（${ALERTED} 项）："
               for f in "$STATE"/*.alerted; do
