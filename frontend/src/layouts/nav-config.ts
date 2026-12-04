@@ -66,6 +66,7 @@ export const DOMAIN_CONFIGS: Record<AppDomain, DomainConfig> = {
         label: '社区与沟通',
         items: [
           { path: '/community', title: '组队广场' },
+          { path: '/chat', title: '私信聊天' },
           { path: '/messages', title: '协作消息' },
           { path: '/meetings', title: '会议与讨论' }
         ]

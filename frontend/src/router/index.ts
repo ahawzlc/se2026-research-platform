@@ -90,6 +90,12 @@ const routes: RouteRecordRaw[] = [
         meta: { title: '成果管理', domain: 'workspace', owner: 'C' }
       },
       {
+        path: 'chat',
+        name: 'chat',
+        component: () => import('@/views/ChatView.vue'),
+        meta: { title: '私信聊天', domain: 'community', owner: 'C' }
+      },
+      {
         path: 'messages',
         name: 'messages',
         component: () => import('@/views/MessagesView.vue'),
@@ -158,6 +164,11 @@ router.beforeEach((to) => {
   if (to.meta.public) return true
   if (!userStore.token) {
     return { name: 'login', query: { redirect: to.fullPath } }
+  }
+  // 兼容旧深链：私信已独立成 /chat（Issue #68 C-1），
+  // 老的 /messages?peer=<id> 自动重定向到 /chat?peer=<id>，老书签不失效。
+  if (to.name === 'messages' && typeof to.query.peer === 'string' && to.query.peer) {
+    return { name: 'chat', query: { peer: to.query.peer } }
   }
   return true
 })

@@ -1,6 +1,8 @@
 import { Injectable } from '@nestjs/common';
 import type { Prisma } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
+import { RealtimeService } from '../realtime/realtime.service';
+import { RT_EVENT } from '../realtime/realtime.events';
 import { BizException } from '../common/result';
 import { formatDateTime, toIdString } from '../common/datetime';
 import {
@@ -9,7 +11,7 @@ import {
   requireId,
   requireTeamMembership,
 } from '../common/team-access';
-import { areFriends } from '../common/friendship-access';
+import { areFriends, FRIENDSHIP_STATUS } from '../common/friendship-access';
 import { isMeetingEnded } from '../common/meeting-status';
 import type {
   CreateGroupConversationDto,
@@ -56,6 +58,36 @@ export interface ConversationItem {
   /** 未读数（comment 类型恒为 0） */
   unreadCount: number;
   updatedAt: string;
+  /**
+   * 所属课题组 id（Issue #68 C-1 多课题组筛选）。
+   *
+   * 锚定在项目 / 会议上的会话（group / meeting）可由 ref 反查所属课题组；
+   * 私信没有唯一归属（双方可能同属多个组），故为空串。
+   */
+  teamId: string;
+  /** 所属课题组名称；查不到时为空串 */
+  teamName: string;
+}
+
+/**
+ * 私信候选条目（Issue #68 C-1）。
+ *
+ * 用于 /chat 左栏的「同组成员」分组：同一个人可能同时在多个课题组里，
+ * 所以返回**按课题组分组**的列表（一个 userId 会出现多次，各挂各的组）。
+ */
+export interface ChatCandidateItem {
+  userId: string;
+  nickname: string;
+  avatar: string;
+  publicUid: string;
+  /** 所在课题组 id */
+  teamId: string;
+  /** 所在课题组名称 */
+  teamName: string;
+  /** 我与他在该组里的关系：owner 组长 / admin 管理员 / member 成员 */
+  role: string;
+  /** 是否是我的好友（用于左栏「好友」分组标记） */
+  isFriend: boolean;
 }
 
 /** 未读汇总条目 */
@@ -76,7 +108,10 @@ export interface UnreadItem {
  */
 @Injectable()
 export class ConversationsService {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly realtime: RealtimeService,
+  ) {}
 
   // ================================================================ B-3
 
@@ -272,6 +307,18 @@ export class ConversationsService {
       where.type = query.type;
     }
 
+    // 按课题组过滤（Issue #68 C-1）：把「该组下的项目 / 会议」先解析出来，
+    // 再按 ref 过滤。**不直接 join**，因为 conversation 表上没有 team_id 列。
+    const teamIdParam = query.teamId?.trim();
+    if (teamIdParam) {
+      const refFilter = await this.buildTeamRefFilter(teamIdParam);
+      // 该组下没有任何项目 / 会议 → 直接返回空列表，别把条件拼成永假
+      if (!refFilter) {
+        return { list: [], total: 0, page, size };
+      }
+      where.AND = [refFilter];
+    }
+
     const [total, rows] = await Promise.all([
       this.prisma.conversation.count({ where }),
       this.prisma.conversation.findMany({
@@ -292,6 +339,7 @@ export class ConversationsService {
       rows.map((row) => this.toConversationItem(row)),
     );
     await this.fillPrivateTitles(userId, items);
+    await this.fillTeamInfo(items);
     return { list: items, total, page, size };
   }
 
@@ -525,6 +573,7 @@ export class ConversationsService {
     }
     const item = await this.toConversationItem(row);
     await this.fillPrivateTitles(userId, [item]);
+    await this.fillTeamInfo([item]);
     return item;
   }
 
@@ -649,7 +698,35 @@ export class ConversationsService {
       return created;
     });
 
-    return this.toMessageItem(message);
+    const item = this.toMessageItem(message);
+
+    // 实时推送（卡 W-2，线③）：
+    //   - 推给会话房间 `conv:<id>`——已打开该会话的客户端实时追加气泡；
+    //   - 推给每个成员的个人房间 `user:<id>`——未打开该会话的客户端实时累加未读角标。
+    // 两侧都推是有意的：房间推的是「消息内容」，个人房间推的是「角标增量」，
+    // 客户端据此区分「当前会话」与「其他会话」，避免自己给自己算未读。
+    // 推送失败不影响业务主流程——RealtimeService 内部已吞掉异常。
+    this.realtime.emitToConversation(conversationId, RT_EVENT.MESSAGE_NEW, {
+      ...item,
+      conversationId: toIdString(conversationId),
+      senderId: toIdString(senderId),
+    });
+
+    const members = await this.prisma.conversationMember.findMany({
+      where: { conversationId, deleted: 0 },
+      select: { userId: true },
+    });
+    for (const member of members ?? []) {
+      this.realtime.emitToUser(member.userId, RT_EVENT.MESSAGE_NEW, {
+        ...item,
+        conversationId: toIdString(conversationId),
+        senderId: toIdString(senderId),
+        // 自己发的消息不计未读
+        unreadIncrement: member.userId === senderId ? 0 : 1,
+      });
+    }
+
+    return item;
   }
 
   /**
@@ -827,6 +904,13 @@ export class ConversationsService {
       },
       data: { lastReadAt: new Date() },
     });
+
+    // 实时推送（卡 W-2，线③）：同一账号的多个标签页 / 多个入口（消息页 + 私信页 + 顶栏角标）
+    // 读到同一个会话时，未读角标要一起归零，否则一个标签页读了、另一个还挂着红点。
+    this.realtime.emitToUser(userId, RT_EVENT.CONVERSATION_READ, {
+      conversationId: toIdString(conversationId),
+      userId,
+    });
   }
 
   // ---------------------------------------------------------------- 内部
@@ -893,6 +977,216 @@ export class ConversationsService {
       lastMessageAt: lastMessage ? formatDateTime(lastMessage.createdAt) : '',
       unreadCount: row.type === 'comment' ? 0 : unreadCount,
       updatedAt: formatDateTime(row.updatedAt),
+      // 课题组归属由 fillTeamInfo 批量补齐（这里先留空）
+      teamId: '',
+      teamName: '',
     };
+  }
+
+  /**
+   * 构造「按课题组过滤会话」的 where 条件（Issue #68 C-1）。
+   *
+   * 会话表上没有 team_id 列，课题组归属靠 ref 反查：
+   *   - group（ref_type=project）→ project.team_id
+   *   - meeting（ref_type=meeting）→ meeting.project.team_id
+   *   - comment（ref_type=task）→ task.project.team_id
+   *
+   * 先查出该组下的项目 / 会议 / 任务 id，再拼成 ref 条件。
+   * 返回 null 表示**该组下没有任何可过滤的会话**（调用方直接返回空列表）。
+   */
+  private async buildTeamRefFilter(
+    teamIdParam: string,
+  ): Promise<Prisma.ConversationWhereInput | null> {
+    const teamId = parseId(teamIdParam);
+    if (teamId === null) {
+      return null;
+    }
+
+    const [projects, meetings, tasks] = await Promise.all([
+      this.prisma.project.findMany({
+        where: { teamId, deleted: 0 },
+        select: { id: true },
+      }),
+      this.prisma.meeting.findMany({
+        where: { project: { teamId, deleted: 0 }, deleted: 0 },
+        select: { id: true },
+      }),
+      this.prisma.task.findMany({
+        where: { project: { teamId, deleted: 0 }, deleted: 0 },
+        select: { id: true },
+      }),
+    ]);
+
+    const conditions: Prisma.ConversationWhereInput[] = [];
+    if (projects.length > 0) {
+      conditions.push({
+        refType: 'project',
+        refId: { in: projects.map((p) => p.id) },
+      });
+    }
+    if (meetings.length > 0) {
+      conditions.push({
+        refType: 'meeting',
+        refId: { in: meetings.map((m) => m.id) },
+      });
+    }
+    if (tasks.length > 0) {
+      conditions.push({
+        refType: 'task',
+        refId: { in: tasks.map((t) => t.id) },
+      });
+    }
+    if (conditions.length === 0) {
+      return null;
+    }
+    return { OR: conditions };
+  }
+
+  /**
+   * 批量补齐会话的课题组归属（Issue #68 C-1 多课题组筛选）。
+   *
+   * 锚定在项目 / 会议上的会话（group / meeting）能唯一反查所属课题组：
+   *   - group（ref_type=project）→ project.team_id
+   *   - meeting（ref_type=meeting）→ meeting.project.team_id
+   * 私信（private）与任务评论（comment）没有唯一课题组归属，故留空。
+   *
+   * **一次 in 查询取回全部项目/会议的 teamId**，避免逐会话查库的 N+1。
+   */
+  private async fillTeamInfo(items: ConversationItem[]): Promise<void> {
+    const projectIds: bigint[] = [];
+    const meetingIds: bigint[] = [];
+    const taskIds: bigint[] = [];
+    for (const item of items) {
+      if (!item.refId) continue;
+      const id = BigInt(item.refId);
+      if (item.refType === 'project') projectIds.push(id);
+      else if (item.refType === 'meeting') meetingIds.push(id);
+      else if (item.refType === 'task') taskIds.push(id);
+    }
+    if (projectIds.length === 0 && meetingIds.length === 0 && taskIds.length === 0) {
+      return;
+    }
+
+    const [projects, meetings, tasks] = await Promise.all([
+      projectIds.length > 0
+        ? this.prisma.project.findMany({
+            where: { id: { in: projectIds }, deleted: 0 },
+            select: { id: true, teamId: true },
+          })
+        : [],
+      meetingIds.length > 0
+        ? this.prisma.meeting.findMany({
+            where: { id: { in: meetingIds }, deleted: 0 },
+            select: { id: true, project: { select: { teamId: true } } },
+          })
+        : [],
+      taskIds.length > 0
+        ? this.prisma.task.findMany({
+            where: { id: { in: taskIds }, deleted: 0 },
+            select: { id: true, project: { select: { teamId: true } } },
+          })
+        : [],
+    ]);
+
+    const teamIdByRef = new Map<string, bigint>();
+    for (const project of projects ?? []) {
+      teamIdByRef.set(`project:${project.id}`, project.teamId);
+    }
+    for (const meeting of meetings ?? []) {
+      teamIdByRef.set(`meeting:${meeting.id}`, meeting.project.teamId);
+    }
+    for (const task of tasks ?? []) {
+      teamIdByRef.set(`task:${task.id}`, task.project.teamId);
+    }
+
+    // 收集需要查名的 teamId，一次取回（避免逐会话查名）
+    const teamIds = [...new Set([...teamIdByRef.values()])];
+    const teams = teamIds.length > 0
+      ? await this.prisma.team.findMany({
+          where: { id: { in: teamIds }, deleted: 0 },
+          select: { id: true, name: true },
+        })
+      : [];
+    const nameByTeamId = new Map((teams ?? []).map((t) => [t.id.toString(), t.name]));
+
+    for (const item of items) {
+      if (!item.refId) continue;
+      const teamId = teamIdByRef.get(`${item.refType}:${item.refId}`);
+      if (teamId === undefined) continue;
+      item.teamId = teamId.toString();
+      item.teamName = nameByTeamId.get(teamId.toString()) ?? '';
+    }
+  }
+
+  /**
+   * 私信候选列表（Issue #68 C-1 /chat 左栏「同组成员」）。
+   *
+   * 返回**按课题组分组**的条目：同一个人可能同时在多个课题组，
+   * 所以同一人会出现多次，各挂各的组——前端用 `el-option-group` 分组展示。
+   *
+   * 排除自己；只返回我加入的课题组的成员（红线 9：跨组不可见）。
+   */
+  async listChatCandidates(userId: string): Promise<ChatCandidateItem[]> {
+    const me = BigInt(userId);
+
+    const memberships = await this.prisma.teamMember.findMany({
+      where: { userId: me, deleted: 0 },
+      select: { teamId: true, role: true },
+    });
+    if (memberships.length === 0) return [];
+
+    const teamIds = memberships.map((m) => m.teamId);
+    const teams = await this.prisma.team.findMany({
+      where: { id: { in: teamIds }, deleted: 0 },
+      select: { id: true, name: true },
+    });
+    const teamNameById = new Map(teams.map((t) => [t.id.toString(), t.name]));
+    const myRoleByTeam = new Map(
+      memberships.map((m) => [m.teamId.toString(), m.role]),
+    );
+
+    const peerMembers = await this.prisma.teamMember.findMany({
+      where: { teamId: { in: teamIds }, userId: { not: me }, deleted: 0 },
+      select: {
+        teamId: true,
+        role: true,
+        user: {
+          select: { id: true, nickname: true, avatar: true, publicUid: true },
+        },
+      },
+    });
+    if (peerMembers.length === 0) return [];
+
+    // 好友关系一次取回，避免逐人查
+    // friendship 表用 requesterId / addresseeId（双向两个方向都可能是好友）
+    const peerIds = [...new Set(peerMembers.map((m) => m.user.id))];
+    const friendships = await this.prisma.friendship.findMany({
+      where: {
+        deleted: 0,
+        status: FRIENDSHIP_STATUS.ACCEPTED,
+        OR: [
+          { requesterId: me, addresseeId: { in: peerIds } },
+          { addresseeId: me, requesterId: { in: peerIds } },
+        ],
+      },
+      select: { requesterId: true, addresseeId: true },
+    });
+    const friendIds = new Set<string>();
+    for (const f of friendships) {
+      // 好友关系是双向的，两端都算
+      friendIds.add(f.requesterId.toString());
+      friendIds.add(f.addresseeId.toString());
+    }
+
+    return peerMembers.map((m) => ({
+      userId: toIdString(m.user.id),
+      nickname: m.user.nickname,
+      avatar: m.user.avatar,
+      publicUid: m.user.publicUid ?? '',
+      teamId: m.teamId.toString(),
+      teamName: teamNameById.get(m.teamId.toString()) ?? '',
+      role: m.role,
+      isFriend: friendIds.has(m.user.id.toString()),
+    }));
   }
 }

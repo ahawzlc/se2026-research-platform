@@ -81,6 +81,15 @@ export class ConversationsController {
     return this.conversations.listUnread(user.userId);
   }
 
+  @Get('chat/candidates')
+  @ApiOperation({
+    summary:
+      '私信候选列表（Issue #68 C-1 /chat 左栏「同组成员」；按课题组分组，同一人可出现在多个组）',
+  })
+  chatCandidates(@CurrentUser() user: CurrentUserPayload) {
+    return this.conversations.listChatCandidates(user.userId);
+  }
+
   @Post('private-with')
   @ApiOperation({
     summary:
