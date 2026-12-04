@@ -71,6 +71,9 @@ jobs:
           check 1  "$(q "SELECT COUNT(*) FROM information_schema.columns WHERE table_schema='se2026' AND table_name='message' AND column_name='file_id'")" "message.file_id 列存在"
           check 1  "$(q "SELECT COUNT(DISTINCT index_name) FROM information_schema.statistics WHERE table_schema='se2026' AND table_name='message' AND index_name='idx_message_file'")" "idx_message_file 索引存在"
           check 1  "$(q "SELECT COUNT(*) FROM information_schema.referential_constraints WHERE constraint_schema='se2026' AND constraint_name='message_file_id_fkey'")" "message_file_id_fkey 外键存在"
+          # 线③ 卡 M-1+（Issue #69）的 meeting 纪要列断言**在 develop 里已有**
+          # （卡 A-1 / #90 冻结时加的：列数 7 / 外键 4 / 列顺序），
+          # 本 PR 不再重复断言——避免两处口径各写一遍、日后改一处忘另一处。
           # PR #51 评审 N5：conversation 加锚定唯一索引（并发建会话不再建出两个）
           check 1  "$(q "SELECT COUNT(DISTINCT index_name) FROM information_schema.statistics WHERE table_schema='se2026' AND table_name='conversation' AND index_name='uk_conversation_anchor'")" "uk_conversation_anchor 唯一索引存在"
           check "0" "$(q "SELECT non_unique FROM information_schema.statistics WHERE table_schema='se2026' AND table_name='conversation' AND index_name='uk_conversation_anchor' LIMIT 1")" "uk_conversation_anchor 是唯一索引"
@@ -168,6 +171,9 @@ jobs:
           check 1  "$(q "SELECT COUNT(*) FROM information_schema.columns WHERE table_schema='se2026' AND table_name='message' AND column_name='file_id'")" "message.file_id 列存在"
           check 1  "$(q "SELECT COUNT(DISTINCT index_name) FROM information_schema.statistics WHERE table_schema='se2026' AND table_name='message' AND index_name='idx_message_file'")" "idx_message_file 索引存在"
           check 1  "$(q "SELECT COUNT(*) FROM information_schema.referential_constraints WHERE constraint_schema='se2026' AND constraint_name='message_file_id_fkey'")" "message_file_id_fkey 外键存在"
+          # 线③ 卡 M-1+（Issue #69）的 meeting 纪要列断言**在 develop 里已有**
+          # （卡 A-1 / #90 冻结时加的：列数 7 / 外键 4 / 列顺序），
+          # 本 PR 不再重复断言——避免两处口径各写一遍、日后改一处忘另一处。
           # PR #51 评审 N5：升级路径也要有锚定唯一索引（迁移脚本 20261130-01）
           check 1  "$(q "SELECT COUNT(DISTINCT index_name) FROM information_schema.statistics WHERE table_schema='se2026' AND table_name='conversation' AND index_name='uk_conversation_anchor'")" "uk_conversation_anchor 唯一索引存在"
           check "0" "$(q "SELECT non_unique FROM information_schema.statistics WHERE table_schema='se2026' AND table_name='conversation' AND index_name='uk_conversation_anchor' LIMIT 1")" "uk_conversation_anchor 是唯一索引"
