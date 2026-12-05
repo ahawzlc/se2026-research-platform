@@ -57,6 +57,8 @@ model User {
   uploadedFiles     File[]              @relation("FileUploader")
   uploadedLiterature Literature[]       @relation("LiteratureUploader")
   meetingAttendances MeetingAttendee[]
+  /// V-2（#93）多负责人关联
+  taskAssignments   TaskAssignee[]
   achievementMembers AchievementMember[]
   conversationMembers ConversationMember[]
   sentMessages      Message[]           @relation("MessageSender")
@@ -72,6 +74,8 @@ model User {
   approvalsToHandle  Approval[]         @relation("ApprovalApprover")
   /// 线③ 卡 M-1+：我最后编辑过纪要的会议
   minutesEdited      Meeting[]
+  /// V-3（#93/#94）：我创建的会议
+  createdMeetings    Meeting[]           @relation("MeetingCreator")
 
   @@index([email], map: "idx_user_email")
   @@map("user")
@@ -226,10 +230,28 @@ model Task {
 
   project  Project @relation(fields: [projectId], references: [id])
   assignee User?   @relation("TaskAssignee", fields: [assigneeId], references: [id])
+  /// V-2（#93）多负责人；assigneeId 双轨保留，删列归 V-2 业务 PR
+  assignees TaskAssignee[]
 
   @@index([projectId, status, sortOrder], map: "idx_task_project_status")
   @@index([assigneeId], map: "idx_task_assignee")
   @@map("task")
+}
+
+/// 任务负责人（多人对多，无 updated_at）
+model TaskAssignee {
+  id        BigInt   @id @default(autoincrement()) @db.UnsignedBigInt
+  taskId    BigInt   @map("task_id") @db.UnsignedBigInt
+  userId    BigInt   @map("user_id") @db.UnsignedBigInt
+  createdAt DateTime @default(now()) @map("created_at") @db.DateTime(0)
+  deleted   Int      @default(0) @db.UnsignedTinyInt
+
+  task Task @relation(fields: [taskId], references: [id])
+  user User @relation(fields: [userId], references: [id])
+
+  @@unique([taskId, userId], map: "uk_task_assignee")
+  @@index([userId], map: "idx_task_assignee_user")
+  @@map("task_assignee")
 }
 
 /// 文献；read_status: unread / reading / read
@@ -278,6 +300,8 @@ model Meeting {
   projectId BigInt    @map("project_id") @db.UnsignedBigInt
   title     String    @db.VarChar(200)
   heldAt    DateTime? @map("held_at") @db.DateTime(0)
+  /// 实际结束时间；NULL=未手动结束，仍按 heldAt+120 分钟推导（#94）
+  endedAt   DateTime? @map("ended_at") @db.DateTime(0)
   location  String?   @db.VarChar(200)
   content   String?   @db.LongText
   /// 纪要 / AI 总结正文（Markdown）
@@ -291,6 +315,8 @@ model Meeting {
   /// 最后编辑纪要的人
   minutesUpdatedBy BigInt? @map("minutes_updated_by") @db.UnsignedBigInt
   minutesUpdatedAt DateTime? @map("minutes_updated_at") @db.DateTime(0)
+  /// 创建人；历史会议回填归 V-3 业务 PR，NULL=全组可管
+  creatorId BigInt? @map("creator_id") @db.UnsignedBigInt
   createdAt DateTime  @default(now()) @map("created_at") @db.DateTime(0)
   updatedAt DateTime  @default(now()) @updatedAt @map("updated_at") @db.DateTime(0)
   deleted   Int       @default(0) @db.UnsignedTinyInt
@@ -299,10 +325,12 @@ model Meeting {
   attendees MeetingAttendee[]
   minutesFile       File?  @relation(fields: [minutesFileId], references: [id])
   minutesUpdatedByUser User? @relation(fields: [minutesUpdatedBy], references: [id])
+  creator           User?  @relation("MeetingCreator", fields: [creatorId], references: [id])
 
   @@index([projectId, heldAt], map: "idx_meeting_project")
   @@index([minutesFileId], map: "idx_meeting_minutes_file")
   @@index([minutesUpdatedBy], map: "idx_meeting_minutes_editor")
+  @@index([creatorId], map: "idx_meeting_creator")
   @@map("meeting")
 }
 
