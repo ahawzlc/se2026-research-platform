@@ -1,11 +1,24 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
+import { ElMessage } from 'element-plus'
 import { fetchMyTeams, type MyTeamItem } from '@/api/teams'
-import { fetchParticipation, type ParticipationSummary } from '@/api/stats'
+import {
+  fetchAllParticipationDetails,
+  fetchParticipation,
+  type ParticipationSummary
+} from '@/api/stats'
 import ParticipationChart from '@/components/participation/ParticipationChart.vue'
 import ParticipationDetails from '@/components/participation/ParticipationDetails.vue'
 import ParticipationMethod from '@/components/participation/ParticipationMethod.vue'
+import {
+  buildParticipationCsv,
+  buildWeeklyReportMarkdown,
+  type BeijingWeekPeriod,
+  getBeijingDate,
+  getBeijingWeekPeriod,
+  parseWeeklyReportPreview
+} from '@/utils/participation-export'
 import {
   distributionOption,
   radarOption,
@@ -28,8 +41,15 @@ const selectedUserId = ref('')
 const detailsOpen = ref(false)
 const methodOpen = ref(false)
 const detailFilter = ref<{ userId?: string; dimension?: string; weekStart?: string }>({})
+const weeklyReportLoading = ref(false)
+const weeklyReportOpen = ref(false)
+const weeklyReportMarkdown = ref('')
+const weeklyReportTeamName = ref('')
+const weeklyReportPeriod = ref<BeijingWeekPeriod | null>(null)
+let weeklyReportController: InstanceType<typeof window.AbortController> | null = null
 
 const team = computed(() => teams.value.find((item) => item.id === teamId.value))
+const weeklyReportBlocks = computed(() => parseWeeklyReportPreview(weeklyReportMarkdown.value))
 const activeMembers = computed(
   () => summary.value?.members.filter((member) => member.hasData) ?? []
 )
@@ -127,6 +147,109 @@ function selectWeek(index: number) {
   const week = summary.value?.weekly[index]
   if (week) showDetails({ weekStart: week.weekStart })
 }
+
+function downloadTextFile(filename: string, text: string, mimeType: string): void {
+  const url = URL.createObjectURL(new Blob([text], { type: mimeType }))
+  const link = document.createElement('a')
+  link.href = url
+  link.download = filename
+  document.body.appendChild(link)
+  link.click()
+  link.remove()
+  window.setTimeout(() => URL.revokeObjectURL(url), 0)
+}
+
+function safeFilenamePart(value: string): string {
+  return value.replace(/[\\/:*?"<>|]/g, '_').trim() || 'team'
+}
+
+function exportCsv(): void {
+  if (!summary.value || !team.value) return
+  try {
+    const date = getBeijingDate()
+    const csv = buildParticipationCsv(team.value.name, summary.value, date)
+    const filename = `参与度-${safeFilenamePart(team.value.name)}-${date}.csv`
+    downloadTextFile(filename, csv, 'text/csv;charset=utf-8')
+    ElMessage.success('CSV 已导出')
+  } catch {
+    ElMessage.error('CSV 导出失败，请稍后重试')
+  }
+}
+
+async function generateWeeklyReport(): Promise<void> {
+  const currentSummary = summary.value
+  const currentTeam = team.value
+  if (!currentSummary || !currentTeam) return
+  weeklyReportController?.abort()
+  const controller = new window.AbortController()
+  weeklyReportController = controller
+  const selectedTeamId = teamId.value
+  const selectedTeamName = currentTeam.name
+  weeklyReportLoading.value = true
+  try {
+    const period = getBeijingWeekPeriod()
+    const events = await fetchAllParticipationDetails(
+      { teamId: selectedTeamId, weekStart: period.weekStart },
+      controller.signal
+    )
+    if (controller.signal.aborted || selectedTeamId !== teamId.value) return
+    const memberNames = new Map(
+      currentSummary.members.map((member) => [member.userId, member.nickname])
+    )
+    weeklyReportTeamName.value = selectedTeamName
+    weeklyReportPeriod.value = period
+    weeklyReportMarkdown.value = buildWeeklyReportMarkdown(
+      selectedTeamName,
+      period,
+      events,
+      memberNames
+    )
+    weeklyReportOpen.value = true
+  } catch (error) {
+    if (!controller.signal.aborted) {
+      ElMessage.error(error instanceof Error ? error.message : '周报生成失败，请稍后重试')
+    }
+  } finally {
+    if (weeklyReportController === controller) {
+      weeklyReportLoading.value = false
+      weeklyReportController = null
+    }
+  }
+}
+
+async function copyWeeklyReport(): Promise<void> {
+  let copied = false
+  try {
+    await navigator.clipboard.writeText(weeklyReportMarkdown.value)
+    copied = true
+  } catch {
+    try {
+      const textarea = document.createElement('textarea')
+      textarea.value = weeklyReportMarkdown.value
+      textarea.setAttribute('readonly', '')
+      textarea.style.position = 'fixed'
+      textarea.style.opacity = '0'
+      document.body.appendChild(textarea)
+      textarea.select()
+      copied = document.execCommand('copy')
+      textarea.remove()
+    } catch {
+      // copied 仍为 false，向用户显示复制失败提示。
+    }
+  }
+  if (copied) ElMessage.success('Markdown 周报已复制')
+  else ElMessage.error('复制失败，请检查浏览器剪贴板权限')
+}
+
+function downloadWeeklyReport(): void {
+  const weekStart = weeklyReportPeriod.value?.weekStart ?? getBeijingWeekPeriod().weekStart
+  const filename = `参与度周报-${safeFilenamePart(weeklyReportTeamName.value)}-${weekStart}.md`
+  downloadTextFile(filename, weeklyReportMarkdown.value, 'text/markdown;charset=utf-8')
+  ElMessage.success('Markdown 周报已下载')
+}
+
+watch(teamId, () => weeklyReportController?.abort())
+onBeforeUnmount(() => weeklyReportController?.abort())
 </script>
 
 <template>
@@ -143,11 +266,32 @@ function selectWeek(index: number) {
             v-model="teamId"
             aria-label="选择课题组"
             class="team-picker"
+            :disabled="summaryLoading || weeklyReportLoading"
             @change="selectTeam"
           >
             <el-option v-for="item in teams" :key="item.id" :label="item.name" :value="item.id" />
           </el-select>
-          <el-button :loading="summaryLoading" @click="summaryAttempt++">刷新数据</el-button>
+          <el-button
+            :loading="summaryLoading"
+            :disabled="weeklyReportLoading"
+            @click="summaryAttempt++"
+          >
+            刷新数据
+          </el-button>
+          <el-button
+            :disabled="!summary || summaryLoading || weeklyReportLoading"
+            @click="exportCsv"
+          >
+            导出 CSV
+          </el-button>
+          <el-button
+            type="primary"
+            :loading="weeklyReportLoading"
+            :disabled="!summary || summaryLoading"
+            @click="generateWeeklyReport"
+          >
+            生成本周周报
+          </el-button>
         </div>
       </div>
       <div class="disclaimer">
@@ -343,6 +487,33 @@ function selectWeek(index: number) {
         />
       </div>
     </Transition>
+
+    <el-dialog
+      v-model="weeklyReportOpen"
+      title="本周参与度周报 · Markdown 预览"
+      width="min(760px, calc(100vw - 32px))"
+      destroy-on-close
+    >
+      <div class="weekly-report-preview" aria-label="Markdown 周报预览">
+        <template v-for="(block, index) in weeklyReportBlocks" :key="index">
+          <h2 v-if="block.type === 'heading' && block.level === 1">{{ block.text }}</h2>
+          <h3 v-else-if="block.type === 'heading'">{{ block.text }}</h3>
+          <ul v-else-if="block.type === 'list'">
+            <li v-for="(item, itemIndex) in block.items" :key="itemIndex">{{ item }}</li>
+          </ul>
+          <blockquote v-else-if="block.type === 'quote'">{{ block.text }}</blockquote>
+          <p v-else>{{ block.text }}</p>
+        </template>
+      </div>
+      <details class="weekly-report-source">
+        <summary>查看 Markdown 源文</summary>
+        <pre>{{ weeklyReportMarkdown }}</pre>
+      </details>
+      <template #footer>
+        <el-button @click="copyWeeklyReport">复制 Markdown</el-button>
+        <el-button type="primary" @click="downloadWeeklyReport">下载 .md</el-button>
+      </template>
+    </el-dialog>
   </section>
 </template>
 
@@ -413,7 +584,7 @@ p {
   font-size: 12px;
 }
 .actions {
-  flex-wrap: nowrap;
+  flex-wrap: wrap;
   max-width: 100%;
 }
 .actions .el-button {
@@ -500,6 +671,56 @@ p {
 }
 .table-heading {
   margin-bottom: 8px;
+}
+.weekly-report-preview {
+  display: grid;
+  gap: 10px;
+  max-height: min(60vh, 620px);
+  overflow: auto;
+  line-height: 1.65;
+  overflow-wrap: anywhere;
+}
+.weekly-report-preview h2,
+.weekly-report-preview h3,
+.weekly-report-preview p,
+.weekly-report-preview ul {
+  margin: 0;
+}
+.weekly-report-preview h2 {
+  font-size: 19px;
+}
+.weekly-report-preview h3 {
+  margin-top: 8px;
+  font-size: 16px;
+}
+.weekly-report-preview ul {
+  display: grid;
+  gap: 4px;
+  padding-left: 22px;
+}
+.weekly-report-preview blockquote {
+  margin: 0;
+  padding: 8px 12px;
+  border-left: 3px solid var(--el-border-color);
+  background: var(--el-fill-color-light);
+  color: var(--el-text-color-secondary);
+}
+.weekly-report-source {
+  margin-top: 16px;
+  color: var(--el-text-color-secondary);
+}
+.weekly-report-source summary {
+  cursor: pointer;
+}
+.weekly-report-source pre {
+  max-height: 240px;
+  overflow: auto;
+  padding: 12px;
+  border-radius: 6px;
+  background: var(--el-fill-color-light);
+  color: var(--el-text-color-primary);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
 }
 .participation-enter-enter-active {
   transition:

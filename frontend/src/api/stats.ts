@@ -64,3 +64,32 @@ export function fetchParticipationDetails(
     signal
   })
 }
+
+/** 复用既有分页明细接口读取完整筛选结果，不截断周报。 */
+export async function fetchAllParticipationDetails(
+  params: Omit<PageQuery, 'page' | 'size'> & {
+    teamId: string
+    userId?: string
+    dimension?: string
+    weekStart?: string
+  },
+  signal?: AbortSignal
+): Promise<ParticipationEvent[]> {
+  const pageSize = 100
+  const events: ParticipationEvent[] = []
+  let expectedTotal: number | null = null
+
+  for (let page = 1; page <= 500; page += 1) {
+    const result = await fetchParticipationDetails({ ...params, page, size: pageSize }, signal)
+    if (expectedTotal === null) expectedTotal = result.total
+    else if (result.total !== expectedTotal) {
+      throw new Error('统计数据在读取期间发生变化，请重试生成周报')
+    }
+
+    events.push(...result.list)
+    if (events.length >= expectedTotal) return events
+    if (result.list.length === 0) throw new Error('参与度明细分页不完整，请重试')
+  }
+
+  throw new Error('参与度明细超过分页读取上限，请联系维护者')
+}
