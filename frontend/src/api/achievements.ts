@@ -9,6 +9,9 @@ import type { PageQuery, PageResult } from './types'
 /** 成果类型（docs/02 achievement.type，与后端 ACHIEVEMENT_TYPES 对齐） */
 export type AchievementType = 'paper' | 'patent' | 'software' | 'award' | 'other'
 
+/** 上报审批状态（卡 A-3）：none 从未提交 / pending 待审核 / approved 已通过 / rejected 已驳回 */
+export type AchievementApprovalStatus = 'none' | 'pending' | 'approved' | 'rejected'
+
 /** 成果参与人（详情/列表返回） */
 export interface AchievementMemberItem {
   userId: string
@@ -28,6 +31,7 @@ export interface AchievementItem {
   type: AchievementType
   title: string
   description: string
+  approvalStatus: AchievementApprovalStatus
   /** 附件 file.id，无附件时为空字符串 */
   fileId: string
   fileName: string
@@ -54,10 +58,16 @@ export interface AchievementPayload {
   description?: string
   fileId?: string
   members?: AchievementMemberPayload[]
+  /** 创建时同时提交上报审批（卡 A-3）；默认不提交，与历史行为一致。待审核/已驳回成果不计参与度 */
+  submitApproval?: boolean
+  /** 审批人 id（submitApproval 为 true 时必填；须为该课题组组长或管理员，且不是本人） */
+  approverId?: string
 }
 
-/** 成果列表（分页，可按项目过滤，仅本课题组可见） */
-export function fetchAchievements(query?: PageQuery & { projectId?: string }) {
+/** 成果列表（分页，可按项目与审批状态过滤，仅本课题组可见） */
+export function fetchAchievements(
+  query?: PageQuery & { projectId?: string; approvalStatus?: AchievementApprovalStatus }
+) {
   return http.get<PageResult<AchievementItem>>('/api/v1/achievements', { params: query })
 }
 

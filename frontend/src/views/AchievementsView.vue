@@ -3,8 +3,10 @@ import { computed, onMounted, reactive, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import type { UploadRequestOptions } from 'element-plus'
 import type { FormInstance, FormRules } from 'element-plus'
-import { achievementsApi, fileApi, projectsApi, teamsApi } from '@/api'
-import type { AchievementItem, AchievementType } from '@/api/achievements'
+import { achievementsApi, approvalsApi, fileApi, projectsApi, teamsApi } from '@/api'
+import { useUserStore } from '@/store/user'
+import type { AchievementApprovalStatus, AchievementItem, AchievementType } from '@/api/achievements'
+import type { ApprovalItem } from '@/api/approvals'
 import type { ProjectItem } from '@/api/projects'
 import type { TeamMemberItem } from '@/api/teams'
 
@@ -17,9 +19,29 @@ const TYPE_META: Record<AchievementType, { label: string; tag: '' | 'success' | 
   other: { label: '其他', tag: 'info' }
 }
 
+/** 上报审批状态徽标（卡 A-3）：none 不展示 */
+const APPROVAL_META: Record<
+  Exclude<AchievementApprovalStatus, 'none'>,
+  { label: string; tag: 'warning' | 'success' | 'danger' }
+> = {
+  pending: { label: '待审核', tag: 'warning' },
+  approved: { label: '已通过', tag: 'success' },
+  rejected: { label: '已驳回', tag: 'danger' }
+}
+
+/** 徽标取值：none（或未知值）不展示 */
+function approvalMeta(status: string | undefined) {
+  if (status === 'pending' || status === 'approved' || status === 'rejected') {
+    return APPROVAL_META[status]
+  }
+  return undefined
+}
+
 /** 与后端上传白名单/大小上限保持一致（file.constants.ts / Nginx 50m） */
 const UPLOAD_ACCEPT = '.pdf,.doc,.docx,.ppt,.pptx,.xls,.xlsx,.txt,.md,.zip,.png,.jpg,.jpeg'
 const UPLOAD_MAX_BYTES = 50 * 1024 * 1024
+
+const userStore = useUserStore()
 
 // ---------------------------------------------------------------- 列表
 
@@ -34,6 +56,8 @@ const total = ref(0)
 const page = ref(1)
 const size = ref(10)
 const loading = ref(false)
+/** 审批状态筛选（卡 A-3）；空串＝全部 */
+const approvalFilter = ref<AchievementApprovalStatus | ''>('')
 
 /** 参与人选择器的数据源：当前项目所属课题组的成员（与任务负责人同源） */
 const teamMembers = ref<TeamMemberItem[]>([])
@@ -59,6 +83,7 @@ async function loadList(): Promise<void> {
   try {
     const result = await achievementsApi.fetchAchievements({
       projectId: currentProjectId.value,
+      approvalStatus: approvalFilter.value || undefined,
       page: page.value,
       size: size.value
     })
@@ -78,8 +103,14 @@ async function loadMembers(): Promise<void> {
 
 function handleProjectChange(): void {
   page.value = 1
+  approvalFilter.value = ''
   void loadList()
   void loadMembers()
+}
+
+function handleFilterChange(): void {
+  page.value = 1
+  void loadList()
 }
 
 function handlePageChange(next: number): void {
@@ -100,7 +131,9 @@ const createForm = reactive({
   /** userId -> 贡献说明；仅展示，不参与任何计算（红线 1） */
   notes: {} as Record<string, string>,
   fileId: '',
-  fileName: ''
+  fileName: '',
+  submitApproval: false,
+  approverId: ''
 })
 const createRules: FormRules = {
   type: [{ required: true, message: '请选择成果类型', trigger: 'change' }],
@@ -108,6 +141,25 @@ const createRules: FormRules = {
     { required: true, message: '请输入成果名称', trigger: 'blur' },
     { max: 300, message: '成果名称最长 300 个字符', trigger: 'blur' }
   ]
+}
+
+/** 审批人候选：当前项目所属课题组的组长 / 管理员，排除本人（后端仍会资格校验兜底） */
+const eligibleApprovers = computed(() =>
+  teamMembers.value.filter(
+    (m) =>
+      (m.role === 'owner' || m.role === 'admin') &&
+      m.userId !== userStore.userInfo?.id
+  )
+)
+
+/** 审批人下拉的展示名 */
+function approverLabel(m: TeamMemberItem): string {
+  const roleLabel = m.role === 'owner' ? '组长' : '管理员'
+  return `${m.nickname || m.username}（${roleLabel}）`
+}
+
+function handleApprovalToggle(value: boolean | string | number): void {
+  if (!value) createForm.approverId = ''
 }
 
 /** 已选参与人对应的成员行（供逐人填写贡献说明） */
@@ -123,6 +175,8 @@ function openCreate(): void {
   createForm.notes = {}
   createForm.fileId = ''
   createForm.fileName = ''
+  createForm.submitApproval = false
+  createForm.approverId = ''
   createVisible.value = true
 }
 
@@ -159,10 +213,17 @@ async function handleCreate(): Promise<void> {
       members: createForm.memberIds.map((userId) => ({
         userId,
         contributionNote: createForm.notes[userId]?.trim() || undefined
-      }))
+      })),
+      // 勾选审批则同事务提交上报审批（卡 A-3）；不勾与历史行为完全一致
+      submitApproval: createForm.submitApproval || undefined,
+      approverId: createForm.submitApproval
+        ? createForm.approverId || undefined
+        : undefined
     })
     createVisible.value = false
-    ElMessage.success('成果已登记')
+    ElMessage.success(
+      createForm.submitApproval ? '成果已登记，上报审批已提交' : '成果已登记'
+    )
     page.value = 1
     await loadList()
   } catch {
@@ -196,6 +257,70 @@ async function handleRemove(row: AchievementItem): Promise<void> {
   ).catch(() => false)
   if (!confirmed) return
   await deleteAndReload(row.id)
+}
+
+// ---------------------------------------------------------------- 上报审批：驳回理由与重提（卡 A-3）
+
+const resubmitVisible = ref(false)
+const resubmitLoading = ref(false)
+const resubmitRow = ref<AchievementItem | null>(null)
+/** 最近一次被驳回的审批单（驳回理由从这里看） */
+const rejectedApproval = ref<ApprovalItem | null>(null)
+const resubmitFormRef = ref<FormInstance>()
+const resubmitForm = reactive({
+  approverId: '',
+  note: ''
+})
+
+const resubmitRules: FormRules = {
+  approverId: [{ required: true, message: '请选择审批人', trigger: 'change' }]
+}
+
+/** 打开重提对话框：查该成果最近一张被驳回的审批单（驳回理由在 comment 里） */
+async function openResubmit(row: AchievementItem): Promise<void> {
+  resubmitRow.value = row
+  rejectedApproval.value = null
+  resubmitForm.approverId = ''
+  resubmitForm.note = ''
+  resubmitVisible.value = true
+  try {
+    const pageResult = await approvalsApi.fetchApprovals({
+      box: 'outbox',
+      status: 'rejected',
+      page: 1,
+      size: 100
+    })
+    rejectedApproval.value =
+      pageResult.list.find(
+        (item) => item.ref.type === 'achievement' && item.ref.id === row.id
+      ) ?? null
+  } catch {
+    // 查不到历史审批单不阻塞重提
+  }
+}
+
+/** 提交重提：走 A-1 冻结的 POST /approvals（新增一张审批单，旧行留作历史） */
+async function handleResubmit(): Promise<void> {
+  if (!resubmitFormRef.value || !resubmitRow.value) return
+  const valid = await resubmitFormRef.value.validate().catch(() => false)
+  if (!valid) return
+
+  resubmitLoading.value = true
+  try {
+    await approvalsApi.submitApproval({
+      type: 'achievement_report',
+      refId: resubmitRow.value.id,
+      approverId: resubmitForm.approverId,
+      note: resubmitForm.note || undefined
+    })
+    ElMessage.success('已重新提交上报审批')
+    resubmitVisible.value = false
+    await loadList()
+  } catch {
+    // 提示由拦截器统一处理
+  } finally {
+    resubmitLoading.value = false
+  }
 }
 
 async function deleteAndReload(id: string): Promise<void> {
@@ -236,6 +361,18 @@ onMounted(() => {
           <el-option v-for="p in projects" :key="p.id" :label="p.name" :value="p.id" />
         </el-select>
         <span v-if="currentProject" class="project-meta">{{ currentProject.name }}</span>
+        <el-select
+          v-model="approvalFilter"
+          placeholder="全部审批状态"
+          clearable
+          class="approval-filter"
+          @change="handleFilterChange"
+        >
+          <el-option label="待审核" value="pending" />
+          <el-option label="已通过" value="approved" />
+          <el-option label="已驳回" value="rejected" />
+          <el-option label="未提交审批" value="none" />
+        </el-select>
         <div class="toolbar-actions">
           <el-button
             type="primary"
@@ -263,6 +400,14 @@ onMounted(() => {
               {{ TYPE_META[row.type as AchievementType].label }}
             </el-tag>
             <span class="ach-title">{{ row.title }}</span>
+            <el-tag
+              v-if="approvalMeta(row.approvalStatus)"
+              :type="approvalMeta(row.approvalStatus)?.tag"
+              size="small"
+              class="approval-tag"
+            >
+              {{ approvalMeta(row.approvalStatus)?.label }}
+            </el-tag>
           </template>
         </el-table-column>
         <el-table-column prop="projectName" label="所属项目" min-width="140" />
@@ -289,10 +434,25 @@ onMounted(() => {
           </template>
         </el-table-column>
         <el-table-column prop="createdAt" label="登记时间" width="170" />
-        <el-table-column label="操作" width="130" fixed="right">
+        <el-table-column label="操作" width="190" fixed="right">
           <template #default="{ row }">
             <el-button link type="primary" @click="openDetail(row)">详情</el-button>
-            <el-button link type="danger" @click="handleRemove(row)">删除</el-button>
+            <el-button
+              v-if="row.approvalStatus === 'rejected'"
+              link
+              type="warning"
+              @click="openResubmit(row)"
+            >
+              重提审批
+            </el-button>
+            <el-button
+              link
+              type="danger"
+              :disabled="row.approvalStatus === 'pending'"
+              @click="handleRemove(row)"
+            >
+              删除
+            </el-button>
           </template>
         </el-table-column>
       </el-table>
@@ -379,10 +539,33 @@ onMounted(() => {
             placeholder="该成员的贡献说明（选填，仅展示，不参与任何计算）"
           />
         </el-form-item>
+        <el-form-item label="上报审批">
+          <el-checkbox v-model="createForm.submitApproval" @change="handleApprovalToggle">
+            提交导师 / 组长审核（通过后才计入参与度「成果沉淀」）
+          </el-checkbox>
+        </el-form-item>
+        <el-form-item
+          v-if="createForm.submitApproval"
+          label="审批人"
+          prop="approverId"
+          :rules="{ required: true, message: '请选择审批人', trigger: 'change' }"
+        >
+          <el-select v-model="createForm.approverId" placeholder="选择组长或管理员" class="full-width">
+            <el-option
+              v-for="m in eligibleApprovers"
+              :key="m.userId"
+              :label="approverLabel(m)"
+              :value="m.userId"
+            />
+          </el-select>
+          <p v-if="eligibleApprovers.length === 0" class="upload-hint">该课题组暂无可选的组长 / 管理员</p>
+        </el-form-item>
       </el-form>
       <template #footer>
         <el-button @click="createVisible = false">取消</el-button>
-        <el-button type="primary" :loading="createLoading" @click="handleCreate">登记</el-button>
+        <el-button type="primary" :loading="createLoading" @click="handleCreate">
+          {{ createForm.submitApproval ? '登记并提交审核' : '登记' }}
+        </el-button>
       </template>
     </el-dialog>
 
@@ -392,6 +575,14 @@ onMounted(() => {
         <el-descriptions v-if="detail" :column="2" border>
           <el-descriptions-item label="类型">
             {{ TYPE_META[detail.type].label }}
+            <el-tag
+              v-if="approvalMeta(detail.approvalStatus)"
+              :type="approvalMeta(detail.approvalStatus)?.tag"
+              size="small"
+              class="approval-tag"
+            >
+              {{ approvalMeta(detail.approvalStatus)?.label }}
+            </el-tag>
           </el-descriptions-item>
           <el-descriptions-item label="所属项目">{{ detail.projectName }}</el-descriptions-item>
           <el-descriptions-item label="成果名称" :span="2">{{ detail.title }}</el-descriptions-item>
@@ -425,6 +616,45 @@ onMounted(() => {
           </el-table>
         </template>
       </div>
+    </el-dialog>
+
+    <!-- 上报审批重提（驳回后修改重提；走 A-1 冻结的 POST /approvals） -->
+    <el-dialog v-model="resubmitVisible" title="重新提交上报审批" width="480px">
+      <el-alert
+        v-if="rejectedApproval?.comment"
+        :title="`上次驳回理由：${rejectedApproval.comment}`"
+        type="warning"
+        :closable="false"
+        class="resubmit-alert"
+      />
+      <el-form ref="resubmitFormRef" :model="resubmitForm" :rules="resubmitRules" label-width="80px">
+        <el-form-item label="成果">
+          <span>{{ resubmitRow?.title }}</span>
+        </el-form-item>
+        <el-form-item label="审批人" prop="approverId">
+          <el-select v-model="resubmitForm.approverId" placeholder="选择组长或管理员" class="full-width">
+            <el-option
+              v-for="m in eligibleApprovers"
+              :key="m.userId"
+              :label="approverLabel(m)"
+              :value="m.userId"
+            />
+          </el-select>
+        </el-form-item>
+        <el-form-item label="修改说明">
+          <el-input
+            v-model="resubmitForm.note"
+            type="textarea"
+            :rows="3"
+            maxlength="500"
+            placeholder="向审批人说明按驳回意见做了哪些修改（选填）"
+          />
+        </el-form-item>
+      </el-form>
+      <template #footer>
+        <el-button @click="resubmitVisible = false">取消</el-button>
+        <el-button type="primary" :loading="resubmitLoading" @click="handleResubmit">提交审批</el-button>
+      </template>
     </el-dialog>
   </el-card>
 </template>
@@ -461,6 +691,18 @@ onMounted(() => {
   margin-left: 8px;
   font-weight: 500;
   color: #303133;
+}
+
+.approval-tag {
+  margin-left: 6px;
+}
+
+.approval-filter {
+  width: 150px;
+}
+
+.resubmit-alert {
+  margin-bottom: 12px;
 }
 
 .member-chip {

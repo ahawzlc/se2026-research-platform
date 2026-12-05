@@ -44,6 +44,8 @@ const reasons: Record<string, string> = {
   duplicate: '重复行为',
   inactive_task: '任务当前未完成或已删除',
   invalid_comment: '评论已失效',
+  approval_pending: '成果待审核，通过后计入',
+  approval_rejected: '成果审核未通过，不计入',
   daily_limit: '超出当日计入上限'
 }
 const names = computed(
