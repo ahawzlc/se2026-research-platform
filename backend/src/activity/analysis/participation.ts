@@ -74,6 +74,8 @@ export function evaluateActivities(
   rows: ActivityRow[],
   doneTasks: Set<string>,
   comments: Set<string>,
+  // 卡 A-3：achievement refId → 审批状态。缺省空 Map（历史调用方 / 测试）＝全部计入
+  achievements: Map<string, string> = new Map(),
 ) {
   const seen = new Set<string>();
   const daily = new Map<string, number>();
@@ -109,7 +111,13 @@ export function evaluateActivities(
         !comments.has(`${row.refId}/${userId}`)
       )
         reason = 'invalid_comment';
-      else {
+      // 卡 A-3：成果只有「从未走审批（none，含历史老成果）」或「已通过」才计入，
+      // 待审核与已驳回不计分；查不到的成果 id 保持原有行为（计入）
+      else if (row.type === 'achievement_submit') {
+        const approvalStatus = achievements.get(String(row.refId));
+        if (approvalStatus === 'pending') reason = 'approval_pending';
+        else if (approvalStatus === 'rejected') reason = 'approval_rejected';
+      } else {
         const count = daily.get(dayKey) ?? 0;
         const limit = ACTIVITY_DAILY_LIMIT[row.type as ActivityTypeValue];
         if (limit !== undefined && count >= limit) reason = 'daily_limit';
@@ -140,8 +148,10 @@ export function analyze(
   members: Member[],
   doneTasks: Set<string>,
   comments: Set<string>,
+  // 卡 A-3：成果审批状态表（refId → none / pending / approved / rejected）
+  achievements: Map<string, string> = new Map(),
 ) {
-  const details = evaluateActivities(rows, doneTasks, comments);
+  const details = evaluateActivities(rows, doneTasks, comments, achievements);
   const counted = details.filter((d) => d.counted);
   const raw = new Map<string, number>();
   const active = new Set<string>();

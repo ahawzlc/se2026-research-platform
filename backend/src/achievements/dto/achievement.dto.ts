@@ -1,9 +1,11 @@
 import {
   IsArray,
+  IsBoolean,
   IsIn,
   IsNotEmpty,
   IsOptional,
   IsString,
+  Matches,
   MaxLength,
   ValidateNested,
 } from 'class-validator';
@@ -72,4 +74,21 @@ export class CreateAchievementDto {
   @ValidateNested({ each: true })
   @Type(() => AchievementMemberDto)
   members?: AchievementMemberDto[];
+
+  @ApiPropertyOptional({
+    description:
+      '是否同时提交上报审批（卡 A-3）；默认不提交，与历史行为一致。提交时成果以 pending 落库并与审批单同事务创建；待审核 / 已驳回成果不计参与度',
+  })
+  @IsOptional()
+  @IsBoolean({ message: 'submitApproval 需为布尔值' })
+  submitApproval?: boolean;
+
+  @ApiPropertyOptional({
+    description:
+      '审批人 id（submitApproval 为 true 时必填；须为该课题组组长或管理员，且不是申请人本人）',
+  })
+  @IsOptional()
+  @IsString()
+  @Matches(/^\d{1,19}$/, { message: 'approverId 需为合法 id' })
+  approverId?: string;
 }

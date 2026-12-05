@@ -1,6 +1,14 @@
 import { Type } from 'class-transformer';
-import { IsInt, IsOptional, IsString, Max, Min } from 'class-validator';
+import { IsIn, IsInt, IsOptional, IsString, Max, Min } from 'class-validator';
 import { ApiPropertyOptional } from '@nestjs/swagger';
+
+/** 成果审批状态（卡 A-3）：none 从未提交 / pending 待审核 / approved 已通过 / rejected 已驳回 */
+export const ACHIEVEMENT_APPROVAL_STATUSES = [
+  'none',
+  'pending',
+  'approved',
+  'rejected',
+] as const;
 
 /** 成果列表查询参数（分页约定见 docs/01 第四节） */
 export class ListAchievementsQueryDto {
@@ -23,4 +31,12 @@ export class ListAchievementsQueryDto {
   @IsOptional()
   @IsString()
   projectId?: string;
+
+  @ApiPropertyOptional({
+    description: '按审批状态筛选；不传返回全部',
+    enum: ACHIEVEMENT_APPROVAL_STATUSES,
+  })
+  @IsOptional()
+  @IsIn(ACHIEVEMENT_APPROVAL_STATUSES, { message: 'approvalStatus 取值非法' })
+  approvalStatus?: (typeof ACHIEVEMENT_APPROVAL_STATUSES)[number];
 }
