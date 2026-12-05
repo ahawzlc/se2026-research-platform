@@ -400,6 +400,62 @@ describe('TeamsService.listMembers', () => {
   });
 });
 
+describe('TeamsService.getInviteCode（Issue #92）', () => {
+  function setup(role: string | null) {
+    const ctx = createService();
+    ctx.prisma.team.findFirst.mockResolvedValue(buildTeam());
+    ctx.prisma.teamMember.findFirst.mockResolvedValue(
+      role ? buildMember({ role }) : null,
+    );
+    return ctx;
+  }
+
+  it('组长可取回邀请码', async () => {
+    const { service } = setup('owner');
+
+    await expect(service.getInviteCode('7', '1')).resolves.toEqual({
+      inviteCode: 'A3BK7QXR',
+    });
+  });
+
+  it('管理员/普通成员抛 403', async () => {
+    for (const role of ['admin', 'member']) {
+      const { service } = setup(role);
+      await expectBizError(
+        service.getInviteCode('7', '2'),
+        403,
+        '仅组长可查看邀请码',
+      );
+    }
+  });
+
+  it('组不存在或路径 id 非数字抛 404', async () => {
+    const { service } = setup('owner');
+    await expectBizError(
+      service.getInviteCode('abc', '1'),
+      404,
+      '课题组不存在',
+    );
+
+    const ctx = createService();
+    ctx.prisma.team.findFirst.mockResolvedValue(null);
+    await expectBizError(
+      ctx.service.getInviteCode('999', '1'),
+      404,
+      '课题组不存在',
+    );
+  });
+
+  it('非本组成员抛 403', async () => {
+    const { service } = setup(null);
+    await expectBizError(
+      service.getInviteCode('7', '2'),
+      403,
+      '不是该课题组的成员，无权访问',
+    );
+  });
+});
+
 describe('TeamsService.updateMemberRole', () => {
   function setupOperator(role: string) {
     const ctx = createService();

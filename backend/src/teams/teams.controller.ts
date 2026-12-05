@@ -53,6 +53,12 @@ export class TeamsController {
     return this.teams.listMembers(id, user.userId, query);
   }
 
+  @Get(':id/invite-code')
+  @ApiOperation({ summary: '查看课题组邀请码（仅组长；可随时重看）' })
+  inviteCode(@CurrentUser() user: CurrentUserPayload, @Param('id') id: string) {
+    return this.teams.getInviteCode(id, user.userId);
+  }
+
   @Put(':id/members/:userId/role')
   @ApiOperation({ summary: '修改成员角色（仅组长可操作）' })
   updateRole(

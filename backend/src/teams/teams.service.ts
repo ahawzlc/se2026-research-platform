@@ -17,7 +17,7 @@ const INVITE_CODE_LENGTH = 8;
 /** 生成碰撞（撞 uk_team_invite_code）时的重试上限，31^8 组合下几乎不会触发 */
 const INVITE_MAX_RETRY = 3;
 
-/** 建组返回：邀请码只在建组与组长查看时给出 */
+/** 建组返回：邀请码建组时返回，组长之后也可通过 GET /teams/:id/invite-code 回查 */
 export interface CreatedTeam {
   id: string;
   name: string;
@@ -87,7 +87,7 @@ export class TeamsService {
    *
    * team 与组长记录写入调用方的事务：调用方后续步骤失败时一并回滚。
    * 邀请码撞唯一索引时换码重试；MySQL 下单条语句失败不会中止事务，可以原地重试。
-   * 返回值里的邀请码只在此处给出一次，调用方需转交给组长。
+   * 返回值里的邀请码建组时给出一次，组长之后可随时通过 getInviteCode 回查。
    */
   async createTeamInTransaction(
     tx: Prisma.TransactionClient,
@@ -246,6 +246,29 @@ export class TeamsService {
       page,
       size,
     };
+  }
+
+  /**
+   * 查看邀请码（Issue #92）：仅组长可操作，供随时重看与再次分享。
+   * 只读路径，不需要事务与行锁。
+   */
+  async getInviteCode(
+    teamIdParam: string,
+    operatorId: string,
+  ): Promise<{ inviteCode: string }> {
+    const teamId = this.parseId(teamIdParam);
+    const team = teamId
+      ? await this.prisma.team.findFirst({ where: { id: teamId, deleted: 0 } })
+      : null;
+    if (!team) {
+      throw BizException.notFound('课题组不存在');
+    }
+
+    const operator = await this.requireMembership(team.id, operatorId);
+    if (operator.role !== 'owner') {
+      throw BizException.forbidden('仅组长可查看邀请码');
+    }
+    return { inviteCode: team.inviteCode };
   }
 
   /** 修改成员角色：仅组长可操作；组长本人的角色不在此修改 */

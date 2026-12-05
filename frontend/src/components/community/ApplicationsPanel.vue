@@ -7,7 +7,7 @@ import { displayNickname } from '@/utils/display'
 
 /**
  * 申请管理面板（卡 E-2，线②）：发帖人在帖子详情的「申请管理」页签里处理申请。
- * 通过 / 拒绝都不可逆，操作前二次确认；首次通过时后端会自动建组并返回一次性的邀请码。
+ * 通过 / 拒绝都不可逆，操作前二次确认；首次通过时后端会自动建组并返回邀请码（组长之后可在成员管理页重看）。
  */
 const props = defineProps<{ post: CommunityPostItem }>()
 /** 帖子的进度 / 状态 / 待处理数可能变化，请父级重新拉取详情 */
@@ -63,7 +63,7 @@ function handlePageChange(next: number): void {
 
 // ---------------------------------------------------------------- 通过 / 拒绝
 
-/** 首次通过时后端自动建组：邀请码只随这次响应给出，弹窗一次性展示 */
+/** 首次通过时后端自动建组：邀请码随本次响应返回，弹窗提示组长之后可在成员管理页重看 */
 const createdTeamVisible = ref(false)
 const inviteCode = ref('')
 const teamName = ref('')
@@ -195,7 +195,7 @@ onMounted(() => {
       />
     </div>
 
-    <!-- 首次通过：课题组已自动创建，邀请码仅此一次展示（与「课题组成员」页建组后的展示同口径） -->
+    <!-- 首次通过：课题组已自动创建，邀请码随响应返回（之后可在成员管理页重看，与建组后的展示同口径） -->
     <el-dialog
       :model-value="createdTeamVisible"
       title="课题组已自动创建"
@@ -205,9 +205,9 @@ onMounted(() => {
       <p class="invite-tip">
         课题组「
         <b>{{ teamName }}</b>
-        」已创建，你是组长。邀请码如下，
-        <b>仅此一次展示</b>
-        ， 需要线下拉人时请复制保存：
+        」已创建，你是组长。邀请码如下，请复制后发给组员，
+        <b>之后可随时在成员管理页重新查看</b>
+        ：
       </p>
       <div class="invite-code" @click="copyInviteCode">{{ inviteCode }}</div>
       <p class="invite-hint">点击邀请码即可复制</p>

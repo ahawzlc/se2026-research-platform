@@ -195,7 +195,7 @@ const createRules: FormRules = {
   ]
 }
 
-/** 建组成功后展示邀请码的结果弹窗（邀请码不回查，此处是唯一展示处） */
+/** 建组成功后展示邀请码的结果弹窗（之后可在成员管理页通过「查看邀请码」重新查看） */
 const createdTeam = ref<CreatedTeam | null>(null)
 
 async function handleCreate(): Promise<void> {
@@ -221,10 +221,31 @@ async function handleCreate(): Promise<void> {
   }
 }
 
-async function copyInviteCode(): Promise<void> {
-  if (!createdTeam.value) return
-  await navigator.clipboard.writeText(createdTeam.value.inviteCode)
+async function copyInviteCode(code: string): Promise<void> {
+  if (!code) return
+  await navigator.clipboard.writeText(code)
   ElMessage.success('邀请码已复制')
+}
+
+// ---------------------------------------------------------------- 查看邀请码
+
+/** 组长随时重看邀请码（Issue #92） */
+const inviteCodeVisible = ref(false)
+const inviteCodeLoading = ref(false)
+const inviteCode = ref('')
+
+async function handleViewInviteCode(): Promise<void> {
+  if (!currentTeamId.value) return
+  inviteCodeLoading.value = true
+  try {
+    const result = await teamsApi.fetchTeamInviteCode(currentTeamId.value)
+    inviteCode.value = result.inviteCode
+    inviteCodeVisible.value = true
+  } catch {
+    // 提示由拦截器统一处理
+  } finally {
+    inviteCodeLoading.value = false
+  }
 }
 
 // ---------------------------------------------------------------- 入组
@@ -289,6 +310,13 @@ onMounted(() => {
         </el-select>
         <span v-if="currentTeam" class="team-meta">入组时间：{{ currentTeam.joinedAt }}</span>
         <div class="toolbar-actions">
+          <el-button
+            v-if="isOwner"
+            :loading="inviteCodeLoading"
+            @click="handleViewInviteCode"
+          >
+            查看邀请码
+          </el-button>
           <el-button
             v-if="currentTeam"
             type="danger"
@@ -394,15 +422,27 @@ onMounted(() => {
       </template>
     </el-dialog>
 
-    <!-- 建组成功：邀请码唯一展示处 -->
+    <!-- 建组成功：邀请码（之后可在成员管理页重新查看） -->
     <el-dialog :model-value="createdTeam !== null" title="课题组已创建" width="460px" @close="createdTeam = null">
       <template v-if="createdTeam">
-        <p class="invite-tip">邀请码如下，<b>仅此一次展示</b>，请复制保存后发给组员：</p>
-        <div class="invite-code" @click="copyInviteCode">{{ createdTeam.inviteCode }}</div>
+        <p class="invite-tip">邀请码如下，请复制后发给组员（之后可随时在成员管理页重新查看）：</p>
+        <div class="invite-code" @click="copyInviteCode(createdTeam.inviteCode)">{{ createdTeam.inviteCode }}</div>
         <p class="invite-hint">点击邀请码即可复制</p>
       </template>
       <template #footer>
         <el-button type="primary" @click="createdTeam = null">我已保存</el-button>
+      </template>
+    </el-dialog>
+
+    <!-- 查看邀请码：组长随时重看（Issue #92） -->
+    <el-dialog v-model="inviteCodeVisible" title="课题组邀请码" width="460px">
+      <template v-if="inviteCode">
+        <p class="invite-tip">把邀请码发给组员，凭此加入「{{ currentTeam?.name }}」：</p>
+        <div class="invite-code" @click="copyInviteCode(inviteCode)">{{ inviteCode }}</div>
+        <p class="invite-hint">点击邀请码即可复制</p>
+      </template>
+      <template #footer>
+        <el-button type="primary" @click="inviteCodeVisible = false">关闭</el-button>
       </template>
     </el-dialog>
 
