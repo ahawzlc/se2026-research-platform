@@ -37,6 +37,20 @@ const mineOnly = ref(false)
 
 const currentProject = computed(() => projects.value.find((p) => p.id === currentProjectId.value))
 
+/** 立项审批未完成（待审批 / 已驳回）的项目不能新建任务（卡 A-2） */
+const approvalBlocked = computed(
+  () =>
+    currentProject.value?.approvalStatus === 'pending' ||
+    currentProject.value?.approvalStatus === 'rejected'
+)
+
+/** 拦截提示文案 */
+const approvalBlockedHint = computed(() =>
+  currentProject.value?.approvalStatus === 'pending'
+    ? '项目正在立项审批中，审批通过后才能新建任务'
+    : '项目立项审批未通过，查看驳回理由并重提通过后才能新建任务'
+)
+
 /**
  * 按列分组的任务（**可写**，供 vuedraggable 双向绑定）。
  *
@@ -236,6 +250,11 @@ const rules: FormRules = {
 }
 
 function openCreate(status: TaskStatus = 'todo'): void {
+  // 立项审批未完成的项目不允许新建任务（后端同样拦截，这里提前给出提示）
+  if (approvalBlocked.value) {
+    ElMessage.warning(approvalBlockedHint.value)
+    return
+  }
   editingId.value = ''
   form.title = ''
   form.description = ''
@@ -383,14 +402,34 @@ onMounted(async () => {
           <span v-if="currentProject" class="project-meta">
             {{ currentProject.taskDone }} / {{ currentProject.taskTotal }} 已完成
           </span>
-          <el-button
-            type="primary"
-            class="toolbar-primary"
-            :disabled="!currentProjectId"
-            @click="openCreate()"
+          <el-tooltip
+            v-if="currentProject && currentProject.approvalStatus && currentProject.approvalStatus !== 'none'"
+            :content="currentProject.approvalStatus === 'pending' ? '立项审批待审批' : '立项审批已驳回'"
+            placement="top"
           >
-            新建任务
-          </el-button>
+            <el-tag
+              :type="currentProject.approvalStatus === 'pending' ? 'warning' : 'danger'"
+              size="small"
+            >
+              {{ currentProject.approvalStatus === 'pending' ? '待审批' : '已驳回' }}
+            </el-tag>
+          </el-tooltip>
+          <el-tooltip
+            :disabled="!approvalBlocked"
+            :content="approvalBlockedHint"
+            placement="top"
+          >
+            <span>
+              <el-button
+                type="primary"
+                class="toolbar-primary"
+                :disabled="!currentProjectId"
+                @click="openCreate()"
+              >
+                新建任务
+              </el-button>
+            </span>
+          </el-tooltip>
         </div>
       </template>
 

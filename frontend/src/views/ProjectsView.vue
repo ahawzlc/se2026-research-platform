@@ -3,16 +3,19 @@ import { computed, onMounted, reactive, ref } from 'vue'
 import { useRoute } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import type { FormInstance, FormRules } from 'element-plus'
-import { projectsApi, teamsApi } from '@/api'
+import { approvalsApi, projectsApi, teamsApi } from '@/api'
+import { useUserStore } from '@/store/user'
 import type {
   MilestoneItem,
   MilestoneStatus,
+  ProjectApprovalStatus,
   ProjectDetail,
   ProjectItem,
   ProjectMemberItem,
   ProjectStatus
 } from '@/api/projects'
-import type { MyTeamItem } from '@/api/teams'
+import type { ApprovalItem } from '@/api/approvals'
+import type { TeamMemberItem, MyTeamItem } from '@/api/teams'
 
 /** 项目状态中文名与配色 */
 const STATUS_META: Record<ProjectStatus, { label: string; type: 'info' | 'primary' | 'success' | 'warning' }> = {
@@ -21,6 +24,31 @@ const STATUS_META: Record<ProjectStatus, { label: string; type: 'info' | 'primar
   finished: { label: '已完成', type: 'success' },
   archived: { label: '已归档', type: 'warning' }
 }
+
+/** 立项审批状态徽标（卡 A-2）：none 不展示 */
+const APPROVAL_META: Record<
+  Exclude<ProjectApprovalStatus, 'none'>,
+  { label: string; type: 'warning' | 'success' | 'danger' }
+> = {
+  pending: { label: '待审批', type: 'warning' },
+  approved: { label: '已通过', type: 'success' },
+  rejected: { label: '已驳回', type: 'danger' }
+}
+
+/** 徽标取值：none（或未知值）不展示 */
+function approvalMeta(status: string | undefined): { label: string; type: 'warning' | 'success' | 'danger' } | undefined {
+  if (status === 'pending' || status === 'approved' || status === 'rejected') {
+    return APPROVAL_META[status]
+  }
+  return undefined
+}
+
+/** 立项审批未完成（待审批 / 已驳回）时不能向下建任务与里程碑 */
+function isApprovalBlocked(project: Pick<ProjectItem, 'approvalStatus'> | null | undefined): boolean {
+  return project?.approvalStatus === 'pending' || project?.approvalStatus === 'rejected'
+}
+
+const userStore = useUserStore()
 
 // ---------------------------------------------------------------- 列表
 
@@ -73,8 +101,48 @@ const form = reactive({
   teamId: '',
   status: 'planning' as ProjectStatus,
   startDate: '',
-  endDate: ''
+  endDate: '',
+  submitApproval: false,
+  approverId: ''
 })
+
+/** 审批人候选：所选课题组的组长 / 管理员（申请人本人由后端兜底拦截，前端直接过滤掉） */
+const approverOptions = ref<TeamMemberItem[]>([])
+
+const eligibleApprovers = computed(() =>
+  approverOptions.value.filter(
+    (m) => (m.role === 'owner' || m.role === 'admin') && m.userId !== userStore.userInfo?.id
+  )
+)
+
+/** 审批人下拉的展示名 */
+function approverLabel(m: TeamMemberItem): string {
+  const roleLabel = m.role === 'owner' ? '组长' : '管理员'
+  return `${m.nickname || m.username}（${roleLabel}）`
+}
+
+/** 拉取所选课题组的成员，过滤出可当审批人的人 */
+async function loadApprovers(teamId: string): Promise<void> {
+  approverOptions.value = []
+  form.approverId = ''
+  if (!teamId) return
+  try {
+    const result = await teamsApi.fetchTeamMembers(teamId, { page: 1, size: 100 })
+    approverOptions.value = result.list
+    // 只有一位候选（如创建者自己是组长）时保留空让用户显式选，避免误提交
+  } catch {
+    // 拉取失败不阻塞建项目：提交后端会校验审批人资格
+  }
+}
+
+function handleTeamChange(teamId: string): void {
+  if (form.submitApproval) void loadApprovers(teamId)
+}
+
+function handleApprovalToggle(value: boolean | string | number): void {
+  if (value) void loadApprovers(form.teamId)
+  else form.approverId = ''
+}
 
 const rules: FormRules = {
   name: [
@@ -91,6 +159,9 @@ function openCreate(): void {
   form.status = 'planning'
   form.startDate = ''
   form.endDate = ''
+  form.submitApproval = false
+  form.approverId = ''
+  approverOptions.value = []
   formVisible.value = true
 }
 
@@ -124,8 +195,16 @@ async function handleSubmit(): Promise<void> {
       await projectsApi.updateProject(editingId.value, payload)
       ElMessage.success('项目已更新')
     } else {
-      await projectsApi.createProject({ ...payload, teamId: form.teamId || undefined })
-      ElMessage.success('项目已创建')
+      await projectsApi.createProject({
+        ...payload,
+        teamId: form.teamId || undefined,
+        // 勾选审批则同事务提交立项审批（卡 A-2）；不勾与历史行为完全一致
+        submitApproval: form.submitApproval || undefined,
+        approverId: form.submitApproval ? form.approverId || undefined : undefined
+      })
+      ElMessage.success(
+        form.submitApproval ? '项目已创建，立项审批已提交' : '项目已创建'
+      )
     }
     formVisible.value = false
     await loadProjects()
@@ -151,7 +230,71 @@ async function handleDelete(row: ProjectItem): Promise<void> {
     ElMessage.success('项目已删除')
     await loadProjects()
   } catch {
+    // 提示由拦截器统一处理（待审批中的项目后端返回 409）
+  }
+}
+
+// ---------------------------------------------------------------- 立项审批：驳回理由与重提（卡 A-2）
+
+const resubmitVisible = ref(false)
+const resubmitLoading = ref(false)
+const resubmitProject = ref<ProjectItem | null>(null)
+/** 最近一次被驳回的审批单（驳回理由从这里看） */
+const rejectedApproval = ref<ApprovalItem | null>(null)
+const resubmitFormRef = ref<FormInstance>()
+const resubmitForm = reactive({
+  approverId: '',
+  note: ''
+})
+
+const resubmitRules: FormRules = {
+  approverId: [{ required: true, message: '请选择审批人', trigger: 'change' }]
+}
+
+/** 打开重提对话框：查该项目最近一张被驳回的审批单（驳回理由在 comment 里） */
+async function openResubmit(row: ProjectItem): Promise<void> {
+  resubmitProject.value = row
+  rejectedApproval.value = null
+  resubmitForm.approverId = ''
+  resubmitForm.note = ''
+  approverOptions.value = []
+  resubmitVisible.value = true
+  try {
+    const page = await approvalsApi.fetchApprovals({
+      box: 'outbox',
+      status: 'rejected',
+      page: 1,
+      size: 100
+    })
+    rejectedApproval.value =
+      page.list.find((item) => item.ref.type === 'project' && item.ref.id === row.id) ?? null
+    await loadApprovers(row.teamId)
+  } catch {
+    // 查不到历史审批单不阻塞重提
+  }
+}
+
+/** 提交重提：走 A-1 冻结的 POST /approvals（新增一张审批单，旧行留作历史） */
+async function handleResubmit(): Promise<void> {
+  if (!resubmitFormRef.value || !resubmitProject.value) return
+  const valid = await resubmitFormRef.value.validate().catch(() => false)
+  if (!valid) return
+
+  resubmitLoading.value = true
+  try {
+    await approvalsApi.submitApproval({
+      type: 'project_founding',
+      refId: resubmitProject.value.id,
+      approverId: resubmitForm.approverId,
+      note: resubmitForm.note || undefined
+    })
+    ElMessage.success('已重新提交立项审批')
+    resubmitVisible.value = false
+    await loadProjects()
+  } catch {
     // 提示由拦截器统一处理
+  } finally {
+    resubmitLoading.value = false
   }
 }
 
@@ -161,16 +304,38 @@ const detailVisible = ref(false)
 const detail = ref<ProjectDetail | null>(null)
 const detailLoading = ref(false)
 
+/** 详情抽屉里指向的项目行（重提入口要用） */
+const rejectedApprovalDetail = ref<ApprovalItem | null>(null)
+
 async function openDetail(row: ProjectItem): Promise<void> {
   detailVisible.value = true
   detailLoading.value = true
+  rejectedApprovalDetail.value = null
   try {
     detail.value = await projectsApi.fetchProject(row.id)
+    // 已驳回项目顺带取最近一次驳回理由（从我的发件箱里找这张单）
+    if (detail.value?.approvalStatus === 'rejected') {
+      const page = await approvalsApi.fetchApprovals({
+        box: 'outbox',
+        status: 'rejected',
+        page: 1,
+        size: 100
+      })
+      rejectedApprovalDetail.value =
+        page.list.find((item) => item.ref.type === 'project' && item.ref.id === row.id) ?? null
+    }
   } catch {
     detail.value = null
   } finally {
     detailLoading.value = false
   }
+}
+
+/** 从详情抽屉直接发起重提（先关抽屉再开对话框） */
+function openResubmitFromDetail(): void {
+  const row = projects.value.find((p) => p.id === detail.value?.id)
+  detailVisible.value = false
+  if (row) void openResubmit(row)
 }
 
 // ---------------------------------------------------------------- 里程碑
@@ -198,6 +363,11 @@ async function openMilestones(projectId: string): Promise<void> {
   milestoneVisible.value = true
   await loadMilestones()
 }
+
+/** 里程碑弹窗当前的项目（据此判断立项审批是否放行） */
+const milestoneProject = computed(() =>
+  projects.value.find((p) => p.id === milestoneProjectId.value) ?? null
+)
 
 async function loadMilestones(): Promise<void> {
   if (!milestoneProjectId.value) return
@@ -412,10 +582,18 @@ onMounted(async () => {
             </template>
           </el-table-column>
 
-          <el-table-column label="状态" width="100">
+          <el-table-column label="状态" width="130">
             <template #default="{ row }">
               <el-tag :type="STATUS_META[row.status as ProjectStatus]?.type ?? 'info'" size="small">
                 {{ STATUS_META[row.status as ProjectStatus]?.label ?? row.status }}
+              </el-tag>
+              <el-tag
+                v-if="approvalMeta(row.approvalStatus)"
+                :type="approvalMeta(row.approvalStatus)?.type"
+                size="small"
+                class="approval-tag"
+              >
+                {{ approvalMeta(row.approvalStatus)?.label ?? row.approvalStatus }}
               </el-tag>
             </template>
           </el-table-column>
@@ -450,13 +628,21 @@ onMounted(async () => {
             <template #default="{ row }">{{ row.memberCount }}</template>
           </el-table-column>
 
-          <el-table-column label="操作" width="230" fixed="right">
+          <el-table-column label="操作" width="290" fixed="right">
             <template #default="{ row }">
               <el-button link type="primary" @click="openDetail(row)">详情</el-button>
-              <el-button link type="primary" @click="openMilestones(row.id)">里程碑</el-button>
+              <el-button link type="primary" :disabled="isApprovalBlocked(row)" @click="openMilestones(row.id)">里程碑</el-button>
               <el-button link type="primary" @click="openMembers(row.id)">成员</el-button>
+              <el-button
+                v-if="row.approvalStatus === 'rejected'"
+                link
+                type="warning"
+                @click="openResubmit(row)"
+              >
+                重提审批
+              </el-button>
               <el-button link type="primary" @click="openEdit(row)">编辑</el-button>
-              <el-button link type="danger" @click="handleDelete(row)">删除</el-button>
+              <el-button link type="danger" :disabled="row.approvalStatus === 'pending'" @click="handleDelete(row)">删除</el-button>
             </template>
           </el-table-column>
         </el-table>
@@ -480,7 +666,7 @@ onMounted(async () => {
           <el-input v-model="form.name" maxlength="100" placeholder="如：智能感知实验平台" />
         </el-form-item>
         <el-form-item v-if="!editingId" label="所属课题组">
-          <el-select v-model="form.teamId" placeholder="选择课题组" class="full-width">
+          <el-select v-model="form.teamId" placeholder="选择课题组" class="full-width" @change="handleTeamChange">
             <el-option v-for="team in teams" :key="team.id" :label="team.name" :value="team.id" />
           </el-select>
         </el-form-item>
@@ -498,10 +684,30 @@ onMounted(async () => {
         <el-form-item label="简介">
           <el-input v-model="form.description" type="textarea" :rows="3" maxlength="500" placeholder="选填" />
         </el-form-item>
+        <template v-if="!editingId">
+          <el-form-item label="立项审批">
+            <el-checkbox v-model="form.submitApproval" @change="handleApprovalToggle">
+              提交导师 / 组长审批（通过后才能推进任务与里程碑）
+            </el-checkbox>
+          </el-form-item>
+          <el-form-item v-if="form.submitApproval" label="审批人" prop="approverId" :rules="{ required: true, message: '请选择审批人', trigger: 'change' }">
+            <el-select v-model="form.approverId" placeholder="选择组长或管理员" class="full-width">
+              <el-option
+                v-for="m in eligibleApprovers"
+                :key="m.userId"
+                :label="approverLabel(m)"
+                :value="m.userId"
+              />
+            </el-select>
+            <p v-if="eligibleApprovers.length === 0" class="dialog-hint">该课题组暂无可选的组长 / 管理员</p>
+          </el-form-item>
+        </template>
       </el-form>
       <template #footer>
         <el-button @click="formVisible = false">取消</el-button>
-        <el-button type="primary" :loading="formLoading" @click="handleSubmit">保存</el-button>
+        <el-button type="primary" :loading="formLoading" @click="handleSubmit">
+          {{ form.submitApproval && !editingId ? '创建并提交审批' : '保存' }}
+        </el-button>
       </template>
     </el-dialog>
 
@@ -514,6 +720,19 @@ onMounted(async () => {
             <el-tag :type="STATUS_META[detail.status]?.type ?? 'info'" size="small">
               {{ STATUS_META[detail.status]?.label ?? detail.status }}
             </el-tag>
+            <el-tag
+              v-if="approvalMeta(detail.approvalStatus)"
+              :type="approvalMeta(detail.approvalStatus)?.type"
+              size="small"
+              class="approval-tag"
+            >
+              {{ approvalMeta(detail.approvalStatus)?.label ?? detail.approvalStatus }}
+            </el-tag>
+          </el-descriptions-item>
+          <el-descriptions-item v-if="detail.approvalStatus === 'rejected'" label="驳回说明">
+            <p v-if="rejectedApprovalDetail?.comment" class="reject-reason">{{ rejectedApprovalDetail.comment }}</p>
+            <p v-else class="reject-reason">可在「重提审批」里查看最近一次驳回理由</p>
+            <el-button link type="warning" @click="openResubmitFromDetail">重提审批</el-button>
           </el-descriptions-item>
           <el-descriptions-item label="周期">
             {{ detail.startDate || '未定' }} ~ {{ detail.endDate || '未定' }}
@@ -545,8 +764,27 @@ onMounted(async () => {
 
     <!-- 里程碑管理 -->
     <el-dialog v-model="milestoneVisible" title="里程碑管理" width="640px">
+      <el-alert
+        v-if="isApprovalBlocked(milestoneProject)"
+        :title="milestoneProject?.approvalStatus === 'pending'
+          ? '项目正在立项审批中，审批通过后才能新建里程碑'
+          : '项目立项审批未通过，查看驳回理由并重提通过后才能新建里程碑'"
+        type="warning"
+        :closable="false"
+        class="block-alert"
+      />
       <div class="milestone-toolbar">
-        <el-button type="primary" @click="openMilestoneCreate">新建里程碑</el-button>
+        <el-tooltip
+          :disabled="!isApprovalBlocked(milestoneProject)"
+          content="项目立项审批未完成，不能新建里程碑"
+          placement="top"
+        >
+          <span>
+            <el-button type="primary" :disabled="isApprovalBlocked(milestoneProject)" @click="openMilestoneCreate">
+              新建里程碑
+            </el-button>
+          </span>
+        </el-tooltip>
       </div>
       <el-table v-loading="milestoneLoading" :data="milestones"
         :row-class-name="({ row }: { row: MilestoneItem }) => row.id === route.query.milestoneId ? 'milestone-linked' : ''">
@@ -638,6 +876,45 @@ onMounted(async () => {
       <template #footer>
         <el-button @click="memberDialogVisible = false">取消</el-button>
         <el-button type="primary" :loading="memberLoading" @click="handleAddMember">添加</el-button>
+      </template>
+    </el-dialog>
+
+    <!-- 立项审批重提（驳回后修改重提；走 A-1 冻结的 POST /approvals） -->
+    <el-dialog v-model="resubmitVisible" title="重新提交立项审批" width="480px">
+      <el-alert
+        v-if="rejectedApproval?.comment"
+        :title="`上次驳回理由：${rejectedApproval.comment}`"
+        type="warning"
+        :closable="false"
+        class="block-alert"
+      />
+      <el-form ref="resubmitFormRef" :model="resubmitForm" :rules="resubmitRules" label-width="80px">
+        <el-form-item label="项目">
+          <span>{{ resubmitProject?.name }}</span>
+        </el-form-item>
+        <el-form-item label="审批人" prop="approverId">
+          <el-select v-model="resubmitForm.approverId" placeholder="选择组长或管理员" class="full-width">
+            <el-option
+              v-for="m in eligibleApprovers"
+              :key="m.userId"
+              :label="approverLabel(m)"
+              :value="m.userId"
+            />
+          </el-select>
+        </el-form-item>
+        <el-form-item label="修改说明">
+          <el-input
+            v-model="resubmitForm.note"
+            type="textarea"
+            :rows="3"
+            maxlength="500"
+            placeholder="向审批人说明按驳回意见做了哪些修改（选填）"
+          />
+        </el-form-item>
+      </el-form>
+      <template #footer>
+        <el-button @click="resubmitVisible = false">取消</el-button>
+        <el-button type="primary" :loading="resubmitLoading" @click="handleResubmit">提交审批</el-button>
       </template>
     </el-dialog>
   </div>
@@ -740,5 +1017,20 @@ onMounted(async () => {
   margin: 0 0 10px;
   font-size: 13px;
   color: #909399;
+}
+
+.approval-tag {
+  margin-left: 6px;
+}
+
+.reject-reason {
+  margin: 0 0 6px;
+  font-size: 13px;
+  color: #606266;
+  white-space: pre-wrap;
+}
+
+.block-alert {
+  margin-bottom: 12px;
 }
 </style>

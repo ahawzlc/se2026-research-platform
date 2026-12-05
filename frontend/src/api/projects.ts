@@ -7,6 +7,9 @@ export type ProjectStatus = 'planning' | 'active' | 'finished' | 'archived'
 /** 里程碑状态 */
 export type MilestoneStatus = 'pending' | 'done'
 
+/** 立项审批状态（卡 A-2）：none 从未提交 / pending 待审批 / approved 已通过 / rejected 已驳回 */
+export type ProjectApprovalStatus = 'none' | 'pending' | 'approved' | 'rejected'
+
 /** 项目条目 */
 export interface ProjectItem {
   id: string
@@ -14,6 +17,7 @@ export interface ProjectItem {
   name: string
   description: string
   status: ProjectStatus
+  approvalStatus: ProjectApprovalStatus
   /** yyyy-MM-dd */
   startDate: string
   endDate: string
@@ -59,6 +63,10 @@ export interface ProjectPayload {
   status?: ProjectStatus
   startDate?: string
   endDate?: string
+  /** 创建时同时提交立项审批（卡 A-2）；默认不提交，与历史行为一致 */
+  submitApproval?: boolean
+  /** 审批人 id（submitApproval 为 true 时必填；须为该课题组组长或管理员，且不是本人） */
+  approverId?: string
 }
 
 export interface MilestonePayload {

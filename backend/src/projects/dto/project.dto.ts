@@ -1,13 +1,18 @@
 import {
+  IsBoolean,
   IsDateString,
   IsIn,
   IsNotEmpty,
   IsOptional,
   IsString,
+  Matches,
   MaxLength,
 } from 'class-validator';
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { PROJECT_STATUSES, type ProjectStatus } from './project-query.dto';
+
+/** 与其他 id 入参同一形态：1-19 位数字字符串（BIGINT UNSIGNED 范围内） */
+const ID_PATTERN = /^\d{1,19}$/;
 
 /** 创建项目入参 */
 export class CreateProjectDto {
@@ -48,6 +53,23 @@ export class CreateProjectDto {
   @IsOptional()
   @IsDateString({}, { message: 'endDate 需为 yyyy-MM-dd 格式的日期' })
   endDate?: string;
+
+  @ApiPropertyOptional({
+    description:
+      '是否同时提交立项审批（卡 A-2）；默认不提交，与历史行为一致。提交时项目以 pending 落库并与审批单同事务创建',
+  })
+  @IsOptional()
+  @IsBoolean({ message: 'submitApproval 需为布尔值' })
+  submitApproval?: boolean;
+
+  @ApiPropertyOptional({
+    description:
+      '审批人 id（submitApproval 为 true 时必填；须为该课题组组长或管理员，且不是申请人本人）',
+  })
+  @IsOptional()
+  @IsString()
+  @Matches(ID_PATTERN, { message: 'approverId 需为合法 id' })
+  approverId?: string;
 }
 
 /** 更新项目入参；全部字段可选，未传的字段保持不变 */

@@ -1,6 +1,7 @@
 import { Injectable } from '@nestjs/common';
 import type { Prisma } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
+import { ApprovalsService } from '../approvals/approvals.service';
 import { BizException } from '../common/result';
 import { formatDate, formatDateTime, toIdString } from '../common/datetime';
 import {
@@ -19,6 +20,8 @@ export interface ProjectItem {
   name: string;
   description: string;
   status: string;
+  /** 立项审批状态（卡 A-2）：none 从未提交 / pending 待审批 / approved 已通过 / rejected 已驳回 */
+  approvalStatus: string;
   startDate: string;
   endDate: string;
   /** 项目成员数，前端展示用 */
@@ -58,16 +61,21 @@ export interface PageData<T> {
 }
 
 /**
- * 项目服务（任务卡 B-1）。
+ * 项目服务（任务卡 B-1；立项审批接缝见卡 A-2）。
  *
  * 约定：
  *   - 列表只返回当前用户所在课题组的项目（红线 9）；
  *   - 项目与成员、里程碑、任务的统计在同一次查询里聚合，避免 N+1；
- *   - 项目删除是逻辑删除（deleted=1），其下任务、里程碑不做级联，由应用层按需判断。
+ *   - 项目删除是逻辑删除（deleted=1），其下任务、里程碑不做级联，由应用层按需判断；
+ *   - 创建时勾选提交审批（submitApproval）则项目以 pending 落库，并与审批单在同一事务里创建，
+ *     审批人资格不合格（非组长 / 管理员、申请人本人）时整体回滚，不会产生半成品项目。
  */
 @Injectable()
 export class ProjectsService {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly approvals: ApprovalsService,
+  ) {}
 
   /** 项目列表：分页 + 状态筛选 + 名称模糊匹配 */
   async list(
@@ -124,10 +132,14 @@ export class ProjectsService {
     return { ...item, members };
   }
 
-  /** 创建项目：默认把创建者加为项目成员 */
+  /** 创建项目：默认把创建者加为项目成员；勾选 submitApproval 时同事务提交立项审批（卡 A-2） */
   async create(userId: string, dto: CreateProjectDto): Promise<ProjectItem> {
     const teamId = await this.resolveTeamId(userId, dto.teamId);
     await requireTeamMembership(this.prisma, teamId, userId);
+
+    // 勾了审批就得指定审批人；资格校验（组长 / 管理员、非本人）在审批服务里做
+    const approverId =
+      dto.submitApproval === true ? this.parseApproverId(dto.approverId) : null;
 
     const project = await this.prisma.$transaction(async (tx) => {
       const created = await tx.project.create({
@@ -138,11 +150,24 @@ export class ProjectsService {
           status: dto.status ?? 'planning',
           startDate: dto.startDate ? toDate(dto.startDate) : null,
           endDate: dto.endDate ? toDate(dto.endDate) : null,
+          // 勾选审批：项目直接以待审批落库；不勾选走 Prisma 默认值 none（存量行为不变）
+          ...(approverId !== null ? { approvalStatus: 'pending' } : {}),
         },
       });
       await tx.projectMember.create({
         data: { projectId: created.id, userId: BigInt(userId) },
       });
+      // 审批单与项目同事务创建：任一步失败整体回滚，不会出现「审批中却没有审批单」的项目
+      if (approverId !== null) {
+        await this.approvals.createInTransaction(tx, {
+          type: 'project_founding',
+          refId: created.id,
+          title: created.name,
+          teamId,
+          applicantId: BigInt(userId),
+          approverId,
+        });
+      }
       return created;
     });
     return this.toProjectItem(project.id);
@@ -174,9 +199,16 @@ export class ProjectsService {
     return this.toProjectItem(project.id);
   }
 
-  /** 删除项目：逻辑删除；下级任务与里程碑保留但不再可见 */
+  /**
+   * 删除项目：逻辑删除；下级任务与里程碑保留但不再可见。
+   * 待审批中的项目不能删（卡 A-2 对「删除对象时如何处置在途审批单」的口径）：
+   * 否则审批人收件箱里会留下一张永远批不了的单。已驳回 / 已通过 / 未提交过审批的项目不受限。
+   */
   async remove(userId: string, projectIdParam: string): Promise<void> {
     const project = await this.requireProject(projectIdParam, userId);
+    if (project.approvalStatus === 'pending') {
+      throw BizException.conflict('项目正在审批中，暂不能删除');
+    }
     await this.prisma.project.update({
       where: { id: project.id },
       data: { deleted: 1 },
@@ -365,6 +397,7 @@ export class ProjectsService {
       name: project.name,
       description: project.description,
       status: project.status,
+      approvalStatus: project.approvalStatus,
       startDate: formatDate(project.startDate),
       endDate: formatDate(project.endDate),
       memberCount,
@@ -376,6 +409,15 @@ export class ProjectsService {
       taskDone: countOf('done'),
       createdAt: formatDateTime(project.createdAt),
     };
+  }
+
+  /** 审批人入参：勾选提交审批时必填（DTO 只保证形态，这里保证存在） */
+  private parseApproverId(approverIdParam: string | undefined): bigint {
+    const approverId = parseId(approverIdParam ?? '');
+    if (approverId === null) {
+      throw BizException.param('提交审批时必须指定审批人');
+    }
+    return approverId;
   }
 
   private async findMemberItem(

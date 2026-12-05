@@ -985,26 +985,48 @@ maybe('审批中心真库集成（线②）', () => {
     await decide(owner, approval.id, 'approved').expect(200);
   });
 
-  it('被审批对象在提交后被删除：列表标 ref.deleted，不能再审批（409）', async () => {
+  it('待审批中的项目不能删除（卡 A-2）；历史遗留的删除态对象仍不能再审批（409）', async () => {
+    // 卡 A-2 起：pending 项目的删除入口返回 409，避免审批人收件箱里留一张永远批不了的单
     const projectId = await createProject(member, `IT删对象_${RUN}`);
     const approval = await submit(member, {
       type: 'project_founding',
       refId: projectId,
       approverId: owner.userId,
     });
-
+    const blocked = await api(member.token)
+      .del(`/projects/${projectId}`)
+      .expect(409);
+    expect(envelope<null>(blocked).message).toBe('项目正在审批中，暂不能删除');
+    // 驳回后项目可正常删除，审批单留作历史
+    await decide(owner, approval.id, 'rejected', '删除前先驳回').expect(200);
     await api(member.token).del(`/projects/${projectId}`).expect(200);
 
-    const item = pick(await list(owner, '?box=inbox'), approval.id);
-    expect(item.ref).toMatchObject({ deleted: true, title: `IT删对象_${RUN}` });
-    const res = await decide(owner, approval.id, 'approved').expect(409);
+    // 「对象已删、审批单还在 pending」只可能来自 A-2 上线前的历史数据（或成果线），
+    // 直接置删除态模拟：列表标 ref.deleted，decide 409，审批单保持 pending 且无通知
+    const legacyProject = await createProject(member, `IT历史删除_${RUN}`);
+    const legacyApproval = await submit(member, {
+      type: 'project_founding',
+      refId: legacyProject,
+      approverId: owner.userId,
+    });
+    await prisma.project.update({
+      where: { id: BigInt(legacyProject) },
+      data: { deleted: 1 },
+    });
+
+    const item = pick(await list(owner, '?box=inbox'), legacyApproval.id);
+    expect(item.ref).toMatchObject({
+      deleted: true,
+      title: `IT历史删除_${RUN}`,
+    });
+    const res = await decide(owner, legacyApproval.id, 'approved').expect(409);
     expect(envelope<null>(res).message).toBe('项目已删除，无法审批');
     expect(
       await prisma.approval.findUniqueOrThrow({
-        where: { id: BigInt(approval.id) },
+        where: { id: BigInt(legacyApproval.id) },
       }),
     ).toMatchObject({ status: 'pending', decidedAt: null });
-    expect(await noticesTo(member, approval.id)).toHaveLength(0);
+    expect(await noticesTo(member, legacyApproval.id)).toHaveLength(0);
   });
 
   it('成果审批：结论落回 achievement；所属项目被删的成果不能提交（404）', async () => {
