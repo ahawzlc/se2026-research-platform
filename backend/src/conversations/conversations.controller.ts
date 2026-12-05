@@ -141,7 +141,7 @@ export class ConversationsController {
   @Post(':id/messages')
   @ApiOperation({
     summary:
-      '发送消息（零埋点；消息不计入参与度；带 fileId 时为文件消息，线③ 收尾；带 refType/refId 时为引用消息，Issue #70）',
+      '发送消息（零埋点；消息不计入参与度；带 fileId 时为文件消息，线③ 收尾；带 refs 时为引用消息，Issue #70）',
   })
   send(
     @CurrentUser() user: CurrentUserPayload,
@@ -153,8 +153,7 @@ export class ConversationsController {
       id,
       dto.content,
       dto.fileId,
-      dto.refType,
-      dto.refId,
+      dto.refs,
     );
   }
 

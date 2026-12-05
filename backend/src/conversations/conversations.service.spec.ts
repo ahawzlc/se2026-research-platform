@@ -1,4 +1,4 @@
-import { ConversationsService } from './conversations.service';
+﻿import { ConversationsService } from './conversations.service';
 import { PrismaService } from '../prisma/prisma.service';
 import { RealtimeService } from '../realtime/realtime.service';
 import { RT_EVENT } from '../realtime/realtime.events';
@@ -21,10 +21,8 @@ interface MessageRow {
     mimeType: string | null;
     deleted: number;
   } | null;
-  /** 引用类型（Issue #70 C-2；引用消息才有） */
-  refType?: string | null;
-  /** 引用对象 id（Issue #70 C-2） */
-  refId?: bigint | null;
+  /** 引用目标数组（Issue #70 C-2；引用消息才有，落在 message.refs JSON 列） */
+  refs?: unknown;
 }
 
 function createService() {
@@ -84,6 +82,14 @@ function createService() {
       findFirst: jest.fn<Promise<unknown>, [unknown]>(),
     },
     project: {
+      findFirst: jest.fn<Promise<unknown>, [unknown]>(),
+      findMany: jest.fn<Promise<unknown[]>, [unknown]>(),
+    },
+    achievement: {
+      findFirst: jest.fn<Promise<unknown>, [unknown]>(),
+      findMany: jest.fn<Promise<unknown[]>, [unknown]>(),
+    },
+    literature: {
       findFirst: jest.fn<Promise<unknown>, [unknown]>(),
       findMany: jest.fn<Promise<unknown[]>, [unknown]>(),
     },
@@ -948,7 +954,8 @@ describe('ConversationsService 实时推送（卡 W-2）', () => {
 /**
  * 引用消息（Issue #70 C-2）。
  *
- * 复用 message 表已有的 ref_type / ref_id 两列（此前无人写入），**零表结构改动**。
+ * 引用落在 `message.refs` JSON 列（卡 A-1 冻结版）：
+ * `[{"type":"project|achievement|literature","id":"…"}]`，**零表结构改动**。
  */
 describe('ConversationsService 引用消息（Issue #70 C-2）', () => {
   function primeSend(
@@ -969,12 +976,11 @@ describe('ConversationsService 引用消息（Issue #70 C-2）', () => {
       msgType: 'text',
       createdAt: new Date('2026-12-04T05:00:00Z'),
       sender: { username: 'zhangsan', nickname: '张三' },
-      refType: 'project',
-      refId: 88n,
+      refs: [{ type: 'project', id: '88' }],
     });
   }
 
-  it('带 refType/refId → 写入 message.ref_type / ref_id', async () => {
+  it('带 refs → 写入 message.refs JSON 列（卡 A-1 冻结版）', async () => {
     const { service, prisma, tx } = createService();
     primeSend(prisma, tx);
     prisma.project.findFirst.mockResolvedValue({ id: 88n, teamId: 7n });
@@ -984,17 +990,54 @@ describe('ConversationsService 引用消息（Issue #70 C-2）', () => {
       '5',
       '看看这个项目',
       undefined,
-      'project',
-      '88',
+      [{ type: 'project', id: '88' }],
     );
 
     const createCalls = tx.message.create.mock.calls as unknown as Array<
-      [{ data: { refType?: string; refId?: bigint } }]
+      [{ data: { refs?: unknown } }]
     >;
-    expect(createCalls[0][0].data.refType).toBe('project');
-    expect(createCalls[0][0].data.refId).toBe(88n);
-    expect(result.refType).toBe('project');
-    expect(result.refId).toBe('88');
+    expect(createCalls[0][0].data.refs).toEqual([
+      { type: 'project', id: '88' },
+    ]);
+    expect(result.refs[0].type).toBe('project');
+    expect(result.refs[0].id).toBe('88');
+  });
+
+  it('带多个 refs → 全部写入 refs 数组', async () => {
+    const { service, prisma, tx } = createService();
+    primeSend(prisma, tx);
+    prisma.project.findFirst.mockResolvedValue({ id: 88n, teamId: 7n });
+    prisma.literature.findFirst.mockResolvedValue({ id: 66n, teamId: 7n });
+    // 让 mock 的返回值**回显实际写入的 refs**（真实 DB 会这样）
+    tx.message.create.mockImplementation(
+      (args: { data: { refs?: unknown } }) => {
+        void args;
+        return Promise.resolve({
+          id: 500n,
+          conversationId: 5n,
+          senderId: 1n,
+          content: '项目和文献',
+          msgType: 'text',
+          createdAt: new Date('2026-12-04T05:00:00Z'),
+          sender: { username: 'zhangsan', nickname: '张三' },
+          refs: args.data.refs ?? null,
+        });
+      },
+    );
+
+    const result = await service.sendConversationMessage(
+      '1',
+      '5',
+      '项目和文献',
+      undefined,
+      [
+        { type: 'project', id: '88' },
+        { type: 'literature', id: '66' },
+      ],
+    );
+
+    expect(result.refs).toHaveLength(2);
+    expect(result.refs.map((r) => r.type)).toEqual(['project', 'literature']);
   });
 
   it('引用的目标不存在 → 400', async () => {
@@ -1003,14 +1046,9 @@ describe('ConversationsService 引用消息（Issue #70 C-2）', () => {
     prisma.project.findFirst.mockResolvedValue(null);
 
     await expect(
-      service.sendConversationMessage(
-        '1',
-        '5',
-        '引用',
-        undefined,
-        'project',
-        '88',
-      ),
+      service.sendConversationMessage('1', '5', '引用', undefined, [
+        { type: 'project', id: '88' },
+      ]),
     ).rejects.toMatchObject({ code: 400, message: '引用的项目不存在' });
   });
 
@@ -1021,18 +1059,13 @@ describe('ConversationsService 引用消息（Issue #70 C-2）', () => {
     prisma.project.findFirst.mockResolvedValue({ id: 88n, teamId: 9n });
 
     await expect(
-      service.sendConversationMessage(
-        '1',
-        '5',
-        '引用',
-        undefined,
-        'project',
-        '88',
-      ),
+      service.sendConversationMessage('1', '5', '引用', undefined, [
+        { type: 'project', id: '88' },
+      ]),
     ).rejects.toMatchObject({ code: 403, message: '无权引用该项目的成员' });
   });
 
-  it('引用目标已删除 → 不下发 ref 字段（前端降级为纯文本，不给死链）', async () => {
+  it('引用目标已删除 → 标记 deleted（前端降级为「引用内容已删除」，不给死链）', async () => {
     const { service, prisma } = createService();
     prisma.message.findMany.mockResolvedValue([
       {
@@ -1043,16 +1076,18 @@ describe('ConversationsService 引用消息（Issue #70 C-2）', () => {
         msgType: 'text',
         createdAt: new Date('2026-12-04T05:00:00Z'),
         sender: { username: 'zhangsan', nickname: '张三' },
-        refType: 'project',
-        refId: 88n,
+        refs: [{ type: 'project', id: '88' }],
       },
     ]);
     // 目标查不到（已删除）
     prisma.project.findMany.mockResolvedValue([]);
 
     const result = await service.listMessages(5n, 50);
-    expect(result[0].refType).toBe('project');
-    expect(result[0].ref).toBeUndefined();
+    expect(result[0].refs).toHaveLength(1);
+    expect(result[0].refs[0].type).toBe('project');
+    expect(result[0].refs[0].id).toBe('88');
+    expect(result[0].refs[0].deleted).toBe(true);
+    expect(result[0].refs[0].title).toBe('');
   });
 
   it('引用目标存在 → 下发 ref 卡片信息', async () => {
@@ -1066,8 +1101,7 @@ describe('ConversationsService 引用消息（Issue #70 C-2）', () => {
         msgType: 'text',
         createdAt: new Date('2026-12-04T05:00:00Z'),
         sender: { username: 'zhangsan', nickname: '张三' },
-        refType: 'project',
-        refId: 88n,
+        refs: [{ type: 'project', id: '88' }],
       },
     ]);
     prisma.project.findMany.mockResolvedValue([
@@ -1075,11 +1109,14 @@ describe('ConversationsService 引用消息（Issue #70 C-2）', () => {
     ]);
 
     const result = await service.listMessages(5n, 50);
-    expect(result[0].ref).toEqual({
-      refType: 'project',
-      refId: '88',
-      title: '智能感知平台',
-      projectName: '',
-    });
+    expect(result[0].refs).toEqual([
+      {
+        type: 'project',
+        id: '88',
+        title: '智能感知平台',
+        projectName: '',
+        deleted: false,
+      },
+    ]);
   });
 });

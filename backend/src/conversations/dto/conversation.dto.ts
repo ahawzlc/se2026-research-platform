@@ -1,4 +1,6 @@
 import {
+  ArrayMaxSize,
+  IsArray,
   IsIn,
   IsInt,
   IsNotEmpty,
@@ -8,6 +10,7 @@ import {
   Max,
   MaxLength,
   Min,
+  ValidateNested,
 } from 'class-validator';
 import { Type } from 'class-transformer';
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
@@ -15,8 +18,9 @@ import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 /**
  * 可被消息引用的对象类型（Issue #70 C-2）。
  *
- * 一条消息只引用一个对象——高频动作是「引用这条项目 / 这篇文献」，
- * 多引用要 JSON 列或子表，会把 W1 表结构冻结变成反复讨论。
+ * 一条消息可引用多个对象——落在 `message.refs` JSON 列里（卡 A-1 冻结版）。
+ * 冻结版的 JSON 结构是 `[{"type":"project|achievement|literature","id":"…"}]`，
+ * 多态引用不建外键。
  */
 export const MESSAGE_REF_TYPES = [
   'project',
@@ -24,6 +28,27 @@ export const MESSAGE_REF_TYPES = [
   'literature',
 ] as const;
 export type MessageRefType = (typeof MESSAGE_REF_TYPES)[number];
+
+/**
+ * 单个引用目标（发消息时传入）。
+ *
+ * 只带 type + id——标题由后端查出来补全，前端不用自己填（也不该填）。
+ */
+export class MessageRefInputDto {
+  @ApiProperty({
+    description: '引用对象类型：project / achievement / literature',
+    enum: MESSAGE_REF_TYPES,
+  })
+  @IsIn(MESSAGE_REF_TYPES, { message: 'refs[].type 取值非法' })
+  type!: MessageRefType;
+
+  @ApiProperty({ description: '引用对象 id' })
+  @IsString()
+  @IsNotEmpty({ message: 'refs[].id 不能为空' })
+  @MaxLength(20, { message: 'refs[].id 最长 20 个字符' })
+  @Matches(/^\d+$/, { message: 'refs[].id 非法' })
+  id!: string;
+}
 
 /** 创建/获取项目讨论区入参 */
 export class CreateGroupConversationDto {
@@ -107,28 +132,22 @@ export class SendMessageDto {
   fileId?: string;
 
   /**
-   * 引用的平台内对象类型（Issue #70 C-2）。
+   * 引用的平台内对象列表（Issue #70 C-2）。
    *
-   * **复用 message 表已有的 ref_type / ref_id 两列**（此前未被任何业务写入），
-   * 不新增列——W1 表结构冻结不需要为线③ 改表（见 Issue #64 的线③ 回帖）。
-   *
-   * 只允许引用**项目 / 成果 / 文献**三类；后端会校验目标存在且当前用户可见。
+   * 落在 `message.refs` JSON 列（卡 A-1 冻结版）：`[{"type":"…","id":"…"}]`。
+   * 冻结版本来就是「引用卡片数组」语义——一条消息可以引用多个对象。
+   * 后端会逐个校验目标存在且当前用户可见。
    */
   @ApiPropertyOptional({
-    description: '引用对象类型：project / achievement / literature',
-    enum: MESSAGE_REF_TYPES,
+    description: '引用对象列表（最多 10 个）；每项为 { type, id }',
+    type: [MessageRefInputDto],
   })
   @IsOptional()
-  @IsIn(MESSAGE_REF_TYPES, { message: 'refType 取值非法' })
-  refType?: MessageRefType;
-
-  @ApiPropertyOptional({ description: '引用对象 id（与 refType 配套）' })
-  @IsOptional()
-  @IsString()
-  @IsNotEmpty({ message: 'refId 不能为空' })
-  @MaxLength(20, { message: 'refId 最长 20 个字符' })
-  @Matches(/^\d+$/, { message: 'refId 非法' })
-  refId?: string;
+  @IsArray()
+  @ArrayMaxSize(10, { message: '一条消息最多引用 10 个对象' })
+  @ValidateNested({ each: true })
+  @Type(() => MessageRefInputDto)
+  refs?: MessageRefInputDto[];
 }
 
 /** 拉取消息查询参数 */

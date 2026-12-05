@@ -13,10 +13,15 @@
  */
 import { computed, ref, watch } from 'vue'
 import { conversationsApi } from '@/api'
-import type { MessageRef, MessageRefType } from '@/api/conversations'
+import type { MessageRefSearchItem, MessageRefType } from '@/api/conversations'
 
 /** 选中的引用 */
-export type SelectedRef = MessageRef
+export type SelectedRef = {
+  type: MessageRefType
+  id: string
+  title: string
+  projectName: string
+}
 
 withDefaults(
   defineProps<{
@@ -35,7 +40,7 @@ const emit = defineEmits<{
 const dialogVisible = ref(false)
 const keyword = ref('')
 const loading = ref(false)
-const candidates = ref<MessageRef[]>([])
+const candidates = ref<MessageRefSearchItem[]>([])
 
 const TYPE_LABEL: Record<MessageRefType, string> = {
   project: '项目',
@@ -45,10 +50,10 @@ const TYPE_LABEL: Record<MessageRefType, string> = {
 
 /** 按类型分组 */
 const groups = computed(() => {
-  const map = new Map<MessageRefType, MessageRef[]>()
+  const map = new Map<MessageRefType, MessageRefSearchItem[]>()
   for (const item of candidates.value) {
-    if (!map.has(item.refType)) map.set(item.refType, [])
-    map.get(item.refType)!.push(item)
+    if (!map.has(item.type)) map.set(item.type, [])
+    map.get(item.type)!.push(item)
   }
   return [...map.entries()].map(([type, items]) => ({
     type,
@@ -77,10 +82,10 @@ function open(): void {
 }
 
 /** 选中一个引用 */
-function select(item: MessageRef): void {
+function select(item: MessageRefSearchItem): void {
   emit('update:modelValue', {
-    refType: item.refType,
-    refId: item.refId,
+    type: item.type,
+    id: item.id,
     title: item.title,
     projectName: item.projectName
   })
@@ -114,7 +119,7 @@ watch(dialogVisible, (visible) => {
     <!-- 已选中的引用：显示在输入框上方 -->
     <div v-if="modelValue" class="ref-selected">
       <el-tag size="small" type="info" effect="plain">
-        {{ TYPE_LABEL[modelValue.refType] }}
+        {{ TYPE_LABEL[modelValue.type] }}
       </el-tag>
       <span class="ref-title">{{ modelValue.title }}</span>
       <span v-if="modelValue.projectName" class="ref-project">
@@ -140,7 +145,7 @@ watch(dialogVisible, (visible) => {
           <div class="ref-group-title">{{ group.label }}</div>
           <div
             v-for="item in group.items"
-            :key="`${group.type}-${item.refId}`"
+            :key="`${group.type}-${item.id}`"
             class="ref-option"
             @click="select(item)"
           >

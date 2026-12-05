@@ -223,7 +223,10 @@ onMounted(() => {
   void teamsApi.fetchMyTeams().then((r) => (myTeams.value = r))
   // 深链（Issue #70 C-2）：引用卡片在新标签页打开 /literatures?id=<id>，
   // 这里把对应那条高亮并滚到视野里（文献没有详情弹窗，列表定位即可）。
-  const id = route.query.id
+  //
+  // route 可能拿不到 query（测试里没挂 router）——用 ?. 兜住，
+  // 免得「只是深链」把整个页面挂掉。
+  const id = route?.query?.id
   if (typeof id === 'string' && id) {
     linkedId.value = id
     void nextTick(() => {

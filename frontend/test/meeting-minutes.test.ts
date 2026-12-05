@@ -83,10 +83,11 @@ const MEETING = {
 
 const MINUTES_DETAIL = {
   minutes: '## 主题\n模型选型\n\n## 结论\n先跑基线\n\n## 待办\n- [ ] 整理数据',
-  minutesSource: 'ai' as const,
+  // 取值与卡 A-1 冻结版枚举一致（discussion / ready）
+  minutesSource: 'discussion' as const,
   minutesUpdatedBy: '1',
   minutesUpdatedAt: '2026-12-04 10:00:00',
-  summaryStatus: 'done' as const,
+  summaryStatus: 'ready' as const,
   summaryError: '',
   todos: ['- [ ] 整理数据'],
   topic: '模型选型',
@@ -153,7 +154,7 @@ describe('会议纪要 + AI 自动总结（M-1+）', () => {
     expect(wrapper.text()).toContain('先跑基线')
     expect(wrapper.text()).toContain('整理数据')
     // 来源与状态标签
-    expect(wrapper.text()).toContain('AI 总结')
+    expect(wrapper.text()).toContain('讨论区生成')
     expect(wrapper.text()).toContain('已生成')
   })
 
@@ -172,7 +173,7 @@ describe('会议纪要 + AI 自动总结（M-1+）', () => {
     // 重试成功 → 错误提示消失
     meetingMinutesApi.summarizeMeetingMinutes.mockResolvedValue({
       ...MINUTES_DETAIL,
-      summaryStatus: 'done',
+      summaryStatus: 'ready',
       summaryError: ''
     })
     const summarizeBtn = wrapper.findAll('button').find((b) => b.text().includes('AI 总结'))

@@ -97,6 +97,21 @@ function mount(query = {}, rows = [meeting('m1')], fetchDetail, options = {}) {
           }
         }
       }
+      // 引用卡片 / 引用选择器（Issue #70 C-2，线③）
+      //
+      // 这两个是**纯展示组件**，legacy harness 只跑 SFC 的 setup 与响应式逻辑，
+      // 不渲染 template，所以给一个空壳替身即可——
+      // 组件自己的行为由 Vitest 侧的组件测试覆盖。
+      if (name === '@/components/MessageRefCard.vue') {
+        return { default: { name: 'MessageRefCard', setup: () => ({}) } }
+      }
+      if (name === '@/components/MessageRefPicker.vue') {
+        return {
+          default: { name: 'MessageRefPicker', setup: () => ({}) },
+          // SelectedRef 是类型导出，编译后不存在；给个空对象免得解构报错
+          SelectedRef: undefined
+        }
+      }
       throw new Error(`未声明的测试依赖：${name}`)
     }
   })

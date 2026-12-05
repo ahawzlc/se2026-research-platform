@@ -1,4 +1,4 @@
-/**
+﻿/**
  * 协作消息（C-5）。接口契约见 docs/01「协作沟通」一节：
  * 消息不产生任何埋点（红线 1）；未读汇总按 SRS 口径前端 30 秒轮询。
  * B-3 任务评论复用的 comment 类型会话也会出现在会话列表里（unreadCount 恒为 0）。
@@ -58,12 +58,28 @@ export type MessageRefType = 'project' | 'achievement' | 'literature'
 /**
  * 消息引用的对象（Issue #70 C-2）。
  *
- * 引用目标被删除时后端**不下发** `ref` 字段——
+ * 落在 `message.refs` JSON 列（卡 A-1 冻结版）：一条消息可引用多个对象。
+ * 引用目标被删除时 `deleted` 为 true 且没有 title / projectName——
  * 前端此时显示「引用内容已删除」，不给死链。
  */
 export interface MessageRef {
-  refType: MessageRefType
-  refId: string
+  type: MessageRefType
+  id: string
+  title: string
+  /** 引用对象所属项目名（卡片副标题）；项目本身为空串 */
+  projectName: string
+  /** 目标已被删除 → true */
+  deleted: boolean
+}
+
+/**
+ * 引用目标检索结果（Issue #70 C-2）。
+ *
+ * 与 `MessageRef` 同结构但**没有 deleted**——检索结果必然存在。
+ */
+export interface MessageRefSearchItem {
+  type: MessageRefType
+  id: string
   title: string
   /** 引用对象所属项目名（卡片副标题）；项目本身为空串 */
   projectName: string
@@ -87,15 +103,12 @@ export interface MessageItem {
     mimeType: string
   }
   /**
-   * 引用类型（Issue #70 C-2）：有引用就非空。
+   * 引用的对象列表（Issue #70 C-2）。
    *
-   * 即使目标已被删除仍在——前端据此显示「引用内容已删除」而不是静默吞掉。
+   * 没有引用时为空数组。目标已被删除的条目仍在（`deleted: true`），
+   * 前端据此显示「引用内容已删除」而不是静默吞掉。
    */
-  refType?: MessageRefType
-  /** 引用对象 id */
-  refId?: string
-  /** 引用卡片信息；目标已删除时后端不下发 */
-  ref?: MessageRef
+  refs: MessageRef[]
   createdAt: string
 }
 
@@ -171,29 +184,29 @@ export function fetchMessages(id: string, limit = 50) {
  * 带 `fileId` 时为**文件消息**（线③ 收尾）：附件本体在 file 表，
  * content 存一句说明（如「会议纪要」）。fileId 必须是**自己**上传的附件。
  *
- * 带 `ref` 时为**引用消息**（Issue #70 C-2）：引用项目 / 成果 / 文献，
- * 后端复用 message.ref_type / ref_id 两列存储，不新增表结构。
+ * 带 `refs` 时为**引用消息**（Issue #70 C-2）：引用项目 / 成果 / 文献，
+ * 后端写入 `message.refs` JSON 列（卡 A-1 冻结版），不新增表结构。
+ * 一条消息可引用多个对象；UI 单卡片时传单元素数组即可。
  */
 export function sendMessage(
   id: string,
   content: string,
   fileId?: string,
-  ref?: { refType: MessageRefType; refId: string }
+  refs?: Array<{ type: MessageRefType; id: string }>
 ) {
   return http.post<MessageItem>(`/api/v1/conversations/${id}/messages`, {
     content,
     ...(fileId ? { fileId } : {}),
-    ...(ref ? { refType: ref.refType, refId: ref.refId } : {})
+    ...(refs && refs.length > 0 ? { refs } : {})
   })
 }
-
 /**
  * 引用目标检索（Issue #70 C-2）。
  *
  * 一次拿回项目 / 成果 / 文献三类候选，只含当前用户可见的。
  */
 export function fetchMessageRefs(query?: { keyword?: string; type?: MessageRefType }) {
-  return http.get<MessageRef[]>('/api/v1/conversations/refs/search', { params: query })
+  return http.get<MessageRefSearchItem[]>('/api/v1/conversations/refs/search', { params: query })
 }
 
 /** 未读消息汇总（前端 30s 轮询） */

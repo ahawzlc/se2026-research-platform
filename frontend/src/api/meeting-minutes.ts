@@ -1,16 +1,16 @@
 import { http } from './request'
 
-/** 纪要来源：manual 人工填写 / ai AI 总结 / upload 上传文件提取 */
-export type MinutesSource = 'manual' | 'ai' | 'upload'
+/** 纪要来源：manual 人工填写 / discussion 讨论区生成 / document 上传文档生成 / audio 上传音频生成 */
+export type MinutesSource = 'manual' | 'discussion' | 'document' | 'audio'
 
-/** 纪要生成状态 */
-export type SummaryStatus = 'idle' | 'pending' | 'done' | 'failed'
+/** 纪要生成状态：none 未生成 / pending 生成中 / ready 已生成 / failed 失败 */
+export type SummaryStatus = 'none' | 'pending' | 'ready' | 'failed'
 
 /** 会议纪要详情 */
 export interface MeetingMinutes {
   /** 纪要正文（Markdown） */
   minutes: string
-  /** 来源 */
+  /** 来源；无纪要时为空串 */
   minutesSource: MinutesSource | ''
   /** 最后更新人 id */
   minutesUpdatedBy: string
