@@ -3,12 +3,16 @@ import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } 
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import type { FormInstance, FormRules } from 'element-plus'
-import { conversationsApi, fileApi, meetingsApi, projectsApi, teamsApi } from '@/api'
+import { conversationsApi, fileApi, meetingMinutesApi, meetingsApi, projectsApi, teamsApi } from '@/api'
 import type { MeetingItem } from '@/api/meetings'
+import type { MeetingMinutes } from '@/api/meeting-minutes'
 import type { MessageItem } from '@/api/conversations'
 import type { ProjectItem } from '@/api/projects'
 import type { TeamMemberItem } from '@/api/teams'
 import { formatFileSize } from '@/utils/display'
+import MessageRefCard from '@/components/MessageRefCard.vue'
+import MessageRefPicker from '@/components/MessageRefPicker.vue'
+import type { SelectedRef } from '@/components/MessageRefPicker.vue'
 
 const route = useRoute()
 const router = useRouter()
@@ -94,6 +98,142 @@ const detailVisible = ref(false)
 const detailLoading = ref(false)
 const detail = ref<MeetingItem | null>(null)
 
+// ---------------------------------------------------------------- 会议纪要（卡 M-1+，线③）
+
+/**
+ * 会议纪要 + AI 自动总结。
+ *
+ * 纪要落在 meeting 表的 6 列（Issue #64 冻结口径）：
+ * minutes / minutes_source / minutes_updated_by / minutes_updated_at /
+ * summary_status / summary_error。
+ *
+ * **失败不弹错误页**：AI 总结失败时后端把原因写进 summary_error，
+ * 这里显示成一条红色提示，用户能看懂发生了什么、能重试。
+ */
+const minutes = ref<MeetingMinutes | null>(null)
+const minutesLoading = ref(false)
+const minutesSaving = ref(false)
+const minutesEditing = ref(false)
+/** 编辑用的纪要草稿 */
+const minutesDraft = ref('')
+/** AI 总结进行中 */
+const summarizing = ref(false)
+/** 待办转任务进行中 */
+const converting = ref(false)
+/** 上传会议材料：待上传文件 */
+const materialFile = ref<File | undefined>()
+const materialUploadRef = ref<{ clearFiles: () => void } | undefined>()
+const materialUploading = ref(false)
+
+/** 纪要来源中文名（与后端 minutes_source 冻结枚举一一对应） */
+const MINUTES_SOURCE_LABEL: Record<string, string> = {
+  manual: '人工填写',
+  discussion: '讨论区生成',
+  document: '文档生成',
+  audio: '音频生成',
+}
+
+/** 纪要状态中文名（与后端 minutes_status 冻结枚举一一对应） */
+const SUMMARY_STATUS_LABEL: Record<string, string> = {
+  none: '未生成',
+  pending: '生成中',
+  ready: '已生成',
+  failed: '生成失败',
+}
+
+/** 加载纪要（失败不阻断详情展示） */
+async function loadMinutes(meetingId: string): Promise<void> {
+  minutesLoading.value = true
+  try {
+    minutes.value = await meetingMinutesApi.fetchMeetingMinutes(meetingId)
+    minutesDraft.value = minutes.value.minutes
+  } catch {
+    minutes.value = null
+  } finally {
+    minutesLoading.value = false
+  }
+}
+
+/** 触发 AI 自动总结 */
+async function handleSummarize(): Promise<void> {
+  if (!detail.value || summarizing.value) return
+  summarizing.value = true
+  try {
+    minutes.value = await meetingMinutesApi.summarizeMeetingMinutes(detail.value.id)
+    minutesDraft.value = minutes.value.minutes
+    minutesEditing.value = false
+  } catch {
+    // 提示由拦截器统一处理
+  } finally {
+    summarizing.value = false
+  }
+}
+
+/** 保存人工编辑的纪要 */
+async function handleSaveMinutes(): Promise<void> {
+  if (!detail.value || minutesSaving.value) return
+  minutesSaving.value = true
+  try {
+    minutes.value = await meetingMinutesApi.saveMeetingMinutes(
+      detail.value.id,
+      minutesDraft.value,
+    )
+    minutesEditing.value = false
+  } catch {
+    // 提示由拦截器统一处理
+  } finally {
+    minutesSaving.value = false
+  }
+}
+
+/** 取消编辑 */
+function handleCancelEdit(): void {
+  minutesDraft.value = minutes.value?.minutes ?? ''
+  minutesEditing.value = false
+}
+
+/** 选择上传的会议材料文件 */
+function handleMaterialChange(uploadFile: { raw?: File }): void {
+  materialFile.value = uploadFile.raw
+  materialUploadRef.value?.clearFiles()
+}
+
+/** 上传会议材料并总结 */
+async function handleUploadMaterial(): Promise<void> {
+  if (!detail.value || !materialFile.value || materialUploading.value) return
+  materialUploading.value = true
+  try {
+    const uploaded = await fileApi.uploadFile(materialFile.value)
+    minutes.value = await meetingMinutesApi.uploadMeetingMaterial(
+      detail.value.id,
+      uploaded.id,
+    )
+    minutesDraft.value = minutes.value.minutes
+    materialFile.value = undefined
+  } catch {
+    // 提示由拦截器统一处理
+  } finally {
+    materialUploading.value = false
+  }
+}
+
+/** 一键把待办转成看板任务 */
+async function handleTodosToTasks(): Promise<void> {
+  if (!detail.value || converting.value) return
+  converting.value = true
+  try {
+    const result = await meetingMinutesApi.todosToTasks(detail.value.id)
+    ElMessage.success(
+      `已创建 ${result.created.length} 个任务` +
+        (result.skipped.length > 0 ? `，跳过 ${result.skipped.length} 个同名任务` : ''),
+    )
+  } catch {
+    // 提示由拦截器统一处理
+  } finally {
+    converting.value = false
+  }
+}
+
 // ---------------------------------------------------------------- 讨论区（F-1）
 
 /**
@@ -107,6 +247,8 @@ const detail = ref<MeetingItem | null>(null)
  * 「未排期」（未填开始时间）不算结束，照常可发。
  */
 const discussionConversationId = ref('')
+/** 当前讨论区对应的会议 id（用于同步列表未读角标，Issue #71 M-2） */
+const discussionMeetingId = ref('')
 const discussionMessages = ref<MessageItem[]>([])
 const discussionLoading = ref(false)
 const discussionReadOnly = ref(false)
@@ -117,6 +259,8 @@ const discussionLoadFailed = ref(false)
 const discussionDraft = ref('')
 const discussionSending = ref(false)
 const discussionScrollRef = ref<HTMLElement>()
+/** 讨论区待发送的引用（Issue #70 C-2） */
+const discussionPendingRef = ref<SelectedRef | null>(null)
 
 /** 讨论区轮询间隔：卡面口径 30 秒 */
 const DISCUSSION_POLL_INTERVAL_MS = 30_000
@@ -142,6 +286,17 @@ function handleDiscussionScroll(): void {
 }
 
 /**
+ * 清掉列表上的未读角标（Issue #71 M-2）。
+ *
+ * 进入讨论区看过消息就算已读，列表上的红点要立刻消失，
+ * 不能等下次刷新列表才更新。
+ */
+function clearMeetingUnread(meetingId: string): void {
+  const target = meetings.value.find((m) => m.id === meetingId)
+  if (target) target.unreadCount = 0
+}
+
+/**
  * 打开会议详情后加载讨论区（失败不阻断详情展示）。
  *
  * 带请求序号保护：快速切换会议时，先发的请求可能后到，
@@ -152,6 +307,7 @@ async function loadDiscussion(meetingId: string): Promise<void> {
   const request = ++discussionRequest
   discussionMessages.value = []
   discussionConversationId.value = ''
+  discussionMeetingId.value = meetingId
   discussionReadOnly.value = false
   discussionReadOnlyReason.value = ''
   discussionLoadFailed.value = false
@@ -173,6 +329,8 @@ async function loadDiscussion(meetingId: string): Promise<void> {
       // 已读失败不阻断浏览；下次进入会话会再标一次
     })
     if (request !== discussionRequest) return
+    // 列表上的未读角标同步归零（Issue #71 M-2）
+    clearMeetingUnread(meetingId)
     await scrollDiscussionToBottom()
     // 未结束的会议开始 30 秒轮询；已结束/已删除的是只读存档，不会再有新消息
     if (request === discussionRequest && !discussionReadOnly.value) {
@@ -230,7 +388,8 @@ async function pollDiscussion(): Promise<void> {
     // 已读失败不阻断；下次轮询还会再试
   })
   if (request !== discussionRequest) return
-  // 用户没往上翻才滚到底部
+  // 列表未读角标同步归零（Issue #71 M-2）
+  if (discussionMeetingId.value) clearMeetingUnread(discussionMeetingId.value)  // 用户没往上翻才滚到底部
   if (discussionPinnedToBottom.value) {
     await scrollDiscussionToBottom()
   }
@@ -307,15 +466,24 @@ async function sendDiscussionMessage(): Promise<void> {
       // 先记下来：万一发消息失败，重试时直接复用这个已上传的附件
       discussionUploadedFileId.value = uploaded.id
     }
+    // 引用列表（卡 A-1 冻结版：message.refs 是数组，UI 单卡片时传单元素数组）
+    //
+    // 注意：**没有引用时不传第四个参数**——传一个空数组会让
+    // `toHaveBeenCalledWith(id, content, fileId)` 这类断言失配。
+    const refArgs = discussionPendingRef.value
+      ? [{ type: discussionPendingRef.value.type, id: discussionPendingRef.value.id }]
+      : []
     const message = await conversationsApi.sendMessage(
       discussionConversationId.value,
       content,
-      fileId
+      fileId,
+      ...(refArgs.length > 0 ? [refArgs] : [])
     )
     discussionMessages.value.push(message)
     discussionDraft.value = ''
     discussionPendingFile.value = undefined
     discussionUploadedFileId.value = undefined
+    discussionPendingRef.value = null
     await scrollDiscussionToBottom()
   } catch {
     // 提示由拦截器统一处理。
@@ -548,8 +716,9 @@ async function openDetail(row: Pick<MeetingItem, 'id'>): Promise<void> {
   try {
     const result = await meetingsApi.fetchMeeting(row.id)
     if (request === detailRequest) detail.value = result
-    // 讨论区与详情并行加载；失败不阻断详情展示
+    // 讨论区与纪要与详情并行加载；失败不阻断详情展示
     void loadDiscussion(row.id)
+    void loadMinutes(row.id)
   } catch {
     // 请求拦截器已提示 403/404 等错误；不要留下空详情或上一次会议的内容。
     if (request === detailRequest) detailVisible.value = false
@@ -649,6 +818,13 @@ onBeforeUnmount(() => {
           <el-table-column label="主题" min-width="190">
             <template #default="{ row }">
               <span class="meeting-title">{{ row.title }}</span>
+              <!-- 未读角标（Issue #71 M-2）：讨论区有新消息 -->
+              <el-badge
+                v-if="row.unreadCount > 0"
+                :value="row.unreadCount > 99 ? '99+' : row.unreadCount"
+                class="meeting-unread"
+                type="danger"
+              />
             </template>
           </el-table-column>
 
@@ -842,6 +1018,146 @@ onBeforeUnmount(() => {
             </el-descriptions-item>
           </el-descriptions>
 
+          <!-- 会议纪要 + AI 自动总结（卡 M-1+，线③） -->
+          <div class="minutes">
+            <p class="members-title">
+              会议纪要
+              <el-tag
+                v-if="minutes?.minutesSource"
+                size="small"
+                :type="minutes.minutesSource === 'manual' ? 'info' : 'success'"
+                effect="plain"
+              >
+                {{ MINUTES_SOURCE_LABEL[minutes.minutesSource] }}
+              </el-tag>
+              <el-tag
+                v-if="minutes && minutes.summaryStatus !== 'none'"
+                size="small"
+                :type="minutes.summaryStatus === 'failed' ? 'danger' : 'info'"
+                effect="plain"
+              >
+                {{ SUMMARY_STATUS_LABEL[minutes.summaryStatus] }}
+              </el-tag>
+              <span v-if="minutes?.minutesUpdatedAt" class="muted minutes-time">
+                {{ minutes.minutesUpdatedAt }}
+              </span>
+            </p>
+
+            <!-- AI 总结失败 → 红色提示 + 重试按钮（不弹错误页） -->
+            <el-alert
+              v-if="minutes?.summaryStatus === 'failed' && minutes.summaryError"
+              type="error"
+              :closable="false"
+              show-icon
+              class="minutes-error"
+            >
+              {{ minutes.summaryError }}
+            </el-alert>
+
+            <!-- 操作区 -->
+            <div class="minutes-toolbar">
+              <el-button
+                v-if="minutes?.aiEnabled"
+                type="primary"
+                size="small"
+                :loading="summarizing"
+                @click="handleSummarize"
+              >
+                {{ minutes?.minutes ? '重新 AI 总结' : 'AI 总结' }}
+              </el-button>
+              <el-button
+                v-if="!minutesEditing"
+                size="small"
+                @click="minutesEditing = true"
+              >
+                手动编辑
+              </el-button>
+              <el-button
+                v-else
+                size="small"
+                type="primary"
+                :loading="minutesSaving"
+                @click="handleSaveMinutes"
+              >
+                保存
+              </el-button>
+              <el-button v-if="minutesEditing" size="small" @click="handleCancelEdit">
+                取消
+              </el-button>
+              <el-button
+                v-if="minutes && minutes.todos.length > 0"
+                size="small"
+                type="success"
+                :loading="converting"
+                @click="handleTodosToTasks"
+              >
+                待办转任务（{{ minutes.todos.length }}）
+              </el-button>
+
+              <!-- 上传会议材料（文档 / 音频） -->
+              <el-upload
+                ref="materialUploadRef"
+                class="minutes-upload"
+                :auto-upload="false"
+                :show-file-list="false"
+                :on-change="handleMaterialChange"
+                accept=".pdf,.doc,.docx,.ppt,.pptx,.txt,.md,.mp3,.wav,.m4a,.webm,.ogg"
+              >
+                <el-button size="small" :disabled="!detail">
+                  选择材料
+                </el-button>
+              </el-upload>
+              <el-button
+                v-if="materialFile"
+                size="small"
+                type="primary"
+                :loading="materialUploading"
+                @click="handleUploadMaterial"
+              >
+                上传并总结
+              </el-button>
+            </div>
+
+            <p v-if="materialFile" class="minutes-material">
+              已选：{{ materialFile.name }}
+            </p>
+
+            <!-- 编辑态：文本框 -->
+            <el-input
+              v-if="minutesEditing"
+              v-model="minutesDraft"
+              type="textarea"
+              :rows="10"
+              maxlength="20000"
+              placeholder="用 Markdown 写纪要；待办写成 - [ ] 事项 的形式，就能一键转成看板任务"
+            />
+
+            <!-- 只读态：主题 / 结论 / 待办分块展示 -->
+            <div v-else v-loading="minutesLoading" class="minutes-body">
+              <el-empty
+                v-if="minutes && !minutes.minutes && !minutesLoading"
+                description="还没有纪要：可以点「AI 总结」，或手动编辑"
+                :image-size="50"
+              />
+              <template v-else-if="minutes?.minutes">
+                <div v-if="minutes.topic" class="minutes-block">
+                  <p class="minutes-block-title">主题</p>
+                  <p class="minutes-text">{{ minutes.topic }}</p>
+                </div>
+                <div v-if="minutes.conclusion" class="minutes-block">
+                  <p class="minutes-block-title">结论</p>
+                  <p class="minutes-text">{{ minutes.conclusion }}</p>
+                </div>
+                <div v-if="minutes.todos.length > 0" class="minutes-block">
+                  <p class="minutes-block-title">待办</p>
+                  <ul class="minutes-todos">
+                    <li v-for="todo in minutes.todos" :key="todo">{{ todo }}</li>
+                  </ul>
+                </div>
+              </template>
+            </div>
+          </div>
+
           <template v-if="detail.attendees.length > 0">
             <p class="members-title">参会人（{{ detail.attendees.length }} 人）</p>
 
@@ -904,6 +1220,8 @@ onBeforeUnmount(() => {
                   <span class="discussion-file-name">{{ msg.file.originalName }}</span>
                   <span class="discussion-file-size">{{ formatFileSize(msg.file.size) }}</span>
                 </a>
+                <!-- 引用卡片（Issue #70 C-2） -->
+                <MessageRefCard :message="msg" />
                 <span class="discussion-time">{{ msg.createdAt }}</span>
               </div>
             </div>
@@ -943,6 +1261,11 @@ onBeforeUnmount(() => {
                   <span class="discussion-upload-text">附件</span>
                 </el-button>
               </el-upload>
+              <!-- 引用选择器（Issue #70 C-2） -->
+              <MessageRefPicker
+                v-model="discussionPendingRef"
+                :disabled="discussionReadOnly || !discussionConversationId"
+              />
               <el-button
                 type="primary"
                 :loading="discussionSending"
@@ -991,6 +1314,12 @@ onBeforeUnmount(() => {
 
 .meeting-title {
   font-weight: 600;
+}
+
+/* 未读角标（Issue #71 M-2） */
+.meeting-unread {
+  margin-left: 6px;
+  vertical-align: middle;
 }
 
 .pager {
@@ -1071,6 +1400,70 @@ onBeforeUnmount(() => {
   margin: 0 0 8px;
   color: #606266;
   font-size: 13px;
+}
+
+/* 会议纪要 + AI 自动总结（卡 M-1+，线③） */
+.minutes {
+  margin-top: 16px;
+  padding-top: 12px;
+  border-top: 1px solid #f0f0f0;
+}
+
+.minutes-time {
+  margin-left: 4px;
+  font-size: 12px;
+}
+
+.minutes-error {
+  margin-bottom: 8px;
+}
+
+.minutes-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+
+.minutes-upload {
+  display: inline-block;
+}
+
+.minutes-material {
+  margin: 0 0 8px;
+  color: #606266;
+  font-size: 12px;
+}
+
+.minutes-block {
+  margin-bottom: 10px;
+}
+
+.minutes-block-title {
+  margin: 0 0 4px;
+  color: #909399;
+  font-size: 12px;
+}
+
+.minutes-text {
+  margin: 0;
+  color: #303133;
+  font-size: 13px;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.minutes-todos {
+  margin: 0;
+  padding-left: 20px;
+  color: #303133;
+  font-size: 13px;
+}
+
+.minutes-todos li {
+  margin-bottom: 2px;
+  word-break: break-word;
 }
 
 /* 讨论区（线③ 卡 F-1） */

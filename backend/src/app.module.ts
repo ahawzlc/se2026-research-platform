@@ -23,6 +23,7 @@ import { RateLimitModule } from './common/rate-limit.module';
 import { CommunityModule } from './community/community.module';
 import { RealtimeModule } from './realtime/realtime.module';
 import { ApprovalsModule } from './approvals/approvals.module';
+import { AiModule } from './ai/ai.module';
 
 @Module({
   imports: [
@@ -51,6 +52,8 @@ import { ApprovalsModule } from './approvals/approvals.module';
     RateLimitModule,
     CommunityModule,
     ApprovalsModule,
+    // AI 能力（卡 M-1+，线③）：DeepSeek 客户端，供会议纪要总结用
+    AiModule,
   ],
   controllers: [HealthController],
   providers: [

@@ -37,6 +37,13 @@ export interface MeetingItem {
   location: string;
   content: string;
   attendees: AttendeeItem[];
+  /**
+   * 该会议讨论区的未读消息数（Issue #71 M-2）。
+   *
+   * 与消息页未读口径**完全一致**：按 conversation_member.last_read_at 算，
+   * 自己发的消息不计未读。列表里一次批量聚合，不逐会议查（N+1）。
+   */
+  unreadCount: number;
   createdAt: string;
   updatedAt: string;
 }
@@ -174,12 +181,83 @@ export class MeetingsService {
       }),
     ]);
 
+    const items = rows.map((row) => this.toItem(row));
+    // 未读角标（Issue #71 M-2）：一次批量聚合，避免逐会议查（N+1）
+    await this.fillUnreadCounts(userId, items);
+
     return {
-      list: rows.map((row) => this.toItem(row)),
+      list: items,
       total,
       page,
       size,
     };
+  }
+
+  /**
+   * 批量补齐会议的讨论区未读数（Issue #71 M-2）。
+   *
+   * 未读口径与消息页完全一致：按 conversation_member.last_read_at 算，
+   * 会议讨论区（conversation.type='meeting'，ref 指向 meeting）。
+   *
+   * **为什么不能逐会议 count**：列表一页最多 100 场，逐场查就是 100 次 count。
+   * 这里先一次查出「我参与的会议讨论区 + 我的已读位点」，再**一次**把
+   * 这些会话的消息按 created_at 分组统计，最后在内存里对位——
+   * 查询次数与会议数无关。
+   */
+  private async fillUnreadCounts(
+    userId: string,
+    items: MeetingItem[],
+  ): Promise<void> {
+    if (items.length === 0) return;
+
+    const meetingIds = items.map((item) => BigInt(item.id));
+
+    // 1. 查这些会议对应的讨论区会话 + 我的已读位点
+    const conversations = await this.prisma.conversation.findMany({
+      where: {
+        type: 'meeting',
+        deleted: 0,
+        refId: { in: meetingIds },
+        members: { some: { userId: BigInt(userId), deleted: 0 } },
+      },
+      select: {
+        id: true,
+        refId: true,
+        members: {
+          where: { userId: BigInt(userId), deleted: 0 },
+          select: { lastReadAt: true },
+        },
+      },
+    });
+    if (conversations.length === 0) return;
+
+    const conversationIds = conversations.map((c) => c.id);
+    const lastReadByConversation = new Map(
+      conversations.map((c) => [c.id, c.members[0]?.lastReadAt ?? null]),
+    );
+
+    // 2. 一次把全部会话的消息拉出来（只要时间戳，不要正文）
+    const messages = await this.prisma.message.findMany({
+      where: { conversationId: { in: conversationIds }, deleted: 0 },
+      select: { conversationId: true, createdAt: true },
+    });
+
+    // 3. 内存里按会话分组计数（避免逐会话 count 的 N+1）
+    const unreadByConversation = new Map<string, number>();
+    for (const msg of messages ?? []) {
+      const key = msg.conversationId.toString();
+      const lastReadAt = lastReadByConversation.get(msg.conversationId) ?? null;
+      if (lastReadAt && msg.createdAt <= lastReadAt) continue;
+      unreadByConversation.set(key, (unreadByConversation.get(key) ?? 0) + 1);
+    }
+
+    // 4. 对位到会议
+    for (const conv of conversations) {
+      if (conv.refId === null) continue;
+      const count = unreadByConversation.get(conv.id.toString()) ?? 0;
+      const item = items.find((i) => i.id === conv.refId!.toString());
+      if (item) item.unreadCount = count;
+    }
   }
 
   /** 会议详情 */
@@ -456,6 +534,8 @@ export class MeetingsService {
         avatar: a.user.avatar,
         email: a.user.email,
       })),
+      // 未读数由 fillUnreadCounts 批量补齐（这里先给 0）
+      unreadCount: 0,
       createdAt: formatDateTime(row.createdAt),
       updatedAt: formatDateTime(row.updatedAt),
     };

@@ -27,6 +27,13 @@ export interface MeetingItem {
   location: string
   content: string
   attendees: MeetingAttendeeItem[]
+  /**
+   * 该会议讨论区的未读消息数（Issue #71 M-2）。
+   *
+   * 与消息页未读口径一致：自己发的消息不计未读；
+   * 进入讨论区后归零。
+   */
+  unreadCount: number
   createdAt: string
   updatedAt: string
 }
