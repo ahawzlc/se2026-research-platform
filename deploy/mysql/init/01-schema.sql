@@ -172,6 +172,20 @@ CREATE TABLE `task` (
   CONSTRAINT `task_assignee_id_fkey` FOREIGN KEY (`assignee_id`) REFERENCES `user` (`id`) ON DELETE SET NULL ON UPDATE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='任务';
 
+DROP TABLE IF EXISTS `task_assignee`;
+CREATE TABLE `task_assignee` (
+  `id`         BIGINT UNSIGNED NOT NULL AUTO_INCREMENT COMMENT '主键',
+  `task_id`    BIGINT UNSIGNED NOT NULL                COMMENT 'task.id',
+  `user_id`    BIGINT UNSIGNED NOT NULL                COMMENT 'user.id',
+  `created_at` DATETIME        NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间',
+  `deleted`    TINYINT UNSIGNED NOT NULL DEFAULT 0     COMMENT '逻辑删除：0 正常，1 已删除',
+  PRIMARY KEY (`id`),
+  UNIQUE KEY `uk_task_assignee` (`task_id`, `user_id`),
+  KEY `idx_task_assignee_user` (`user_id`),
+  CONSTRAINT `task_assignee_task_id_fkey` FOREIGN KEY (`task_id`) REFERENCES `task` (`id`) ON DELETE RESTRICT ON UPDATE CASCADE,
+  CONSTRAINT `task_assignee_user_id_fkey` FOREIGN KEY (`user_id`) REFERENCES `user` (`id`) ON DELETE RESTRICT ON UPDATE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='任务负责人（多人对多）';
+
 DROP TABLE IF EXISTS `literature`;
 CREATE TABLE `literature` (
   `id`          BIGINT UNSIGNED NOT NULL AUTO_INCREMENT COMMENT '主键',
@@ -214,6 +228,7 @@ CREATE TABLE `meeting` (
   `project_id` BIGINT UNSIGNED NOT NULL                COMMENT 'project.id',
   `title`      VARCHAR(200)    NOT NULL                COMMENT '会议主题',
   `held_at`    DATETIME        NULL                    COMMENT '召开时间',
+  `ended_at`   DATETIME        NULL                    COMMENT '实际结束时间；NULL=未手动结束，仍按 held_at+120 分钟推导',
   `location`   VARCHAR(200)    NULL                    COMMENT '地点或线上会议链接',
   `content`    LONGTEXT        NULL                    COMMENT '会议记录正文',
   `minutes`    LONGTEXT        NULL                    COMMENT '会议纪要 / AI 总结正文（Markdown；待办行写作 - [ ]，转任务后回写 - [x]（#任务id））',
@@ -223,6 +238,7 @@ CREATE TABLE `meeting` (
   `minutes_file_id` BIGINT UNSIGNED NULL               COMMENT '生成纪要所用的会议文档 / 音频附件 file.id（走统一文件上传）',
   `minutes_updated_by` BIGINT UNSIGNED NULL            COMMENT '最后编辑纪要的人 user.id（人工保存或发起 AI 生成的人）',
   `minutes_updated_at` DATETIME     NULL               COMMENT '纪要最后更新时间',
+  `creator_id` BIGINT UNSIGNED NULL                    COMMENT '创建人 user.id；历史会议回填归 V-3 业务 PR，无法回填为 NULL（全组可管）',
   `created_at` DATETIME        NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间',
   `updated_at` DATETIME        NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP COMMENT '更新时间',
   `deleted`    TINYINT UNSIGNED NOT NULL DEFAULT 0     COMMENT '逻辑删除：0 正常，1 已删除',
@@ -230,9 +246,11 @@ CREATE TABLE `meeting` (
   KEY `idx_meeting_project` (`project_id`, `held_at`),
   KEY `idx_meeting_minutes_file` (`minutes_file_id`),
   KEY `idx_meeting_minutes_editor` (`minutes_updated_by`),
+  KEY `idx_meeting_creator` (`creator_id`),
   CONSTRAINT `meeting_project_id_fkey` FOREIGN KEY (`project_id`) REFERENCES `project` (`id`) ON DELETE RESTRICT ON UPDATE CASCADE,
   CONSTRAINT `meeting_minutes_file_id_fkey` FOREIGN KEY (`minutes_file_id`) REFERENCES `file` (`id`) ON DELETE SET NULL ON UPDATE CASCADE,
-  CONSTRAINT `meeting_minutes_updated_by_fkey` FOREIGN KEY (`minutes_updated_by`) REFERENCES `user` (`id`) ON DELETE SET NULL ON UPDATE CASCADE
+  CONSTRAINT `meeting_minutes_updated_by_fkey` FOREIGN KEY (`minutes_updated_by`) REFERENCES `user` (`id`) ON DELETE SET NULL ON UPDATE CASCADE,
+  CONSTRAINT `meeting_creator_id_fkey` FOREIGN KEY (`creator_id`) REFERENCES `user` (`id`) ON DELETE SET NULL ON UPDATE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='会议记录';
 
 DROP TABLE IF EXISTS `meeting_attendee`;
