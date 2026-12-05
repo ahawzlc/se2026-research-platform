@@ -6,6 +6,7 @@ import { BizException } from '../common/result';
 import { formatDate, formatDateTime, toIdString } from '../common/datetime';
 import { parseId, requireTeamMembership } from '../common/team-access';
 import { ProjectsService } from './projects.service';
+import { assertProjectNotBlocked } from './approval-guard';
 import type { CreateMilestoneDto } from './dto/milestone.dto';
 import type { UpdateMilestoneDto } from './dto/milestone.dto';
 import type { ListMilestonesQueryDto } from './dto/project-query.dto';
@@ -56,12 +57,13 @@ export class MilestonesService {
     return rows.map((row) => this.toItem(row));
   }
 
-  /** 创建里程碑 */
+  /** 创建里程碑；立项审批未完成的项目先拦下（卡 A-2） */
   async create(
     userId: string,
     dto: CreateMilestoneDto,
   ): Promise<MilestoneItem> {
     const project = await this.projects.requireProject(dto.projectId, userId);
+    assertProjectNotBlocked(project, '里程碑');
     const row = await this.prisma.$transaction(async (tx) => {
       const created = await tx.milestone.create({
         data: {

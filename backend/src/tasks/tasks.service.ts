@@ -6,6 +6,7 @@ import { ActivityType } from '../activity/activity.constants';
 import { BizException } from '../common/result';
 import { formatDate, formatDateTime, toIdString } from '../common/datetime';
 import { listUserTeamIds, parseId } from '../common/team-access';
+import { assertProjectNotBlocked } from '../projects/approval-guard';
 import type {
   CreateTaskDto,
   ListTasksQueryDto,
@@ -122,9 +123,10 @@ export class TasksService {
     return this.toItem(row);
   }
 
-  /** 创建任务：写 task_create 埋点 */
+  /** 创建任务：写 task_create 埋点；立项审批未完成的项目先拦下（卡 A-2） */
   async create(userId: string, dto: CreateTaskDto): Promise<TaskItem> {
     const project = await this.requireProject(dto.projectId, userId);
+    assertProjectNotBlocked(project, '任务');
     const assigneeId = await this.resolveAssignee(dto.assigneeId, project.id);
 
     const task = await this.prisma.$transaction(async (tx) => {
