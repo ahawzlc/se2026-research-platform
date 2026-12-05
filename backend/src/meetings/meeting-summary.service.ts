@@ -14,23 +14,23 @@ import {
   SUMMARY_CONTEXT_MAX_CHARS,
   SUMMARY_STATUS,
 } from '../ai/ai.constants';
-import type { SummaryStatus } from '../ai/ai.constants';
+import type { MinutesSource, SummaryStatus } from '../ai/ai.constants';
 import { TasksService } from '../tasks/tasks.service';
 
 /** 会议纪要条目 */
 export interface MeetingMinutesItem {
   /** 纪要正文（Markdown 风格：含 "## 主题" / "## 结论" / "## 待办" 小节） */
   minutes: string;
-  /** 来源：manual / ai / upload */
+  /** 来源：manual / discussion / document / audio；无纪要时为空串 */
   minutesSource: string;
   /** 最后更新人 id */
   minutesUpdatedBy: string;
   /** 最后更新时间 */
   minutesUpdatedAt: string;
-  /** 生成状态：idle / pending / done / failed */
-  summaryStatus: SummaryStatus;
+  /** 生成状态：none / pending / ready / failed */
+  minutesStatus: SummaryStatus;
   /** 失败原因；成功时为空串 */
-  summaryError: string;
+  minutesError: string;
 }
 
 /** 会议纪要详情（含待办列表，供前端渲染复选框） */
@@ -54,8 +54,10 @@ export interface MeetingMinutesDetail extends MeetingMinutesItem {
  *      音频类**暂留 ASR 接口**（DeepSeek 无公开语音 API，先存下不假装能处理）；
  *   3. **一键转看板任务**：把纪要里的 `- [ ] ` 待办逐条建成 task。
  *
- * 表结构用 Issue #64 冻结的 6 列（minutes / minutes_source / minutes_updated_by /
- * minutes_updated_at / summary_status / summary_error），不新增列。
+ * 表结构用**卡 A-1 冻结版**（#90 已上线）的 7 列：
+ * minutes / minutes_status / minutes_source / minutes_error /
+ * minutes_file_id / minutes_updated_by / minutes_updated_at。
+ * 本 PR **零自带迁移**——列与索引都已随 #90 上生产。
  */
 @Injectable()
 export class MeetingSummaryService {
@@ -84,9 +86,9 @@ export class MeetingSummaryService {
       minutesUpdatedAt: meeting.minutesUpdatedAt
         ? formatDateTime(meeting.minutesUpdatedAt)
         : '',
-      summaryStatus:
-        (meeting.summaryStatus as SummaryStatus) ?? SUMMARY_STATUS.IDLE,
-      summaryError: meeting.summaryError ?? '',
+      minutesStatus:
+        (meeting.minutesStatus as SummaryStatus) ?? SUMMARY_STATUS.NONE,
+      minutesError: meeting.minutesError ?? '',
       todos: parsed.todos,
       topic: parsed.topic,
       conclusion: parsed.conclusion,
@@ -113,8 +115,8 @@ export class MeetingSummaryService {
         minutesSource: MINUTES_SOURCE.MANUAL,
         minutesUpdatedBy: BigInt(userId),
         minutesUpdatedAt: new Date(),
-        summaryStatus: SUMMARY_STATUS.DONE,
-        summaryError: null,
+        minutesStatus: SUMMARY_STATUS.READY,
+        minutesError: '',
       },
     });
     return this.get(userId, meetingIdParam);
@@ -125,13 +127,20 @@ export class MeetingSummaryService {
    *
    * 流程：取上下文 → 调 DeepSeek → 写纪要 → 推实时事件。
    *
-   * **失败不抛给前端**（除非参数本身有问题）——写进 summary_error，
+   * **失败不抛给前端**（除非参数本身有问题）——写进 minutes_error，
    * 前端在纪要页签上显示红色错误提示即可。用户点一次「AI 总结」，
    * 拿到一个 500 错误页体验很差。
+   *
+   * **来源（minutes_source）不在这里定死**：讨论区生成是 discussion，
+   * 但上传文档 / 音频后也要走这一步总结——那时的来源应该是 document / audio。
+   * 所以本方法**不写** minutes_source，交给调用方在调本方法前写好。
+   * 唯一例外是「直接点 AI 总结」（没有上传材料）——那时用 discussion。
    */
   async summarize(
     userId: string,
     meetingIdParam: string,
+    /** 纪要来源；不传则沿用库里已有的值（首次生成时为 discussion） */
+    source?: MinutesSource,
   ): Promise<MeetingMinutesDetail> {
     const meeting = await this.requireMeeting(userId, meetingIdParam);
 
@@ -147,10 +156,12 @@ export class MeetingSummaryService {
     await this.prisma.meeting.update({
       where: { id: meeting.id },
       data: {
-        summaryStatus: SUMMARY_STATUS.PENDING,
-        summaryError: null,
+        minutesStatus: SUMMARY_STATUS.PENDING,
+        minutesError: '',
         minutesUpdatedBy: BigInt(userId),
         minutesUpdatedAt: new Date(),
+        // 首次生成（库里还没有来源）时记 discussion；已有来源（上传材料）的不覆盖
+        ...(source ? { minutesSource: source } : {}),
       },
     });
     void this.emitSummaryReady(meeting.id);
@@ -180,11 +191,15 @@ export class MeetingSummaryService {
         where: { id: meeting.id },
         data: {
           minutes,
-          minutesSource: MINUTES_SOURCE.AI,
+          minutesSource:
+            source ??
+            (meeting.minutesSource
+              ? (meeting.minutesSource as MinutesSource)
+              : MINUTES_SOURCE.DISCUSSION),
           minutesUpdatedBy: BigInt(userId),
           minutesUpdatedAt: new Date(),
-          summaryStatus: SUMMARY_STATUS.DONE,
-          summaryError: null,
+          minutesStatus: SUMMARY_STATUS.READY,
+          minutesError: '',
         },
       });
       void this.emitSummaryReady(meeting.id);
@@ -227,14 +242,18 @@ export class MeetingSummaryService {
     if (isAudio) {
       // ASR 接口预留：音频已经存下来了，等有可用的语音转写服务再补转写环节。
       // 这里**明确告诉用户**音频暂不支持自动转写，而不是静默忽略。
+      //
+      // 来源标成 audio（不是 document）——冻结版的 minutes_source 细分到
+      // 「文档」与「音频」两种，用户能看出纪要原本该来自哪类材料。
       await this.prisma.meeting.update({
         where: { id: meeting.id },
         data: {
-          minutesSource: MINUTES_SOURCE.UPLOAD,
+          minutesSource: MINUTES_SOURCE.AUDIO,
+          minutesFileId: file.id,
           minutesUpdatedBy: BigInt(userId),
           minutesUpdatedAt: new Date(),
-          summaryStatus: SUMMARY_STATUS.FAILED,
-          summaryError:
+          minutesStatus: SUMMARY_STATUS.FAILED,
+          minutesError:
             '音频自动转写接口尚未接入（ASR 预留中），请在讨论区粘贴文字记录后再生成纪要',
         },
       });
@@ -248,7 +267,8 @@ export class MeetingSummaryService {
       await this.prisma.meeting.update({
         where: { id: meeting.id },
         data: {
-          minutesSource: MINUTES_SOURCE.UPLOAD,
+          minutesSource: MINUTES_SOURCE.DOCUMENT,
+          minutesFileId: file.id,
           minutesUpdatedBy: BigInt(userId),
           minutesUpdatedAt: new Date(),
         },
@@ -256,7 +276,8 @@ export class MeetingSummaryService {
     }
 
     // 走一遍 AI 总结（上下文里会带上文档正文）
-    return this.summarize(userId, meetingIdParam);
+    // 来源传 document——不能让它被 summarize 内部改回 discussion
+    return this.summarize(userId, meetingIdParam, MINUTES_SOURCE.DOCUMENT);
   }
 
   /**
@@ -265,6 +286,10 @@ export class MeetingSummaryService {
    * 逐条建 task，挂在该会议所属项目下。返回新建的任务 id 列表。
    *
    * 已存在的同名任务不重复建——用户可能反复点这个按钮。
+   *
+   * **成功后回写纪要正文**：把 `- [ ] xxx` 改成 `- [x]（#任务id）xxx`
+   * （卡 A-1 冻结的 `minutes` 列注释里写明的回写格式）。
+   * 这样用户一眼能看出哪条待办已经建过任务，不会重复点。
    */
   async todosToTasks(
     userId: string,
@@ -279,6 +304,8 @@ export class MeetingSummaryService {
 
     const created: string[] = [];
     const skipped: string[] = [];
+    /** 待回写的正文片段：[原行, 新行] */
+    const rewrites: Array<[string, string]> = [];
 
     for (const line of todos) {
       const title = line.replace(/^-\s*\[[ xX]\]\s*/, '').trim();
@@ -300,6 +327,23 @@ export class MeetingSummaryService {
         description: `由会议「${meeting.title}」的纪要待办自动创建`,
       });
       created.push(task.id);
+      rewrites.push([line, `- [x]（#${task.id}）${title}`]);
+    }
+
+    // 回写正文：把已建任务的待办行换成已勾选 + 任务号
+    if (rewrites.length > 0) {
+      let body = meeting.minutes ?? '';
+      for (const [from, to] of rewrites) {
+        body = body.split(from).join(to);
+      }
+      await this.prisma.meeting.update({
+        where: { id: meeting.id },
+        data: {
+          minutes: body,
+          minutesUpdatedBy: BigInt(userId),
+          minutesUpdatedAt: new Date(),
+        },
+      });
     }
 
     return { created, skipped };
@@ -405,8 +449,8 @@ export class MeetingSummaryService {
     await this.prisma.meeting.update({
       where: { id: meetingId },
       data: {
-        summaryStatus: SUMMARY_STATUS.FAILED,
-        summaryError: message.slice(0, 500),
+        minutesStatus: SUMMARY_STATUS.FAILED,
+        minutesError: message.slice(0, 500),
       },
     });
   }

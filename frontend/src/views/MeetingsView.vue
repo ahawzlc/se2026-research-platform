@@ -125,16 +125,19 @@ const materialFile = ref<File | undefined>()
 const materialUploadRef = ref<{ clearFiles: () => void } | undefined>()
 const materialUploading = ref(false)
 
+/** 纪要来源中文名（与后端 minutes_source 冻结枚举一一对应） */
 const MINUTES_SOURCE_LABEL: Record<string, string> = {
   manual: '人工填写',
-  ai: 'AI 总结',
-  upload: '上传文件提取',
+  discussion: '讨论区生成',
+  document: '文档生成',
+  audio: '音频生成',
 }
 
+/** 纪要状态中文名（与后端 minutes_status 冻结枚举一一对应） */
 const SUMMARY_STATUS_LABEL: Record<string, string> = {
-  idle: '未生成',
+  none: '未生成',
   pending: '生成中',
-  done: '已生成',
+  ready: '已生成',
   failed: '生成失败',
 }
 
@@ -463,19 +466,18 @@ async function sendDiscussionMessage(): Promise<void> {
       // 先记下来：万一发消息失败，重试时直接复用这个已上传的附件
       discussionUploadedFileId.value = uploaded.id
     }
+    // 引用列表（卡 A-1 冻结版：message.refs 是数组，UI 单卡片时传单元素数组）
+    //
+    // 注意：**没有引用时不传第四个参数**——传一个空数组会让
+    // `toHaveBeenCalledWith(id, content, fileId)` 这类断言失配。
+    const refArgs = discussionPendingRef.value
+      ? [{ type: discussionPendingRef.value.type, id: discussionPendingRef.value.id }]
+      : []
     const message = await conversationsApi.sendMessage(
       discussionConversationId.value,
       content,
       fileId,
-      // 没有引用时不传第四个参数——保持调用形状与既有测试一致
-      ...(discussionPendingRef.value
-        ? [
-            {
-              refType: discussionPendingRef.value.refType,
-              refId: discussionPendingRef.value.refId
-            }
-          ]
-        : [])
+      ...(refArgs.length > 0 ? [refArgs] : [])
     )
     discussionMessages.value.push(message)
     discussionDraft.value = ''
@@ -1023,13 +1025,13 @@ onBeforeUnmount(() => {
               <el-tag
                 v-if="minutes?.minutesSource"
                 size="small"
-                :type="minutes.minutesSource === 'ai' ? 'success' : 'info'"
+                :type="minutes.minutesSource === 'manual' ? 'info' : 'success'"
                 effect="plain"
               >
                 {{ MINUTES_SOURCE_LABEL[minutes.minutesSource] }}
               </el-tag>
               <el-tag
-                v-if="minutes && minutes.summaryStatus !== 'idle'"
+                v-if="minutes && minutes.summaryStatus !== 'none'"
                 size="small"
                 :type="minutes.summaryStatus === 'failed' ? 'danger' : 'info'"
                 effect="plain"

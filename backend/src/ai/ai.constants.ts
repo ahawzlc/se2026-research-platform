@@ -39,27 +39,47 @@ export const MEETING_SUMMARY_SYSTEM_PROMPT = `你是一个科研项目组的会�
 4. **只依据给出的讨论记录**，不要编造未提及的人名、任务、结论或数据。
    记录里没提到的信息一律不要写。`;
 
-/** 会议纪要来源枚举（写 meeting.minutes_source） */
+/**
+ * 会议纪要来源枚举（写 meeting.minutes_source）。
+ *
+ * 取值与**卡 A-1 冻结版**（#90 已上线）一致：
+ * manual 人工编辑 / discussion 由讨论区消息生成 / document 由上传文档经 AI 生成 /
+ * audio 由上传音频经 AI 生成；**无纪要时为空串**（不是 'none'）。
+ *
+ * 注意：原方案里的 'ai' / 'upload' 两个值**没有采用**——
+ * 冻结版把「谁触发的生成」拆成了 discussion / document / audio 三个具体来源，
+ * 「人工写」才是 manual。冻结版更细，改用它。
+ */
 export const MINUTES_SOURCE = {
   /** 人工填写 / 人工编辑 */
   MANUAL: 'manual',
-  /** AI 自动总结 */
-  AI: 'ai',
-  /** 从上传的音频 / 文档里提取 */
-  UPLOAD: 'upload',
+  /** 由讨论区消息经 AI 生成 */
+  DISCUSSION: 'discussion',
+  /** 由上传的文档经 AI 生成 */
+  DOCUMENT: 'document',
+  /** 由上传的音频经 AI 生成 */
+  AUDIO: 'audio',
 } as const;
 export type MinutesSource =
   (typeof MINUTES_SOURCE)[keyof typeof MINUTES_SOURCE];
 
-/** 纪要生成状态枚举（写 meeting.summary_status） */
+/**
+ * 纪要生成状态枚举（写 meeting.minutes_status）。
+ *
+ * 取值与**卡 A-1 冻结版**（#90 已上线）一致：
+ * none 无 / pending 生成中 / ready 已生成 / failed 失败。
+ *
+ * 注意：原方案里的 'idle' / 'done' **没有采用**——
+ * 冻结版用 'none' 表示「还没生成过」、'ready' 表示「已生成」。
+ */
 export const SUMMARY_STATUS = {
-  /** 未发起过总结 */
-  IDLE: 'idle',
+  /** 还没生成过（列默认值） */
+  NONE: 'none',
   /** 生成中（异步任务已发起，结果还没回来） */
   PENDING: 'pending',
-  /** 已完成 */
-  DONE: 'done',
-  /** 失败（错误信息在 summary_error） */
+  /** 已生成 */
+  READY: 'ready',
+  /** 失败（错误信息在 minutes_error） */
   FAILED: 'failed',
 } as const;
 export type SummaryStatus =

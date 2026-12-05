@@ -1,4 +1,4 @@
-import { Injectable } from '@nestjs/common';
+﻿import { Injectable } from '@nestjs/common';
 import type { Prisma } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 import { RealtimeService } from '../realtime/realtime.service';
@@ -34,20 +34,15 @@ export interface MessageItem {
   /** 附件（msgType=file 时非空）：文件名、URL、大小、MIME */
   file?: FileAttachmentItem;
   /**
-   * 引用类型（Issue #70 C-2）：project / achievement / literature。
+   * 引用的平台内对象列表（Issue #70 C-2）。
    *
-   * 只要消息带了引用就有值——**即使目标已被删除**，
+   * 落在 `message.refs` JSON 列（卡 A-1 冻结版）：一条消息可引用多个对象。
+   * 没有引用时为空数组。
+   *
+   * 每条即使目标已被删除也仍在（带 `deleted: true` 标记），
    * 前端据此显示「引用内容已删除」而不是静默吞掉。
    */
-  refType?: string;
-  /** 引用对象 id；目标已删除时仍在（前端不给死链，只提示已删除） */
-  refId?: string;
-  /**
-   * 引用的平台内对象（Issue #70 C-2）。
-   *
-   * 引用目标被删除时后端**不下发**此字段，前端降级为「引用内容已删除」提示。
-   */
-  ref?: MessageRefItem;
+  refs: MessageRefItem[];
   createdAt: string;
 }
 
@@ -63,23 +58,26 @@ export interface FileAttachmentItem {
 /**
  * 消息引用的对象（Issue #70 C-2）。
  *
- * 引用目标可能已被删除——此时后端不下发 ref 字段，
- * 前端降级为纯文本展示，不给死链。
+ * 引用目标可能已被删除——此时 `deleted: true` 且不带 title / projectName，
+ * 前端降级为「引用内容已删除」提示，不给死链。
  */
 export interface MessageRefItem {
   /** project / achievement / literature */
-  refType: string;
-  refId: string;
-  /** 引用对象的标题（被删时后端不下发整个 ref） */
+  type: string;
+  /** 引用对象 id */
+  id: string;
+  /** 引用对象的标题（被删时为空串） */
   title: string;
-  /** 引用对象所属项目名（用于卡片副标题） */
+  /** 引用对象所属项目名（用于卡片副标题；被删时为空串） */
   projectName: string;
+  /** 目标已被删除 → true */
+  deleted: boolean;
 }
 
 /** 引用目标检索结果（Issue #70 C-2） */
 export interface MessageRefSearchItem {
-  refType: string;
-  refId: string;
+  type: string;
+  id: string;
   title: string;
   projectName: string;
 }
@@ -277,10 +275,8 @@ export class ConversationsService {
       mimeType: string | null;
       deleted: number;
     } | null;
-    /** 引用类型（Issue #70 C-2） */
-    refType?: string | null;
-    /** 引用对象 id（Issue #70 C-2） */
-    refId?: bigint | null;
+    /** 引用目标数组（Issue #70 C-2，落在 message.refs JSON 列） */
+    refs?: Prisma.JsonValue | null;
   }): MessageItem {
     const item: MessageItem = {
       id: toIdString(row.id),
@@ -290,6 +286,7 @@ export class ConversationsService {
       content: row.content ?? '',
       msgType: row.msgType,
       createdAt: formatDateTime(row.createdAt),
+      refs: [],
     };
     if (row.file && row.file.deleted === 0) {
       item.file = {
@@ -300,12 +297,9 @@ export class ConversationsService {
         mimeType: row.file.mimeType ?? '',
       };
     }
-    // 引用（Issue #70 C-2）：refType/refId 原样带出，
-    // 目标是否还在由 fillMessageRefs 判断
-    if (row.refType) item.refType = row.refType;
-    if (row.refId !== null && row.refId !== undefined) {
-      item.refId = toIdString(row.refId);
-    }
+    // 引用（Issue #70 C-2）：refs 原样带出（type + id），
+    // 标题由 fillMessageRefs 补全；目标是否还在也由它判断
+    item.refs = parseRefsJson(row.refs);
     return item;
   }
 
@@ -387,24 +381,24 @@ export class ConversationsService {
     const items: MessageRefSearchItem[] = [];
     for (const p of projects ?? []) {
       items.push({
-        refType: 'project',
-        refId: toIdString(p.id),
+        type: 'project',
+        id: toIdString(p.id),
         title: p.name,
         projectName: '',
       });
     }
     for (const a of achievements ?? []) {
       items.push({
-        refType: 'achievement',
-        refId: toIdString(a.id),
+        type: 'achievement',
+        id: toIdString(a.id),
         title: a.title,
         projectName: a.project?.name ?? '',
       });
     }
     for (const l of literatures ?? []) {
       items.push({
-        refType: 'literature',
-        refId: toIdString(l.id),
+        type: 'literature',
+        id: toIdString(l.id),
         title: l.title,
         projectName: l.project?.name ?? '',
       });
@@ -424,11 +418,13 @@ export class ConversationsService {
     const literatureIds: bigint[] = [];
 
     for (const item of items) {
-      if (!item.refType || !item.refId) continue;
-      const id = BigInt(item.refId);
-      if (item.refType === 'project') projectIds.push(id);
-      else if (item.refType === 'achievement') achievementIds.push(id);
-      else if (item.refType === 'literature') literatureIds.push(id);
+      for (const ref of item.refs) {
+        const id = parseIdOrNull(ref.id);
+        if (id === null) continue;
+        if (ref.type === 'project') projectIds.push(id);
+        else if (ref.type === 'achievement') achievementIds.push(id);
+        else if (ref.type === 'literature') literatureIds.push(id);
+      }
     }
     if (
       projectIds.length === 0 &&
@@ -488,16 +484,19 @@ export class ConversationsService {
     }
 
     for (const item of items) {
-      if (!item.refType || !item.refId) continue;
-      const found = titleByKey.get(`${item.refType}:${item.refId}`);
-      // 目标已删除 → 不下发 ref，前端降级为纯文本
-      if (!found) continue;
-      item.ref = {
-        refType: item.refType,
-        refId: item.refId,
-        title: found.title,
-        projectName: found.projectName,
-      };
+      for (const ref of item.refs) {
+        const found = titleByKey.get(`${ref.type}:${ref.id}`);
+        // 目标已删除 → 标记 deleted，前端降级为「引用内容已删除」，不给死链
+        if (!found) {
+          ref.deleted = true;
+          ref.title = '';
+          ref.projectName = '';
+          continue;
+        }
+        ref.title = found.title;
+        ref.projectName = found.projectName;
+        ref.deleted = false;
+      }
     }
   }
 
@@ -588,6 +587,7 @@ export class ConversationsService {
       content: row.content ?? '',
       msgType: row.msgType,
       createdAt: formatDateTime(row.createdAt),
+      refs: [],
     };
   }
 
@@ -951,8 +951,7 @@ export class ConversationsService {
     idParam: string,
     content: string,
     fileIdParam?: string,
-    refTypeParam?: string,
-    refIdParam?: string,
+    refsInput?: Array<{ type: string; id: string }>,
   ): Promise<MessageItem> {
     const conversationId = await this.requireMemberConversation(
       userId,
@@ -967,11 +966,13 @@ export class ConversationsService {
       ? await this.resolveOwnFile(fileIdParam, senderId)
       : null;
 
-    // 引用校验（Issue #70 C-2）：目标必须存在且当前用户可见
-    const refId =
-      refTypeParam && refIdParam
-        ? await this.resolveMessageRef(userId, refTypeParam, refIdParam)
-        : null;
+    // 引用校验（Issue #70 C-2）：每个目标都必须存在且当前用户可见
+    // 落到 message.refs JSON 列（卡 A-1 冻结版）：[{"type":"…","id":"…"}]
+    const refs: Array<{ type: string; id: string }> = [];
+    for (const ref of refsInput ?? []) {
+      const resolvedId = await this.resolveMessageRef(userId, ref.type, ref.id);
+      refs.push({ type: ref.type, id: resolvedId.toString() });
+    }
 
     const message = await this.prisma.$transaction(async (tx) => {
       const created = await tx.message.create({
@@ -981,9 +982,7 @@ export class ConversationsService {
           content,
           msgType: fileId ? 'file' : 'text',
           ...(fileId ? { fileId } : {}),
-          ...(refId !== null && refTypeParam
-            ? { refType: refTypeParam, refId }
-            : {}),
+          ...(refs.length > 0 ? { refs: refs } : {}),
         },
         include: {
           sender: { select: { username: true, nickname: true } },
@@ -1511,5 +1510,54 @@ export class ConversationsService {
       role: m.role,
       isFriend: friendIds.has(m.user.id.toString()),
     }));
+  }
+}
+/**
+ * 解析 `message.refs` JSON 列（Issue #70 C-2）。
+ *
+ * 冻结版的列结构是 `[{"type":"project|achievement|literature","id":"…"}]`。
+ * 这里**宽容解析**：不是数组、元素缺字段、type 不认识——统统跳过，
+ * 不让一条脏数据把整个消息列表接口搞挂。
+ */
+export function parseRefsJson(
+  value: Prisma.JsonValue | null | undefined,
+): Array<{
+  type: string;
+  id: string;
+  title: string;
+  projectName: string;
+  deleted: boolean;
+}> {
+  if (!Array.isArray(value)) return [];
+  const out: Array<{
+    type: string;
+    id: string;
+    title: string;
+    projectName: string;
+    deleted: boolean;
+  }> = [];
+  for (const raw of value) {
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) continue;
+    const obj = raw as Record<string, unknown>;
+    const type = typeof obj.type === 'string' ? obj.type : '';
+    const id =
+      typeof obj.id === 'string'
+        ? obj.id
+        : typeof obj.id === 'number'
+          ? String(obj.id)
+          : '';
+    if (!type || !id) continue;
+    out.push({ type, id, title: '', projectName: '', deleted: false });
+  }
+  return out;
+}
+
+/** 宽松解析 id：非法返回 null（不抛） */
+function parseIdOrNull(value: string): bigint | null {
+  if (!/^\d+$/.test(value)) return null;
+  try {
+    return BigInt(value);
+  } catch {
+    return null;
   }
 }

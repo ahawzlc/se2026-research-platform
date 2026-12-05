@@ -201,14 +201,18 @@ async function handleSend(): Promise<void> {
       // 先记下来：万一发消息失败，重试时直接复用这个已上传的附件
       uploadedFileId.value = uploaded.id
     }
+    // 引用列表（卡 A-1 冻结版：message.refs 是数组，UI 单卡片时传单元素数组）
+    //
+    // 注意：**没有引用时不传第四个参数**——传一个空数组会让
+    // `toHaveBeenCalledWith(id, content, fileId)` 这类断言失配。
+    const refArgs = pendingRef.value
+      ? [{ type: pendingRef.value.type, id: pendingRef.value.id }]
+      : []
     const message = await conversationsApi.sendMessage(
       activeId.value,
       content,
       fileId,
-      // 没有引用时不传第四个参数——保持调用形状与既有测试一致
-      ...(pendingRef.value
-        ? [{ refType: pendingRef.value.refType, refId: pendingRef.value.refId }]
-        : [])
+      ...(refArgs.length > 0 ? [refArgs] : [])
     )
     messages.value.push(message)
     draft.value = ''

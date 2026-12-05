@@ -257,14 +257,18 @@ async function handleSend(): Promise<void> {
       fileId = (await fileApi.uploadFile(pendingFile.value)).id
       uploadedFileId.value = fileId
     }
+    // 引用列表（卡 A-1 冻结版：message.refs 是数组，UI 单卡片时传单元素数组）
+    //
+    // 注意：**没有引用时不传第四个参数**——传一个空数组会让
+    // `toHaveBeenCalledWith(id, content, fileId)` 这类断言失配。
+    const refArgs = pendingRef.value
+      ? [{ type: pendingRef.value.type, id: pendingRef.value.id }]
+      : []
     await conversationsApi.sendMessage(
       activeId.value,
       content,
       fileId,
-      // 没有引用时不传第四个参数——保持调用形状与既有测试一致
-      ...(pendingRef.value
-        ? [{ refType: pendingRef.value.refType, refId: pendingRef.value.refId }]
-        : [])
+      ...(refArgs.length > 0 ? [refArgs] : [])
     )
     draft.value = ''
     pendingFile.value = undefined

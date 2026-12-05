@@ -7,13 +7,16 @@
  *   2. 目标已删除 → 灰色提示「引用内容已删除」，不给死链；
  *   3. 没有引用 → 不渲染。
  *
+ * 一条消息可以引用多个对象（`message.refs` JSON 列，卡 A-1 冻结版），
+ * 所以本组件渲染**一组**卡片，而不是单个。
+ *
  * 为什么用 `target="_blank"`：
  * 引用是从讨论区跳到项目 / 成果 / 文献页，若同标签页打开，
  * 用户会丢失当前的对话上下文（讨论区在 SPA 里，浏览器后退要重新拉数据）。
  * 新标签页打开、原页面不动，是聊天工具的通行做法。
  */
 import { computed } from 'vue'
-import type { MessageItem } from '@/api/conversations'
+import type { MessageItem, MessageRef } from '@/api/conversations'
 
 const props = defineProps<{
   /** 消息条目 */
@@ -26,50 +29,55 @@ const TYPE_LABEL: Record<string, string> = {
   literature: '文献'
 }
 
-const refType = computed(() => props.message.refType ?? '')
-const refLabel = computed(() => TYPE_LABEL[refType.value] ?? '引用')
+/** 引用列表（没有引用时为空数组） */
+const refs = computed<MessageRef[]>(() => props.message.refs ?? [])
 
-/** 目标是否已被删除（后端不下发 ref） */
-const deleted = computed(() => Boolean(props.message.refType) && !props.message.ref)
+/** 类型中文名 */
+function typeLabel(type: string): string {
+  return TYPE_LABEL[type] ?? '引用'
+}
 
-/** 目标模块的路由（新标签页打开） */
-const targetPath = computed(() => {
-  if (!props.message.ref) return ''
-  switch (props.message.refType) {
+/** 目标模块的路由（新标签页打开）；目标已删除时为空串 */
+function targetPath(ref: MessageRef): string {
+  if (ref.deleted) return ''
+  switch (ref.type) {
     case 'project':
-      return `/projects/${props.message.ref.refId}`
+      return `/projects/${ref.id}`
     case 'achievement':
-      return `/achievements/${props.message.ref.refId}`
+      return `/achievements/${ref.id}`
     case 'literature':
-      return `/literatures/${props.message.ref.refId}`
+      return `/literatures/${ref.id}`
     default:
       return ''
   }
-})
+}
 </script>
 
 <template>
-  <!-- 目标已删除：给提示，不给死链 -->
-  <div v-if="deleted" class="ref-card is-deleted">
-    <span class="ref-type">{{ refLabel }}</span>
-    <span class="ref-title">引用内容已删除</span>
-  </div>
+  <!-- 多个引用 → 每个一张卡片 -->
+  <template v-for="ref in refs" :key="`${ref.type}-${ref.id}`">
+    <!-- 目标已删除：给提示，不给死链 -->
+    <div v-if="ref.deleted" class="ref-card is-deleted">
+      <span class="ref-type">{{ typeLabel(ref.type) }}</span>
+      <span class="ref-title">引用内容已删除</span>
+    </div>
 
-  <!-- 目标还在：可点击，新标签页打开 -->
-  <a
-    v-else-if="message.ref && targetPath"
-    class="ref-card"
-    :href="targetPath"
-    target="_blank"
-    rel="noopener noreferrer"
-  >
-    <span class="ref-type">{{ refLabel }}</span>
-    <span class="ref-title">{{ message.ref.title }}</span>
-    <span v-if="message.ref.projectName" class="ref-project">
-      {{ message.ref.projectName }}
-    </span>
-    <span class="ref-open">在新标签页打开 ↗</span>
-  </a>
+    <!-- 目标还在：可点击，新标签页打开 -->
+    <a
+      v-else-if="targetPath(ref)"
+      class="ref-card"
+      :href="targetPath(ref)"
+      target="_blank"
+      rel="noopener noreferrer"
+    >
+      <span class="ref-type">{{ typeLabel(ref.type) }}</span>
+      <span class="ref-title">{{ ref.title }}</span>
+      <span v-if="ref.projectName" class="ref-project">
+        {{ ref.projectName }}
+      </span>
+      <span class="ref-open">在新标签页打开 ↗</span>
+    </a>
+  </template>
 </template>
 
 <style scoped>
