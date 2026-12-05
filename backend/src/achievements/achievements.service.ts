@@ -3,6 +3,7 @@ import type { Prisma } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 import { ActivityService } from '../activity/activity.service';
 import { ActivityType } from '../activity/activity.constants';
+import { ApprovalsService } from '../approvals/approvals.service';
 import { BizException } from '../common/result';
 import { formatDateTime, toIdString } from '../common/datetime';
 import {
@@ -35,6 +36,8 @@ export interface AchievementItem {
   type: string;
   title: string;
   description: string;
+  /** 上报审批状态（卡 A-3）：none 从未提交 / pending 待审核 / approved 已通过 / rejected 已驳回 */
+  approvalStatus: string;
   fileId: string;
   fileName: string;
   fileUrl: string;
@@ -57,23 +60,29 @@ export interface PageData<T> {
 const MAX_MEMBERS = 50;
 
 /**
- * 成果服务（任务卡 C-3）。
+ * 成果服务（任务卡 C-3；上报审批接缝见卡 A-3）。
  *
  * 约定：
  *   - 成果挂在项目下，权限校验走「项目所属团队的成员」（红线 9）；
- *   - 创建成果写 `achievement_submit`（创建者，权重 3.0）；
+ *   - 创建成果写 `achievement_submit`（创建者，权重 3.0）。卡 A-3 起该埋点**仍在创建时写**，
+ *     但参与度统计只计入 `approval_status` 为 `none`（历史 / 未走审批）或 `approved` 的成果，
+ *     待审核与已驳回的成果由统计口径排除（见 activity/analysis/participation.ts）；
+ *   - 勾选 `submitApproval` 时成果以 `pending` 落库，审批单与成果同一事务创建，
+ *     审批人资格不合格整体回滚，不会产生半成品成果（与卡 A-2 的项目立项同口径）；
  *   - `achievement_member.contribution_note` 仅展示，**不参与任何计算**（红线 1）；
  *   - 删除成果**不撤销埋点**：成果表无 creator_id 无法定位创建者，
- *     且成果提交是真实发生过的，逻辑删除后保留历史埋点更合理。
+ *     且成果提交是真实发生过的，逻辑删除后保留历史埋点更合理；
+ *     待审核中的成果不能删除（卡 A-3 对「删除对象时如何处置在途审批单」的口径）。
  */
 @Injectable()
 export class AchievementsService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly activity: ActivityService,
+    private readonly approvals: ApprovalsService,
   ) {}
 
-  /** 创建成果：同事务写 achievement + 成员 + 埋点 */
+  /** 创建成果：同事务写 achievement + 成员 + 埋点；勾选审批时同事务建审批单（卡 A-3） */
   async create(
     userId: string,
     dto: CreateAchievementDto,
@@ -81,6 +90,10 @@ export class AchievementsService {
     const project = await this.requireProject(dto.projectId, userId);
     const fileId = await this.resolveFileId(dto.fileId);
     const members = await this.validateMembers(dto.members, project.teamId);
+
+    // 勾了审批就得指定审批人；资格校验（组长 / 管理员、非本人）在审批服务里做
+    const approverId =
+      dto.submitApproval === true ? this.parseApproverId(dto.approverId) : null;
 
     const achievement = await this.prisma.$transaction(async (tx) => {
       const created = await tx.achievement.create({
@@ -90,6 +103,8 @@ export class AchievementsService {
           title: dto.title,
           description: dto.description || null,
           fileId,
+          // 勾选审批：成果直接以待审核落库；不勾选走 Prisma 默认值 none（存量行为不变）
+          ...(approverId !== null ? { approvalStatus: 'pending' } : {}),
         },
       });
 
@@ -103,7 +118,9 @@ export class AchievementsService {
         });
       }
 
-      // achievement_submit：创建者一条，权重 3.0
+      // achievement_submit：创建者一条，权重 3.0。
+      // 卡 A-3 起埋点仍写在这里，待审核 / 已驳回的成果由统计口径排除，
+      // 审批通过后立即计入（不需要在审批侧补写埋点）
       await this.activity.recordInTransaction(tx, {
         userId,
         teamId: project.teamId,
@@ -111,6 +128,18 @@ export class AchievementsService {
         refType: 'achievement',
         refId: created.id,
       });
+
+      // 审批单与成果同事务创建：任一步失败整体回滚，不会出现「审核中却没有审批单」的成果
+      if (approverId !== null) {
+        await this.approvals.createInTransaction(tx, {
+          type: 'achievement_report',
+          refId: created.id,
+          title: created.title,
+          teamId: project.teamId,
+          applicantId: BigInt(userId),
+          approverId,
+        });
+      }
 
       return created;
     });
@@ -137,6 +166,9 @@ export class AchievementsService {
     if (query.projectId) {
       const projectId = parseId(query.projectId);
       where.projectId = projectId === null ? BigInt(-1) : projectId;
+    }
+    if (query.approvalStatus) {
+      where.approvalStatus = query.approvalStatus;
     }
 
     const [total, rows] = await Promise.all([
@@ -217,9 +249,16 @@ export class AchievementsService {
     return this.toItem(row);
   }
 
-  /** 逻辑删除成果；不撤销历史埋点（见类注释） */
+  /**
+   * 逻辑删除成果；不撤销历史埋点（见类注释）。
+   * 待审核中的成果不能删（卡 A-3 对「删除对象时如何处置在途审批单」的口径）：
+   * 否则审批人收件箱里会留一张永远批不了的单。已驳回 / 已通过 / 未提交过审批的成果不受限。
+   */
   async remove(userId: string, idParam: string): Promise<void> {
     const { achievement } = await this.requireAchievement(idParam, userId);
+    if (achievement.approvalStatus === 'pending') {
+      throw BizException.conflict('成果正在审核中，暂不能删除');
+    }
     await this.prisma.achievement.update({
       where: { id: achievement.id },
       data: { deleted: 1 },
@@ -227,6 +266,15 @@ export class AchievementsService {
   }
 
   // ---------------------------------------------------------------- 内部
+
+  /** 审批人入参：勾选提交审批时必填（DTO 只保证形态，这里保证存在） */
+  private parseApproverId(approverIdParam: string | undefined): bigint {
+    const approverId = parseId(approverIdParam ?? '');
+    if (approverId === null) {
+      throw BizException.param('提交审批时必须指定审批人');
+    }
+    return approverId;
+  }
 
   /** 取成果并校验访问权限（红线 9） */
   private async requireAchievement(idParam: string, userId: string) {
@@ -334,6 +382,7 @@ export class AchievementsService {
     type: string;
     title: string;
     description: string | null;
+    approvalStatus: string;
     fileId: bigint | null;
     createdAt: Date;
     updatedAt: Date;
@@ -357,6 +406,7 @@ export class AchievementsService {
       type: row.type,
       title: row.title,
       description: row.description ?? '',
+      approvalStatus: row.approvalStatus,
       fileId: row.fileId === null ? '' : toIdString(row.fileId),
       fileName: row.file?.originalName ?? '',
       fileUrl: row.file?.url ?? '',

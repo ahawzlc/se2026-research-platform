@@ -1,6 +1,7 @@
 import { AchievementsService } from './achievements.service';
 import { PrismaService } from '../prisma/prisma.service';
 import { ActivityService } from '../activity/activity.service';
+import { ApprovalsService } from '../approvals/approvals.service';
 
 /** 成果行快照 */
 interface AchievementRow {
@@ -9,6 +10,7 @@ interface AchievementRow {
   type: string;
   title: string;
   description: string | null;
+  approvalStatus: string;
   fileId: bigint | null;
   createdAt: Date;
   updatedAt: Date;
@@ -36,6 +38,7 @@ function buildAchievement(
     type: 'paper',
     title: '深度学习综述',
     description: '论文正文',
+    approvalStatus: 'none',
     fileId: null,
     createdAt: new Date('2026-11-09T02:00:00Z'),
     updatedAt: new Date('2026-11-09T02:00:00Z'),
@@ -81,7 +84,11 @@ function createService() {
     },
     teamMember: {
       findFirst: jest.fn<Promise<unknown>, [unknown]>(),
-      findMany: jest.fn<Promise<Array<{ userId: bigint }>>, [unknown]>(),
+      // 两种用法：validateMembers 读 userId，listUserTeamIds 读 teamId
+      findMany: jest.fn<
+        Promise<Array<Partial<{ userId: bigint; teamId: bigint }>>>,
+        [unknown]
+      >(),
     },
     $transaction: jest.fn((fn: (client: typeof tx) => Promise<unknown>) =>
       fn(tx),
@@ -93,11 +100,15 @@ function createService() {
     revoke: jest.fn<Promise<boolean>, [unknown, unknown]>(),
     record: jest.fn<Promise<void>, [unknown]>(),
   };
+  const approvals = {
+    createInTransaction: jest.fn<Promise<void>, [unknown, unknown]>(),
+  };
   const service = new AchievementsService(
     prisma as unknown as PrismaService,
     activity as unknown as ActivityService,
+    approvals as unknown as ApprovalsService,
   );
-  return { service, prisma, tx, activity };
+  return { service, prisma, tx, activity, approvals };
 }
 
 async function expectBizError(
@@ -269,5 +280,161 @@ describe('AchievementsService.list', () => {
     prisma.teamMember.findMany.mockResolvedValue([]);
     const result = await service.list('1', { page: 1, size: 10 });
     expect(result).toEqual({ list: [], total: 0, page: 1, size: 10 });
+  });
+});
+
+describe('AchievementsService.create 的上报审批接缝（卡 A-3）', () => {
+  function mockCreator(prisma: ReturnType<typeof createService>['prisma']) {
+    prisma.project.findFirst.mockResolvedValue({ id: 3n, teamId: 7n });
+    prisma.teamMember.findFirst.mockResolvedValue({
+      teamId: 7n,
+      userId: 1n,
+      role: 'member',
+    });
+    prisma.teamMember.findMany.mockResolvedValue([]);
+  }
+
+  it('不勾审批：与历史行为一致，approvalStatus 不写入（走默认 none），不建审批单', async () => {
+    const { service, prisma, tx, approvals } = createService();
+    mockCreator(prisma);
+    tx.achievement.create.mockResolvedValue(buildAchievement());
+    prisma.achievement.findFirst.mockResolvedValue(buildAchievement());
+
+    const result = await service.create('1', {
+      projectId: '3',
+      type: 'paper',
+      title: '深度学习综述',
+    });
+
+    expect(result.approvalStatus).toBe('none');
+    const createCalls = tx.achievement.create.mock.calls as unknown as Array<
+      [{ data: Record<string, unknown> }]
+    >;
+    expect(createCalls[0][0].data.approvalStatus).toBeUndefined();
+    expect(approvals.createInTransaction).not.toHaveBeenCalled();
+  });
+
+  it('勾审批：成果以 pending 落库，审批单同事务创建（achievement_report）', async () => {
+    const { service, prisma, tx, approvals, activity } = createService();
+    mockCreator(prisma);
+    tx.achievement.create.mockResolvedValue(
+      buildAchievement({ approvalStatus: 'pending' }),
+    );
+    prisma.achievement.findFirst.mockResolvedValue(
+      buildAchievement({ approvalStatus: 'pending' }),
+    );
+
+    const result = await service.create('1', {
+      projectId: '3',
+      type: 'paper',
+      title: '深度学习综述',
+      submitApproval: true,
+      approverId: '2',
+    });
+
+    expect(result.approvalStatus).toBe('pending');
+    const createCalls = tx.achievement.create.mock.calls as unknown as Array<
+      [{ data: Record<string, unknown> }]
+    >;
+    expect(createCalls[0][0].data.approvalStatus).toBe('pending');
+    const approvalCalls = approvals.createInTransaction.mock
+      .calls as unknown as Array<[unknown, Record<string, unknown>]>;
+    expect(approvalCalls[0][1]).toEqual({
+      type: 'achievement_report',
+      refId: 9n,
+      title: '深度学习综述',
+      teamId: 7n,
+      applicantId: 1n,
+      approverId: 2n,
+    });
+    // 埋点仍随创建写入（参与度由统计口径按 approvalStatus 过滤）
+    expect(activity.recordInTransaction).toHaveBeenCalledTimes(1);
+  });
+
+  it('勾审批但没给审批人 → 400，成果不落库', async () => {
+    const { service, prisma, tx, approvals } = createService();
+    mockCreator(prisma);
+
+    await expectBizError(
+      service.create('1', {
+        projectId: '3',
+        type: 'paper',
+        title: '深度学习综述',
+        submitApproval: true,
+      }),
+      400,
+      '提交审批时必须指定审批人',
+    );
+    expect(tx.achievement.create).not.toHaveBeenCalled();
+    expect(approvals.createInTransaction).not.toHaveBeenCalled();
+  });
+
+  it('审批人资格不合格（审批服务抛 400）→ 整体回滚', async () => {
+    const { service, prisma, tx, approvals } = createService();
+    mockCreator(prisma);
+    tx.achievement.create.mockResolvedValue(
+      buildAchievement({ approvalStatus: 'pending' }),
+    );
+    approvals.createInTransaction.mockRejectedValue({
+      code: 400,
+      message: '审批人不能是申请人本人',
+    });
+
+    await expectBizError(
+      service.create('1', {
+        projectId: '3',
+        type: 'paper',
+        title: '深度学习综述',
+        submitApproval: true,
+        approverId: '1',
+      }),
+      400,
+      '审批人不能是申请人本人',
+    );
+    // 事务整体失败：埋点也不会留下
+    expect(tx.achievement.create).toHaveBeenCalledTimes(1);
+    expect(prisma.achievementMember.createMany).not.toHaveBeenCalled();
+  });
+});
+
+describe('AchievementsService.remove 的在途审批拦截（卡 A-3）', () => {
+  it('待审核中的成果不能删 → 409，逻辑删除不执行', async () => {
+    const { service, prisma } = createService();
+    prisma.achievement.findFirst.mockResolvedValue(
+      buildAchievement({ approvalStatus: 'pending' }),
+    );
+    prisma.project.findFirst.mockResolvedValue({ id: 3n, teamId: 7n });
+    prisma.teamMember.findFirst.mockResolvedValue({
+      teamId: 7n,
+      userId: 1n,
+      role: 'owner',
+    });
+
+    await expectBizError(
+      service.remove('1', '9'),
+      409,
+      '成果正在审核中，暂不能删除',
+    );
+    expect(prisma.achievement.update).not.toHaveBeenCalled();
+  });
+});
+
+describe('AchievementsService.list 的审批状态筛选（卡 A-3）', () => {
+  it('approvalStatus 条件进入 where', async () => {
+    const { service, prisma } = createService();
+    prisma.teamMember.findMany.mockResolvedValue([{ teamId: 7n }]);
+    prisma.achievement.count.mockResolvedValue(0);
+    prisma.achievement.findMany.mockResolvedValue([]);
+
+    await service.list('1', {
+      page: 1,
+      size: 10,
+      approvalStatus: 'rejected',
+    });
+
+    const whereCalls = prisma.achievement.count.mock.calls as unknown as Array<
+      [{ where: Record<string, unknown> }]
+    >;
+    expect(whereCalls[0][0].where.approvalStatus).toBe('rejected');
   });
 });

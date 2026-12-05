@@ -25,7 +25,8 @@ const run = (
   rows: ActivityRow[],
   done = new Set<string>(),
   comments = new Set<string>(),
-) => analyze(rows, members, done, comments);
+  achievements = new Map<string, string>(),
+) => analyze(rows, members, done, comments, achievements);
 
 describe('参与度口径', () => {
   it('空样本不给成员 0 分', () => {
@@ -149,5 +150,94 @@ describe('参与度口径', () => {
     expect(
       run(Array.from({ length: 20 }, (_, i) => row(i + 1))).insufficientSample,
     ).toBe(false);
+  });
+});
+
+describe('成果审批与参与度联动（卡 A-3）', () => {
+  const achRow = (id: number, userId = 1) =>
+    row(id, 'achievement_submit', 'achievement', userId);
+
+  it('待审核（pending）与已驳回（rejected）的成果不计入，明细给出原因', () => {
+    const achievements = new Map([
+      ['1', 'pending'],
+      ['2', 'rejected'],
+    ]);
+    const result = run(
+      [achRow(1), achRow(2, 2)],
+      new Set(),
+      new Set(),
+      achievements,
+    );
+    const details = result.details;
+    expect(details[0]).toMatchObject({
+      reason: 'approval_pending',
+      counted: false,
+      countedWeight: 0,
+    });
+    expect(details[1]).toMatchObject({
+      reason: 'approval_rejected',
+      counted: false,
+      countedWeight: 0,
+    });
+    expect(result.sampleSize).toBe(0);
+    expect(result.hasData).toBe(false);
+  });
+
+  it('已通过（approved）与从未走审批（none）的成果照常计入', () => {
+    const achievements = new Map([
+      ['1', 'approved'],
+      ['2', 'none'],
+    ]);
+    const result = run(
+      [achRow(1), achRow(2, 2)],
+      new Set(),
+      new Set(),
+      achievements,
+    );
+    expect(result.details[0]).toMatchObject({
+      reason: 'counted',
+      counted: true,
+      countedWeight: 3,
+    });
+    expect(result.details[1]).toMatchObject({
+      reason: 'counted',
+      counted: true,
+    });
+    expect(result.sampleSize).toBe(2);
+    // 成果沉淀维度有了权重
+    const achievementDim = result.dimensions.find(
+      (d) => d.key === 'achievement',
+    );
+    expect(achievementDim?.max).toBe(3);
+  });
+
+  it('审批通过后立即计入：同一行从 pending 换成 approved 即得分', () => {
+    const rows = [achRow(1)];
+    const pending = run(
+      rows,
+      new Set(),
+      new Set(),
+      new Map([['1', 'pending']]),
+    );
+    expect(pending.details[0].counted).toBe(false);
+    const approved = run(
+      rows,
+      new Set(),
+      new Set(),
+      new Map([['1', 'approved']]),
+    );
+    expect(approved.details[0]).toMatchObject({
+      counted: true,
+      countedWeight: 3,
+    });
+    expect(approved.sampleSize).toBe(1);
+  });
+
+  it('统计里查不到的成果 id（如历史遗留）保持原口径照常计入', () => {
+    const result = run([achRow(1)], new Set(), new Set(), new Map());
+    expect(result.details[0]).toMatchObject({
+      reason: 'counted',
+      counted: true,
+    });
   });
 });

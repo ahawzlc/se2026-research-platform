@@ -18,15 +18,14 @@ export class StatsService {
 
   async summary(userId: string, teamId: string) {
     return this.withTeam(userId, teamId, async (tx, id) => {
-      const { rows, members, doneTasks, comments } = await this.snapshot(
-        tx,
-        id,
-      );
+      const { rows, members, doneTasks, comments, achievements } =
+        await this.snapshot(tx, id);
       const { details: _details, ...result } = analyze(
         rows,
         members,
         doneTasks,
         comments,
+        achievements,
       );
       void _details;
       return { teamId, ...result };
@@ -45,14 +44,19 @@ export class StatsService {
       const types = DIMENSIONS.find(
         (dimension) => dimension.key === query.dimension,
       )?.types;
-      const { rows, doneTasks, comments } = await this.snapshot(
+      const { rows, doneTasks, comments, achievements } = await this.snapshot(
         tx,
         id,
         selectedUserId,
         types,
       );
       // 周过滤放在去重与限额之后，避免切换周重新计入更早的重复行为。
-      const details = evaluateActivities(rows, doneTasks, comments)
+      const details = evaluateActivities(
+        rows,
+        doneTasks,
+        comments,
+        achievements,
+      )
         .filter((event) => !weekStart || weekOf(event.createdAt) === weekStart)
         .reverse();
       const { page, size } = query;
@@ -173,6 +177,22 @@ export class StatsService {
           select: { id: true, senderId: true },
         })
       : [];
+    // 卡 A-3：成果审批状态。查「行里出现过的成果」，不带 deleted 过滤——
+    // 删除成果本就不撤销埋点（C-3 口径），这里也只按审批状态决定计不计分
+    const achievementIds = rows
+      .filter(
+        (r) =>
+          r.type === 'achievement_submit' &&
+          r.refType === 'achievement' &&
+          r.refId !== null,
+      )
+      .map((r) => r.refId!);
+    const achievements = achievementIds.length
+      ? await tx.achievement.findMany({
+          where: { id: { in: [...new Set(achievementIds)] } },
+          select: { id: true, approvalStatus: true },
+        })
+      : [];
     return {
       rows,
       members: members.map((m) => ({
@@ -182,6 +202,9 @@ export class StatsService {
       doneTasks: new Set(tasks.map((task) => String(task.id))),
       comments: new Set(
         comments.map((message) => `${message.id}/${message.senderId}`),
+      ),
+      achievements: new Map(
+        achievements.map((row) => [String(row.id), row.approvalStatus]),
       ),
     };
   }
