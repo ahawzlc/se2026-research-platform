@@ -8,8 +8,8 @@
 #   3. 外键约束与 backend/prisma/schema.prisma 严格对齐（约束名
 #      `<表>_<列>_fkey`、ON DELETE RESTRICT / 可空列 SET NULL / ON UPDATE CASCADE）。
 #      逻辑删除仍在应用层控制，外键只兜底「物理孤儿行」；
-#      多态引用列（conversation.ref_id / activity_log.ref_id / message.ref_id）
-#      无法建外键，指向哪张表由应用层 ref_type 决定；
+#      多态引用列（conversation.ref_id / message.ref_id / activity_log.ref_id /
+#      approval.ref_id）无法建外键，指向哪张表由应用层 ref_type 决定；
 #   4. 已有数据库升级不用重跑本脚本，用 migrations/ 下的增量脚本；
 #   5. 口径以 docs/02-数据字典.md 为唯一来源，改表请先改文档。
 # ==============================================================================
@@ -110,6 +110,7 @@ CREATE TABLE `project` (
   `name`        VARCHAR(100)    NOT NULL                COMMENT '项目名称',
   `description` VARCHAR(500)    NOT NULL DEFAULT ''     COMMENT '项目简介',
   `status`      VARCHAR(20)     NOT NULL DEFAULT 'planning' COMMENT '状态：planning / active / finished / archived',
+  `approval_status` VARCHAR(20) NOT NULL DEFAULT 'none' COMMENT '审批状态：none 未走审批 / pending 审批中 / approved 已通过 / rejected 已驳回；由审批服务随审批单同步维护（卡 A-1）',
   `start_date`  DATE            NULL                    COMMENT '开始日期',
   `end_date`    DATE            NULL                    COMMENT '结束日期',
   `created_at`  DATETIME        NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间',
@@ -215,12 +216,23 @@ CREATE TABLE `meeting` (
   `held_at`    DATETIME        NULL                    COMMENT '召开时间',
   `location`   VARCHAR(200)    NULL                    COMMENT '地点或线上会议链接',
   `content`    LONGTEXT        NULL                    COMMENT '会议记录正文',
+  `minutes`    LONGTEXT        NULL                    COMMENT '会议纪要 / AI 总结正文（Markdown；待办行写作 - [ ]，转任务后回写 - [x]（#任务id））',
+  `minutes_status` VARCHAR(20) NOT NULL DEFAULT 'none' COMMENT '纪要状态：none 无 / pending 生成中（异步任务处理中）/ ready 已生成 / failed 生成失败',
+  `minutes_source` VARCHAR(20) NOT NULL DEFAULT ''     COMMENT '纪要来源：manual 人工编辑 / discussion 由讨论区消息生成 / document 由上传文档经 AI 生成 / audio 由上传音频经 AI 生成；无纪要为空串',
+  `minutes_error`  VARCHAR(500) NOT NULL DEFAULT ''    COMMENT '生成失败的原因（minutes_status = failed 时写入，可直接展示给用户）',
+  `minutes_file_id` BIGINT UNSIGNED NULL               COMMENT '生成纪要所用的会议文档 / 音频附件 file.id（走统一文件上传）',
+  `minutes_updated_by` BIGINT UNSIGNED NULL            COMMENT '最后编辑纪要的人 user.id（人工保存或发起 AI 生成的人）',
+  `minutes_updated_at` DATETIME     NULL               COMMENT '纪要最后更新时间',
   `created_at` DATETIME        NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间',
   `updated_at` DATETIME        NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP COMMENT '更新时间',
   `deleted`    TINYINT UNSIGNED NOT NULL DEFAULT 0     COMMENT '逻辑删除：0 正常，1 已删除',
   PRIMARY KEY (`id`),
   KEY `idx_meeting_project` (`project_id`, `held_at`),
-  CONSTRAINT `meeting_project_id_fkey` FOREIGN KEY (`project_id`) REFERENCES `project` (`id`) ON DELETE RESTRICT ON UPDATE CASCADE
+  KEY `idx_meeting_minutes_file` (`minutes_file_id`),
+  KEY `idx_meeting_minutes_editor` (`minutes_updated_by`),
+  CONSTRAINT `meeting_project_id_fkey` FOREIGN KEY (`project_id`) REFERENCES `project` (`id`) ON DELETE RESTRICT ON UPDATE CASCADE,
+  CONSTRAINT `meeting_minutes_file_id_fkey` FOREIGN KEY (`minutes_file_id`) REFERENCES `file` (`id`) ON DELETE SET NULL ON UPDATE CASCADE,
+  CONSTRAINT `meeting_minutes_updated_by_fkey` FOREIGN KEY (`minutes_updated_by`) REFERENCES `user` (`id`) ON DELETE SET NULL ON UPDATE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='会议记录';
 
 DROP TABLE IF EXISTS `meeting_attendee`;
@@ -245,6 +257,7 @@ CREATE TABLE `achievement` (
   `title`       VARCHAR(300)    NOT NULL                COMMENT '成果名称',
   `description` TEXT            NULL                    COMMENT '成果说明',
   `file_id`     BIGINT UNSIGNED NULL                    COMMENT '附件 file.id',
+  `approval_status` VARCHAR(20) NOT NULL DEFAULT 'none' COMMENT '审批状态：none 未走审批 / pending 审批中 / approved 已通过 / rejected 已驳回；由审批服务随审批单同步维护（卡 A-1）',
   `created_at`  DATETIME        NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间',
   `updated_at`  DATETIME        NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP COMMENT '更新时间',
   `deleted`     TINYINT UNSIGNED NOT NULL DEFAULT 0     COMMENT '逻辑删除：0 正常，1 已删除',
@@ -316,6 +329,7 @@ CREATE TABLE `message` (
   `file_id`         BIGINT UNSIGNED NULL                    COMMENT '附件 file.id（msg_type = file 时非空）',
   `ref_type`        VARCHAR(30)     NULL                    COMMENT '消息级引用的对象类型',
   `ref_id`          BIGINT UNSIGNED NULL                    COMMENT '消息级引用的对象主键',
+  `refs`            JSON            NULL                    COMMENT '引用卡片数组（线③ 卡 C-2）：[{"type":"project|achievement|literature","id":"…"}]；未引用为 NULL，多态引用不建外键（卡 A-1 预留）',
   `created_at`      DATETIME        NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间',
   `deleted`         TINYINT UNSIGNED NOT NULL DEFAULT 0     COMMENT '逻辑删除：0 正常，1 已删除',
   PRIMARY KEY (`id`),
@@ -442,9 +456,9 @@ DROP TABLE IF EXISTS `notification`;
 CREATE TABLE `notification` (
   `id`         BIGINT UNSIGNED NOT NULL AUTO_INCREMENT COMMENT '主键',
   `user_id`    BIGINT UNSIGNED NOT NULL                COMMENT '接收人 user.id',
-  `type`       VARCHAR(30)     NOT NULL                COMMENT '类型：team_apply / team_apply_approved / team_apply_rejected / friend_request / friend_accepted / meeting_upcoming（F-2 占位）',
+  `type`       VARCHAR(30)     NOT NULL                COMMENT '类型：team_apply / team_apply_approved / team_apply_rejected / friend_request / friend_accepted / meeting_upcoming（F-2 占位）/ approval_submitted / approval_approved / approval_rejected（卡 A-1 审批流）',
   `title`      VARCHAR(200)    NOT NULL                COMMENT '通知标题',
-  `ref_type`   VARCHAR(30)     NULL                    COMMENT '跳转来源对象类型（community_post / friendship / meeting / conversation），多态引用不建外键',
+  `ref_type`   VARCHAR(30)     NULL                    COMMENT '跳转来源对象类型（community_post / friendship / meeting / conversation / approval），多态引用不建外键',
   `ref_id`     BIGINT UNSIGNED NULL                    COMMENT '跳转来源对象主键',
   `is_read`    TINYINT UNSIGNED NOT NULL DEFAULT 0     COMMENT '已读：0 未读，1 已读',
   `created_at` DATETIME        NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间',
@@ -467,9 +481,41 @@ INSERT INTO `community_tag` (`name`, `category`) VALUES
   ('毕业设计', 'course'),
   ('课程设计', 'course');
 
+-- ==============================================================================
+-- 七、审批类（2026-12-03，卡 A-1；存量库用 migrations/20261203-01 增量升级）
+-- 一行一张审批单：被审批对象用 ref_type + ref_id 多态指向（不建外键），
+-- 对象自己的 approval_status 由审批服务在同一事务里随审批单同步维护。
+-- ==============================================================================
+
+DROP TABLE IF EXISTS `approval`;
+CREATE TABLE `approval` (
+  `id`           BIGINT UNSIGNED NOT NULL AUTO_INCREMENT COMMENT '主键',
+  `team_id`      BIGINT UNSIGNED NOT NULL                COMMENT '所属课题组 team.id（审批随被审批对象归属，可见性与操作权限按本组校验）',
+  `type`         VARCHAR(30)     NOT NULL                COMMENT '审批类型：project_founding 项目立项审批 / achievement_report 成果上报审批',
+  `ref_type`     VARCHAR(30)     NOT NULL                COMMENT '被审批对象的表：project / achievement（由 type 决定）；多态引用不建外键',
+  `ref_id`       BIGINT UNSIGNED NOT NULL                COMMENT '被审批对象主键（project.id / achievement.id）',
+  `applicant_id` BIGINT UNSIGNED NOT NULL                COMMENT '申请人 user.id',
+  `approver_id`  BIGINT UNSIGNED NOT NULL                COMMENT '指定审批人 user.id（提交时须为该课题组组长或管理员，且不能是申请人本人）',
+  `status`       VARCHAR(20)     NOT NULL DEFAULT 'pending' COMMENT '状态：pending 待审批 / approved 已通过 / rejected 已驳回（通过 / 驳回为终态；驳回后重提新增一行，旧行留作历史）',
+  `note`         VARCHAR(500)    NOT NULL DEFAULT ''     COMMENT '申请说明（申请人提交时填写）',
+  `comment`      VARCHAR(500)    NOT NULL DEFAULT ''     COMMENT '审批意见（审批人的结论说明；驳回时必填，即驳回理由）',
+  `decided_at`   DATETIME        NULL                    COMMENT '审批时间（通过或驳回时写入）',
+  `created_at`   DATETIME        NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间',
+  `updated_at`   DATETIME        NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP COMMENT '更新时间',
+  `deleted`      TINYINT UNSIGNED NOT NULL DEFAULT 0     COMMENT '逻辑删除：0 正常，1 已删除',
+  PRIMARY KEY (`id`),
+  KEY `idx_approval_approver` (`approver_id`, `status`),
+  KEY `idx_approval_applicant` (`applicant_id`, `status`),
+  KEY `idx_approval_ref` (`ref_type`, `ref_id`),
+  KEY `idx_approval_team` (`team_id`),
+  CONSTRAINT `approval_team_id_fkey` FOREIGN KEY (`team_id`) REFERENCES `team` (`id`) ON DELETE RESTRICT ON UPDATE CASCADE,
+  CONSTRAINT `approval_applicant_id_fkey` FOREIGN KEY (`applicant_id`) REFERENCES `user` (`id`) ON DELETE RESTRICT ON UPDATE CASCADE,
+  CONSTRAINT `approval_approver_id_fkey` FOREIGN KEY (`approver_id`) REFERENCES `user` (`id`) ON DELETE RESTRICT ON UPDATE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='审批单（项目立项 / 成果上报）';
+
 SET FOREIGN_KEY_CHECKS = 1;
 
 -- ==============================================================================
--- 完成。共 24 张表：
---   账号 3 + 支撑 1 + 业务 10 + 沟通 3 + 统计 1 + 社区与通知 6
+-- 完成。共 25 张表：
+--   账号 3 + 支撑 1 + 业务 10 + 沟通 3 + 统计 1 + 社区与通知 6 + 审批 1
 -- ==============================================================================

@@ -2,7 +2,7 @@
 // 校园科研项目协作与成果管理平台 —— Prisma 数据模型
 // ------------------------------------------------------------------------------
 // 口径来源：deploy/mysql/init/01-schema.sql 与 docs/02-数据字典.md
-// 表数量：24（账号 3 + 支撑 1 + 业务 10 + 沟通 3 + 统计 1 + 社区与通知 6）
+// 表数量：25（账号 3 + 支撑 1 + 业务 10 + 沟通 3 + 统计 1 + 社区与通知 6 + 审批 1）
 //
 // 【重要约定，组内必读】
 //   1. 建表以 deploy/mysql/init/01-schema.sql 为准；本文件只做映射，不改结构。
@@ -10,7 +10,7 @@
 //      表结构，与既有 DDL 冲突。
 //   3. 数据库层外键自 2026-11-03 起与 init SQL 严格对齐（约束名 `<表>_<列>_fkey`，
 //      ON DELETE RESTRICT / 可空列 SET NULL / ON UPDATE CASCADE，口径见 docs/02）；
-//      多态引用列（conversation / message / activity_log / notification 的
+//      多态引用列（conversation / message / activity_log / notification / approval 的
 //      ref_type + ref_id）不建外键，指向哪张表由应用层 ref_type 决定。
 //      → 仍【不要】用 `prisma db pull` 覆盖本文件：反向生成不带自定义关系名。
 //   4. 字段命名：TypeScript 侧用 camelCase，数据库侧用 snake_case（@map / @@map）。
@@ -67,6 +67,11 @@ model User {
   friendshipRequested Friendship[]      @relation("FriendshipRequester")
   friendshipReceived  Friendship[]      @relation("FriendshipAddressee")
   notifications     Notification[]
+  /// 审批：我提交的 / 指定给我审批的（卡 A-1）
+  approvalsApplied   Approval[]         @relation("ApprovalApplicant")
+  approvalsToHandle  Approval[]         @relation("ApprovalApprover")
+  /// 线③ 卡 M-1+：我最后编辑过纪要的会议
+  minutesEdited      Meeting[]
 
   @@index([email], map: "idx_user_email")
   @@map("user")
@@ -89,6 +94,7 @@ model Team {
   literature  Literature[]
   activityLogs ActivityLog[]
   communityPosts CommunityPost[]
+  approvals   Approval[]
 
   @@index([ownerId], map: "idx_team_owner")
   @@map("team")
@@ -132,6 +138,8 @@ model File {
   literature  Literature[]
   achievements Achievement[]
   messages    Message[]
+  /// 线③ 卡 M-1+：用这个附件生成过纪要的会议
+  meetingMinutes Meeting[]
 
   @@index([uploaderId], map: "idx_file_uploader")
   @@map("file")
@@ -141,13 +149,15 @@ model File {
 // 三、业务类
 // ==============================================================================
 
-/// 项目；status: planning / active / finished / archived
+/// 项目；status: planning / active / finished / archived；
+/// approvalStatus: none / pending / approved / rejected（审批状态快照，由审批服务随审批单维护，卡 A-1）
 model Project {
   id          BigInt    @id @default(autoincrement()) @db.UnsignedBigInt
   teamId      BigInt    @map("team_id") @db.UnsignedBigInt
   name        String    @db.VarChar(100)
   description String    @default("") @db.VarChar(500)
   status      String    @default("planning") @db.VarChar(20)
+  approvalStatus String @default("none") @map("approval_status") @db.VarChar(20)
   startDate   DateTime? @map("start_date") @db.Date
   endDate     DateTime? @map("end_date") @db.Date
   createdAt   DateTime  @default(now()) @map("created_at") @db.DateTime(0)
@@ -261,7 +271,8 @@ model LiteratureTag {
   @@map("literature_tag")
 }
 
-/// 会议记录
+/// 会议记录；minutes* 七列为纪要 / AI 总结（线③ 卡 M-1+，列由卡 A-1 预先落库）；
+/// minutesStatus: none / pending / ready / failed
 model Meeting {
   id        BigInt    @id @default(autoincrement()) @db.UnsignedBigInt
   projectId BigInt    @map("project_id") @db.UnsignedBigInt
@@ -269,14 +280,29 @@ model Meeting {
   heldAt    DateTime? @map("held_at") @db.DateTime(0)
   location  String?   @db.VarChar(200)
   content   String?   @db.LongText
+  /// 纪要 / AI 总结正文（Markdown）
+  minutes   String?   @db.LongText
+  minutesStatus String @default("none") @map("minutes_status") @db.VarChar(20)
+  /// manual / discussion / document / audio；无纪要为空串
+  minutesSource String @default("") @map("minutes_source") @db.VarChar(20)
+  minutesError  String @default("") @map("minutes_error") @db.VarChar(500)
+  /// 生成纪要所用的音 / 文档附件
+  minutesFileId BigInt? @map("minutes_file_id") @db.UnsignedBigInt
+  /// 最后编辑纪要的人
+  minutesUpdatedBy BigInt? @map("minutes_updated_by") @db.UnsignedBigInt
+  minutesUpdatedAt DateTime? @map("minutes_updated_at") @db.DateTime(0)
   createdAt DateTime  @default(now()) @map("created_at") @db.DateTime(0)
   updatedAt DateTime  @default(now()) @updatedAt @map("updated_at") @db.DateTime(0)
   deleted   Int       @default(0) @db.UnsignedTinyInt
 
   project   Project           @relation(fields: [projectId], references: [id])
   attendees MeetingAttendee[]
+  minutesFile       File?  @relation(fields: [minutesFileId], references: [id])
+  minutesUpdatedByUser User? @relation(fields: [minutesUpdatedBy], references: [id])
 
   @@index([projectId, heldAt], map: "idx_meeting_project")
+  @@index([minutesFileId], map: "idx_meeting_minutes_file")
+  @@index([minutesUpdatedBy], map: "idx_meeting_minutes_editor")
   @@map("meeting")
 }
 
@@ -295,7 +321,8 @@ model MeetingAttendee {
   @@map("meeting_attendee")
 }
 
-/// 成果；type: paper / patent / software / award / other
+/// 成果；type: paper / patent / software / award / other；
+/// approvalStatus: none / pending / approved / rejected（含义同 Project.approvalStatus，卡 A-1）
 model Achievement {
   id          BigInt   @id @default(autoincrement()) @db.UnsignedBigInt
   projectId   BigInt   @map("project_id") @db.UnsignedBigInt
@@ -303,6 +330,7 @@ model Achievement {
   title       String   @db.VarChar(300)
   description String?  @db.Text
   fileId      BigInt?  @map("file_id") @db.UnsignedBigInt
+  approvalStatus String @default("none") @map("approval_status") @db.VarChar(20)
   createdAt   DateTime @default(now()) @map("created_at") @db.DateTime(0)
   updatedAt   DateTime @default(now()) @updatedAt @map("updated_at") @db.DateTime(0)
   deleted     Int      @default(0) @db.UnsignedTinyInt
@@ -385,6 +413,8 @@ model Message {
   fileId         BigInt?  @map("file_id") @db.UnsignedBigInt
   refType        String?  @map("ref_type") @db.VarChar(30)
   refId          BigInt?  @map("ref_id") @db.UnsignedBigInt
+  /// 引用卡片数组（线③ 卡 C-2，按需落库）：[{ type, id }]；未引用为 null（卡 A-1 预留）
+  refs           Json?
   createdAt      DateTime @default(now()) @map("created_at") @db.DateTime(0)
   deleted        Int      @default(0) @db.UnsignedTinyInt
 
@@ -524,7 +554,9 @@ model Friendship {
   @@map("friendship")
 }
 
-/// 站内通知；type: team_apply / team_apply_approved / team_apply_rejected / friend_request / friend_accepted / meeting_upcoming（F-2 占位）；唯一写入口是 G-1 的 NotificationService.push
+/// 站内通知；type: team_apply / team_apply_approved / team_apply_rejected / friend_request /
+/// friend_accepted / meeting_upcoming / approval_submitted / approval_approved / approval_rejected；
+/// 唯一写入口是 G-1 的 NotificationService.push
 model Notification {
   id        BigInt   @id @default(autoincrement()) @db.UnsignedBigInt
   userId    BigInt   @map("user_id") @db.UnsignedBigInt
@@ -542,4 +574,40 @@ model Notification {
   @@index([userId, isRead], map: "idx_notification_user_read")
   @@index([userId, type, refId], map: "idx_notification_dedupe")
   @@map("notification")
+}
+
+// ==============================================================================
+// 七、审批类（2026-12-03，线② 卡 A-1；存量库用 migrations/20261203-01 增量升级）
+// ==============================================================================
+
+/// 审批单（项目立项 / 成果上报）；type: project_founding / achievement_report；
+/// status: pending / approved / rejected。被审批对象由 refType + refId 多态指向，不建外键；
+/// 对象自己的 approvalStatus 由审批服务在同一事务里随本表同步维护
+model Approval {
+  id          BigInt    @id @default(autoincrement()) @db.UnsignedBigInt
+  teamId      BigInt    @map("team_id") @db.UnsignedBigInt
+  type        String    @db.VarChar(30)
+  refType     String    @map("ref_type") @db.VarChar(30)
+  refId       BigInt    @map("ref_id") @db.UnsignedBigInt
+  applicantId BigInt    @map("applicant_id") @db.UnsignedBigInt
+  approverId  BigInt    @map("approver_id") @db.UnsignedBigInt
+  status      String    @default("pending") @db.VarChar(20)
+  /// 申请说明（申请人提交时填写）
+  note        String    @default("") @db.VarChar(500)
+  /// 审批意见；驳回时必填（驳回理由），未处理为空串
+  comment     String    @default("") @db.VarChar(500)
+  decidedAt   DateTime? @map("decided_at") @db.DateTime(0)
+  createdAt   DateTime  @default(now()) @map("created_at") @db.DateTime(0)
+  updatedAt   DateTime  @default(now()) @updatedAt @map("updated_at") @db.DateTime(0)
+  deleted     Int       @default(0) @db.UnsignedTinyInt
+
+  team      Team @relation(fields: [teamId], references: [id])
+  applicant User @relation("ApprovalApplicant", fields: [applicantId], references: [id])
+  approver  User @relation("ApprovalApprover", fields: [approverId], references: [id])
+
+  @@index([approverId, status], map: "idx_approval_approver")
+  @@index([applicantId, status], map: "idx_approval_applicant")
+  @@index([refType, refId], map: "idx_approval_ref")
+  @@index([teamId], map: "idx_approval_team")
+  @@map("approval")
 }
