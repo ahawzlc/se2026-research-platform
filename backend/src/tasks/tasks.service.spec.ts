@@ -60,8 +60,12 @@ const CREATED_TASK = {
 /** 打通 requireProject（操作者 user 1 是组 7 成员） */
 function mockCallerIsMember(
   prisma: ReturnType<typeof createService>['prisma'],
+  approvalStatus = 'none',
 ) {
-  prisma.project.findFirst.mockResolvedValue(PROJECT);
+  prisma.project.findFirst.mockResolvedValue({
+    ...PROJECT,
+    approvalStatus,
+  });
   prisma.teamMember.findMany.mockResolvedValue([{ teamId: 7n }]);
 }
 
@@ -132,5 +136,48 @@ describe('TasksService.create 的负责人校验', () => {
     >;
     expect(createCalls).toHaveLength(1);
     expect(createCalls[0][0].data.assigneeId).toBeNull();
+  });
+});
+
+describe('TasksService.create 的立项审批拦截（卡 A-2）', () => {
+  it('项目待审批（pending）→ 403，任务不落库', async () => {
+    const { service, prisma, tx } = createService();
+    mockCallerIsMember(prisma, 'pending');
+
+    await expect(
+      service.create('1', { projectId: '3', title: '冒烟任务' }),
+    ).rejects.toMatchObject({
+      code: 403,
+      message: '项目正在审批中，审批通过后才能新建任务',
+    });
+    expect(tx.task.create).not.toHaveBeenCalled();
+  });
+
+  it('项目已驳回（rejected）→ 403，提示先重提审批', async () => {
+    const { service, prisma, tx } = createService();
+    mockCallerIsMember(prisma, 'rejected');
+
+    await expect(
+      service.create('1', { projectId: '3', title: '冒烟任务' }),
+    ).rejects.toMatchObject({
+      code: 403,
+      message: '项目审批未通过，暂不能新建任务；可查看驳回理由并修改后重提审批',
+    });
+    expect(tx.task.create).not.toHaveBeenCalled();
+  });
+
+  it('从未提交审批（none，存量项目）→ 不受影响照常创建', async () => {
+    const { service, prisma, tx } = createService();
+    mockCallerIsMember(prisma, 'none');
+    tx.task.findFirst.mockResolvedValue(null);
+    tx.task.create.mockResolvedValue(CREATED_TASK);
+    prisma.task.findFirst.mockResolvedValue(CREATED_TASK);
+
+    const result = await service.create('1', {
+      projectId: '3',
+      title: '冒烟任务',
+    });
+
+    expect(result.title).toBe('冒烟任务');
   });
 });
