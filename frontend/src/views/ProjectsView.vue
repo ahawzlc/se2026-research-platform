@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, reactive, ref } from 'vue'
+import { computed, onMounted, onUnmounted, reactive, ref } from 'vue'
 import { useRoute } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import type { FormInstance, FormRules } from 'element-plus'
@@ -60,6 +60,28 @@ const size = ref(10)
 const loading = ref(false)
 const keyword = ref('')
 const statusFilter = ref<ProjectStatus | ''>('')
+
+/**
+ * 窄屏（≤1440px）下取消操作列的固定定位：
+ * 固定列会盖住表格右侧「任务」「成员」数据列，窄屏改为横向滚动查看操作列（Issue #102）。
+ */
+const FIXED_ACTION_MIN_WIDTH = 1441
+const actionColumnFixed = ref(
+  typeof window === 'undefined' || window.innerWidth >= FIXED_ACTION_MIN_WIDTH
+)
+
+function syncActionColumnFixed(): void {
+  actionColumnFixed.value = window.innerWidth >= FIXED_ACTION_MIN_WIDTH
+}
+
+onMounted(() => {
+  syncActionColumnFixed()
+  window.addEventListener('resize', syncActionColumnFixed)
+})
+
+onUnmounted(() => {
+  window.removeEventListener('resize', syncActionColumnFixed)
+})
 
 async function loadProjects(): Promise<void> {
   loading.value = true
@@ -584,7 +606,11 @@ onMounted(async () => {
 
           <el-table-column label="状态" width="130">
             <template #default="{ row }">
-              <el-tag :type="STATUS_META[row.status as ProjectStatus]?.type ?? 'info'" size="small">
+              <el-tag
+                :type="STATUS_META[row.status as ProjectStatus]?.type ?? 'info'"
+                size="small"
+                disable-transitions
+              >
                 {{ STATUS_META[row.status as ProjectStatus]?.label ?? row.status }}
               </el-tag>
               <el-tag
@@ -592,6 +618,7 @@ onMounted(async () => {
                 :type="approvalMeta(row.approvalStatus)?.type"
                 size="small"
                 class="approval-tag"
+                disable-transitions
               >
                 {{ approvalMeta(row.approvalStatus)?.label ?? row.approvalStatus }}
               </el-tag>
@@ -614,12 +641,12 @@ onMounted(async () => {
             </template>
           </el-table-column>
 
-          <el-table-column label="任务" width="150">
+          <el-table-column label="任务" min-width="190">
             <template #default="{ row }">
               <div class="task-counts">
-                <el-tag size="small" type="info">待办 {{ row.taskTodo }}</el-tag>
-                <el-tag size="small" type="warning">进行 {{ row.taskDoing }}</el-tag>
-                <el-tag size="small" type="success">完成 {{ row.taskDone }}</el-tag>
+                <el-tag size="small" type="info" disable-transitions>待办 {{ row.taskTodo }}</el-tag>
+                <el-tag size="small" type="warning" disable-transitions>进行 {{ row.taskDoing }}</el-tag>
+                <el-tag size="small" type="success" disable-transitions>完成 {{ row.taskDone }}</el-tag>
               </div>
             </template>
           </el-table-column>
@@ -628,7 +655,7 @@ onMounted(async () => {
             <template #default="{ row }">{{ row.memberCount }}</template>
           </el-table-column>
 
-          <el-table-column label="操作" width="290" fixed="right">
+          <el-table-column label="操作" width="290" :fixed="actionColumnFixed ? 'right' : false">
             <template #default="{ row }">
               <el-button link type="primary" @click="openDetail(row)">详情</el-button>
               <el-button link type="primary" :disabled="isApprovalBlocked(row)" @click="openMilestones(row.id)">里程碑</el-button>
