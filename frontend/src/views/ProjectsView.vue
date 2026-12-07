@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, reactive, ref } from 'vue'
-import { useRoute } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import type { FormInstance, FormRules } from 'element-plus'
 import { approvalsApi, projectsApi, teamsApi } from '@/api'
@@ -53,7 +53,10 @@ const userStore = useUserStore()
 // ---------------------------------------------------------------- 列表
 
 const route = useRoute()
+const router = useRouter()
 const projects = ref<ProjectItem[]>([])
+/** 深链定位的项目行高亮（卡 A-4：/projects?id=<项目 id>） */
+const highlightId = ref('')
 const total = ref(0)
 const page = ref(1)
 const size = ref(10)
@@ -347,7 +350,9 @@ async function openDetail(row: ProjectItem): Promise<void> {
         page.list.find((item) => item.ref.type === 'project' && item.ref.id === row.id) ?? null
     }
   } catch {
+    // 拉不到详情（不存在 / 深链 404）：提示已由拦截器给出，抽屉不空开着
     detail.value = null
+    detailVisible.value = false
   } finally {
     detailLoading.value = false
   }
@@ -561,12 +566,27 @@ async function handleRemoveMember(member: ProjectMemberItem): Promise<void> {
   }
 }
 
+/** 详情抽屉行高亮：深链定位的那一行 */
+function rowClassName({ row }: { row: ProjectItem }): string {
+  return row.id === highlightId.value ? 'row-highlight' : ''
+}
+
 onMounted(async () => {
   teams.value = await teamsApi.fetchMyTeams()
   await loadProjects()
   const projectId = route.query.projectId
   if (typeof projectId === 'string' && typeof route.query.milestoneId === 'string')
     await openMilestones(projectId).catch(() => { milestoneVisible.value = false })
+  // 沟通引用深链（卡 A-4）：/projects?id=<项目 id> 自动弹出对应详情并高亮该行
+  const deepLinkId = typeof route.query.id === 'string' ? route.query.id : ''
+  if (deepLinkId) {
+    highlightId.value = deepLinkId
+    // openDetail 内部按 id 重新拉详情，只需要 id；不存在时由拦截器提示 404
+    await openDetail({ id: deepLinkId } as ProjectItem)
+    const { id: _ignored, ...rest } = route.query
+    void _ignored
+    void router.replace({ query: rest })
+  }
 })
 </script>
 
@@ -596,7 +616,7 @@ onMounted(async () => {
       </el-empty>
 
       <template v-else>
-        <el-table v-loading="loading" :data="projects">
+        <el-table v-loading="loading" :data="projects" :row-class-name="rowClassName">
           <el-table-column label="项目名称" min-width="200">
             <template #default="{ row }">
               <a class="project-name" @click="openDetail(row)">{{ row.name }}</a>
@@ -949,6 +969,7 @@ onMounted(async () => {
 
 <style scoped>
 :deep(.milestone-linked) { --el-table-tr-bg-color: var(--el-color-primary-light-9); }
+:deep(.row-highlight) { --el-table-tr-bg-color: var(--el-color-primary-light-9); }
 .toolbar {
   display: flex;
   gap: 10px;

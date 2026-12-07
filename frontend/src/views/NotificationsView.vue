@@ -43,6 +43,12 @@ function refTarget(item: NotificationItem): string {
   }
   if (item.refType === 'meeting') return `/meetings?meetingId=${encodeURIComponent(item.refId)}`
   if (item.refType === 'conversation') return '/messages'
+  // 审批通知 → 审批中心（线② 卡 A-4）：提交类落到审批人的「待我审批」，
+  // 通过 / 驳回落到申请人的「我发起的」；id 打开审批单详情弹窗
+  if (item.refType === 'approval') {
+    const tab = item.type === 'approval_submitted' ? 'inbox' : 'outbox'
+    return `/approvals?tab=${tab}&id=${encodeURIComponent(item.refId)}`
+  }
   // 好友通知 → 好友页（线③ 卡 E-3，评审意见 E2）
   // 「申请」类落到「收到的申请」页签，「通过」类落到「好友」页签
   if (item.refType === 'friendship') {
