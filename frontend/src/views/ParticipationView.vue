@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
+import { useUserStore } from '@/store/user'
 import { fetchMyTeams, type MyTeamItem } from '@/api/teams'
 import { fetchParticipation, type ParticipationSummary } from '@/api/stats'
 import ParticipationChart from '@/components/participation/ParticipationChart.vue'
@@ -15,6 +16,7 @@ import {
 const disclaimer = '本图表反映成员在平台内的协作行为分布，仅作团队过程参考，不构成科研贡献评价。'
 const route = useRoute()
 const router = useRouter()
+const userStore = useUserStore()
 const teams = ref<MyTeamItem[]>([])
 const teamId = ref('')
 const teamsAttempt = ref(0)
@@ -99,7 +101,10 @@ watch([teamId, summaryAttempt], async ([id], [previousId], onCleanup) => {
     if (request.signal.aborted) return
     summary.value = data
     if (!data.members.some((member) => member.userId === selectedUserId.value && member.hasData))
-      selectedUserId.value = data.members.find((member) => member.hasData)?.userId ?? ''
+      // 默认选中自己：自己暂无数据时才回退到第一个有数据的成员（通常是组长）
+      selectedUserId.value =
+        data.members.find((member) => member.userId === userStore.userInfo?.id && member.hasData)
+          ?.userId ?? data.members.find((member) => member.hasData)?.userId ?? ''
   } catch {
     if (!request.signal.aborted) summaryFailed.value = true
   } finally {
