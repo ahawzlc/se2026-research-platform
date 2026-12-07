@@ -18,6 +18,29 @@ export function ganttStatusLabel(row: Pick<GanttRow, 'status' | 'overdue'>): str
   return row.overdue ? '已逾期' : '进行中'
 }
 
+/** 通过图表数据索引取得里程碑行；today 等非里程碑 series 不产生跳转目标。 */
+export function getGanttRowForClick(
+  rows: readonly GanttRow[],
+  seriesIndex: number,
+  dataIndex: number
+): GanttRow | null {
+  if (seriesIndex !== 0 || !Number.isInteger(dataIndex)) return null
+  return rows[dataIndex] ?? null
+}
+
+/** 跨年时间轴使用完整日期，避免 01-05 在 12-29 之后造成歧义。 */
+export function formatGanttAxisDate(value: number, includeYear: boolean): string {
+  const date = new Date(value)
+  const year = date.getUTCFullYear()
+  const month = String(date.getUTCMonth() + 1).padStart(2, '0')
+  const day = String(date.getUTCDate()).padStart(2, '0')
+  return includeYear ? `${year}-${month}-${day}` : `${month}-${day}`
+}
+
+export function ganttRangeCrossesYear(range: { min: number; max: number }): boolean {
+  return new Date(range.min).getUTCFullYear() !== new Date(range.max).getUTCFullYear()
+}
+
 /** 项目无有效跨度时，为里程碑构造可见且有上下文的7日回溯区间。 */
 export function buildGanttRows(project: ProjectItem, milestones: MilestoneItem[]): GanttRow[] {
   return milestones

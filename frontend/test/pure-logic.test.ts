@@ -17,7 +17,15 @@ import {
   selectMyTasks,
   today
 } from '@/utils/overview'
-import { buildGanttRows, ganttStatusLabel, getGanttDateRange, toGanttTime } from '@/utils/gantt'
+import {
+  buildGanttRows,
+  formatGanttAxisDate,
+  ganttRangeCrossesYear,
+  ganttStatusLabel,
+  getGanttDateRange,
+  getGanttRowForClick,
+  toGanttTime
+} from '@/utils/gantt'
 import type { TaskItem } from '@/api/tasks'
 import type { MilestoneItem, ProjectItem } from '@/api/projects'
 
@@ -195,6 +203,28 @@ describe('甘特图区间与显示顺序', () => {
     ])
     expect(rows.map((row) => row.id)).toEqual(['a', 'b', 'done'])
     expect(rows.map((row) => row.overdue)).toEqual([true, true, false])
+  })
+
+  it('按图表数据索引定位里程碑，忽略今天参考线和无效索引', () => {
+    const rows = buildGanttRows(project(''), [
+      milestone('later', '2026-12-10'),
+      milestone('earlier', '2026-12-08')
+    ])
+    expect(getGanttRowForClick(rows, 0, 0)?.id).toBe('earlier')
+    expect(getGanttRowForClick(rows, 1, 0)).toBeNull()
+    expect(getGanttRowForClick(rows, 0, 2)).toBeNull()
+    expect(getGanttRowForClick(rows, 0, -1)).toBeNull()
+  })
+
+  it('跨年时间轴显示年份，单年时间轴保持紧凑刻度', () => {
+    const lastDay = toGanttTime('2026-12-29')
+    const firstDay = toGanttTime('2027-01-05')
+    const range = { min: lastDay, max: firstDay }
+
+    expect(ganttRangeCrossesYear(range)).toBe(true)
+    expect(formatGanttAxisDate(firstDay, true)).toBe('2027-01-05')
+    expect(formatGanttAxisDate(lastDay, false)).toBe('12-29')
+    expect(ganttRangeCrossesYear({ min: lastDay, max: lastDay + 86400000 })).toBe(false)
   })
 
   it('状态提示区分已完成、逾期和进行中', () => {

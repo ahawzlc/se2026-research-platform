@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, onBeforeUnmount, ref, watch } from 'vue'
+import { useRouter } from 'vue-router'
 import * as echarts from 'echarts/core'
 import { CustomChart } from 'echarts/charts'
 import { GridComponent, TooltipComponent } from 'echarts/components'
@@ -9,7 +10,15 @@ import type { CustomSeriesOption } from 'echarts/charts'
 import type { GridComponentOption, TooltipComponentOption } from 'echarts/components'
 import { projectsApi } from '@/api'
 import { today } from '@/utils/overview'
-import { buildGanttRows, ganttStatusLabel, getGanttDateRange, toGanttTime } from '@/utils/gantt'
+import {
+  buildGanttRows,
+  formatGanttAxisDate,
+  ganttRangeCrossesYear,
+  ganttStatusLabel,
+  getGanttDateRange,
+  getGanttRowForClick,
+  toGanttTime
+} from '@/utils/gantt'
 import type { GanttRow } from '@/utils/gantt'
 import type { ProjectItem } from '@/api/projects'
 
@@ -19,6 +28,7 @@ type ChartOption = ComposeOption<CustomSeriesOption | GridComponentOption | Tool
 echarts.use([CustomChart, GridComponent, TooltipComponent, CanvasRenderer])
 
 const projects = ref<ProjectItem[]>([])
+const router = useRouter()
 const currentProjectId = ref('')
 const chartRef = ref<HTMLElement | null>(null)
 const loading = ref(false)
@@ -83,7 +93,9 @@ async function render(): Promise<void> {
     chart = echarts.init(chartRef.value)
   }
   const currentDate = today()
-  const { min, max } = getGanttDateRange(rows.value, currentDate)
+  const range = getGanttDateRange(rows.value, currentDate)
+  const { min, max } = range
+  const includeYear = ganttRangeCrossesYear(range)
 
   const option: ChartOption = {
     tooltip: {
@@ -102,12 +114,16 @@ async function render(): Promise<void> {
       type: 'time',
       min,
       max,
-      axisLabel: { formatter: '{MM}-{dd}', hideOverlap: true },
+      axisLabel: {
+        formatter: (value: number) => formatGanttAxisDate(value, includeYear),
+        hideOverlap: true
+      },
       splitLine: { show: true }
     },
     yAxis: {
       type: 'category',
       data: rows.value.map((r) => r.name),
+      inverse: true,
       axisLabel: { width: 120, overflow: 'truncate' }
     },
     series: [
@@ -208,6 +224,16 @@ async function render(): Promise<void> {
     ]
   }
   chart.setOption(option, true)
+  chart.off('click')
+  chart.on('click', (params) => {
+    if (params.componentType !== 'series' || typeof params.seriesIndex !== 'number') return
+    const row = getGanttRowForClick(rows.value, params.seriesIndex, params.dataIndex)
+    if (!row || !currentProjectId.value) return
+    void router.push({
+      name: 'projects',
+      query: { projectId: currentProjectId.value, milestoneId: row.id }
+    })
+  })
 }
 
 function handleResize(): void {
