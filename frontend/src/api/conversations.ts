@@ -1,4 +1,4 @@
-﻿/**
+/**
  * 协作消息（C-5）。接口契约见 docs/01「协作沟通」一节：
  * 消息不产生任何埋点（红线 1）；未读汇总按 SRS 口径前端 30 秒轮询。
  * B-3 任务评论复用的 comment 类型会话也会出现在会话列表里（unreadCount 恒为 0）。
@@ -46,7 +46,7 @@ export interface ChatCandidateItem {
   publicUid: string
   teamId: string
   teamName: string
-  /** 我与他在该组里的角色：owner / admin / member */
+  /** **他在该组里的角色**：owner / admin / member（不是「我与他的关系」） */
   role: string
   /** 是否是我的好友 */
   isFriend: boolean

@@ -1,11 +1,11 @@
-﻿import { Injectable } from '@nestjs/common';
+﻿import { Injectable, Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { extname } from 'node:path';
 import { readFile } from 'node:fs/promises';
 import { PrismaService } from '../prisma/prisma.service';
 import { BizException } from '../common/result';
 import { formatDateTime, toIdString } from '../common/datetime';
-import { AiService } from '../ai/ai.service';
+import { AiCallError, AiService } from '../ai/ai.service';
 import { RealtimeService } from '../realtime/realtime.service';
 import { RT_EVENT } from '../realtime/realtime.events';
 import {
@@ -153,8 +153,22 @@ export class MeetingSummaryService {
     }
 
     // 先标 pending：前端轮询时能看到「生成中」
-    await this.prisma.meeting.update({
-      where: { id: meeting.id },
+    //
+    // **用条件更新做并发守卫**（S1）：
+    // `where` 里带上 `minutes_status != pending`，只有把 pending 从「非 pending」
+    // 抢到手的那个请求才会 affected=1；其余并发请求 affected=0 → 直接 409。
+    //
+    // 为什么必须这样：没有守卫时两次并发「重新生成」会
+    //   ① 同时烧两次 AI 调用（钱 + 配额）；
+    //   ② 各阻塞一个 HTTP 请求至多 60s；
+    //   ③ 后写覆盖先写——**旧总结覆盖新总结**（用户看到的是上一次的结果）。
+    // 条件更新把这三件事一次挡住：DB 层面互斥，不依赖进程内状态（多实例也安全）。
+    const claimed = await this.prisma.meeting.updateMany({
+      where: {
+        id: meeting.id,
+        // Prisma 过滤不能直接用「!=」，用 NOT 表达
+        NOT: { minutesStatus: SUMMARY_STATUS.PENDING },
+      },
       data: {
         minutesStatus: SUMMARY_STATUS.PENDING,
         minutesError: '',
@@ -164,6 +178,9 @@ export class MeetingSummaryService {
         ...(source ? { minutesSource: source } : {}),
       },
     });
+    if (claimed.count === 0) {
+      throw BizException.conflict('会议纪要正在生成中，请稍候再试');
+    }
     void this.emitSummaryReady(meeting.id);
 
     try {
@@ -204,7 +221,21 @@ export class MeetingSummaryService {
       });
       void this.emitSummaryReady(meeting.id);
     } catch (error) {
-      await this.markFailed(meeting.id, (error as Error).message.slice(0, 500));
+      // **只把脱敏文案写进 minutes_error**（该字段全组可见）。
+      //
+      // AiCallError 的 detail 可能含上游响应体（401 常常回显 API Key），
+      // 绝不能落库、不能经 get() 返回给全组。
+      const userMessage =
+        error instanceof AiCallError
+          ? error.userMessage
+          : (error as Error).message;
+      if (error instanceof AiCallError) {
+        // 细节只进服务端日志
+        new Logger(MeetingSummaryService.name).error(
+          `会议纪要 AI 总结失败：${error.detail}`,
+        );
+      }
+      await this.markFailed(meeting.id, userMessage.slice(0, 500));
       void this.emitSummaryReady(meeting.id);
     }
 
@@ -228,12 +259,26 @@ export class MeetingSummaryService {
   ): Promise<MeetingMinutesDetail> {
     const meeting = await this.requireMeeting(userId, meetingIdParam);
 
+    // **只能挂自己上传的文件**（与发消息附件 resolveOwnFile 同口径）。
+    //
+    // 为什么必须校验归属：材料正文会被读出来送 AI，并写进**全组可见**的纪要。
+    // 若允许挂任意 fileId，组内成员就能把别人（或别组）上传的文件挂成本组会议材料，
+    // 等于开了一条跨组数据外泄的路。
     const file = await this.prisma.file.findFirst({
       where: { id: parseIdOrNull(fileIdParam) ?? BigInt(-1), deleted: 0 },
-      select: { id: true, originalName: true, storedPath: true, size: true },
+      select: {
+        id: true,
+        originalName: true,
+        storedPath: true,
+        size: true,
+        uploaderId: true,
+      },
     });
     if (!file) {
       throw BizException.param('文件不存在');
+    }
+    if (file.uploaderId !== BigInt(userId)) {
+      throw BizException.forbidden('只能上传自己上传的文件作为会议材料');
     }
 
     const ext = extname(file.originalName).toLowerCase();
@@ -363,9 +408,19 @@ export class MeetingSummaryService {
     }
     const meeting = await this.prisma.meeting.findFirst({
       where: { id, deleted: 0 },
-      include: { project: { select: { id: true, teamId: true, name: true } } },
+      // **项目也要过滤软删**（S2）：软删项目下的会议纪要不该还能读写。
+      // 对照讨论区入口（conversations.service 的 ensureMeetingConversation），
+      // 那条链会校验项目 deleted = 0。
+      include: {
+        project: {
+          select: { id: true, teamId: true, name: true, deleted: true },
+        },
+      },
     });
     if (!meeting) {
+      throw BizException.notFound('会议不存在');
+    }
+    if ((meeting.project.deleted ?? 0) !== 0) {
       throw BizException.notFound('会议不存在');
     }
     // 组外的人看不到这个组��会议

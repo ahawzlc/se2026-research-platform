@@ -1,4 +1,4 @@
-﻿import { Injectable } from '@nestjs/common';
+import { Injectable } from '@nestjs/common';
 import type { Prisma } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 import { RealtimeService } from '../realtime/realtime.service';
@@ -121,7 +121,7 @@ export interface ChatCandidateItem {
   teamId: string;
   /** 所在课题组名称 */
   teamName: string;
-  /** 我与他在该组里的关系：owner 组长 / admin 管理员 / member 成员 */
+  /** **他在该组里的角色**：owner 组长 / admin 管理员 / member 成员（不是「我与他的关系」） */
   role: string;
   /** 是否是我的好友（用于左栏「好友」分组标记） */
   isFriend: boolean;

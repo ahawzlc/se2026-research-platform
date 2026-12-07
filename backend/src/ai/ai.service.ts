@@ -1,4 +1,4 @@
-import { Injectable } from '@nestjs/common';
+import { Injectable, Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { BizException } from '../common/result';
 import {
@@ -8,6 +8,32 @@ import {
   MEETING_SUMMARY_SYSTEM_PROMPT,
   SUMMARY_MAX_TODOS,
 } from './ai.constants';
+
+/**
+ * AI 调用失败（卡 M-1+，线③）。
+ *
+ * **关键：`userMessage` 是可以给用户看的脱敏文案，`detail` 只进服务端日志。**
+ *
+ * 为什么必须分开：OpenAI 兼容网关的 401 响应体里**常回显请求用的 key**
+ * （例如 `{"error":{"message":"Incorrect API key provided: sk-xxxx"}}`）。
+ * 若把响应体原样拼进异常消息 → 写进 `meeting.minutes_error` →
+ * `get()` 返回给全组成员 → **等于把 DEEPSEEK_API_KEY 泄漏给全组**。
+ *
+ * 所以对外只说「AI 服务调用失败（HTTP 401）」，响应体一律进 Logger。
+ */
+export class AiCallError extends Error {
+  /** 给用户看的脱敏文案 */
+  readonly userMessage: string;
+  /** 只进服务端日志的细节（可能含上游响应体） */
+  readonly detail: string;
+
+  constructor(userMessage: string, detail: string) {
+    super(userMessage);
+    this.name = 'AiCallError';
+    this.userMessage = userMessage;
+    this.detail = detail;
+  }
+}
 
 /** 结构化纪要的解析结果 */
 export interface StructuredSummary {
@@ -125,17 +151,31 @@ export class AiService {
     } catch (error) {
       clearTimeout(timer);
       if (error instanceof Error && error.name === 'AbortError') {
-        throw new Error(`AI 总结超时（${this.timeoutMs}ms）`);
+        throw new AiCallError(
+          `AI 总结超时（${this.timeoutMs}ms），请稍后重试`,
+          `DeepSeek 请求超时（${this.timeoutMs}ms）`,
+        );
       }
-      throw new Error(`调用 DeepSeek 失败：${(error as Error).message}`);
+      // 网络错误：消息本身不含敏感信息，但统一走脱敏路径，别让上层误当普通 Error 处理
+      const raw = (error as Error).message;
+      throw new AiCallError(
+        '无法连接 AI 服务，请检查网络后重试',
+        `调用 DeepSeek 失败：${raw}`,
+      );
     }
     clearTimeout(timer);
 
     if (!response.ok) {
-      // 把响应体带上，便于排查（Key 错误 / 额度不足 / 模型名写错）
-      const detail = await response.text().catch(() => '');
-      throw new Error(
-        `DeepSeek 返回 ${response.status}：${detail.slice(0, 500)}`,
+      // 上游响应体**可能回显 API Key**（OpenAI 兼容网关的 401 常见），
+      // 所以它只进服务端日志，对外只给一句脱敏文案。
+      const rawBody = await response.text().catch(() => '');
+      const logger = new Logger(AiService.name);
+      logger.error(
+        `DeepSeek 返回 ${response.status}：${rawBody.slice(0, 500)}`,
+      );
+      throw new AiCallError(
+        `AI 服务调用失败（HTTP ${response.status}），请稍后重试或联系管理员`,
+        `DeepSeek 返回 ${response.status}：${rawBody.slice(0, 500)}`,
       );
     }
 
