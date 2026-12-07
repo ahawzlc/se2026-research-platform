@@ -28,6 +28,12 @@ describe('双大类导航配置（Issue #60）', () => {
     expect(all).not.toContain('/friends')
   })
 
+  it('线② 审批中心挂在 workspace「课题组治理」分组（卡 A-4）', () => {
+    const governance = DOMAIN_CONFIGS.workspace.groups.find((g) => g.label === '课题组治理')
+    expect(governance?.items.map((i) => i.path)).toContain('/approvals')
+    expect(governance?.items.find((i) => i.path === '/approvals')?.title).toBe('审批中心')
+  })
+
   it('resolveActiveMenu：精确路径与子路由都能高亮，未匹配返回空串', () => {
     expect(resolveActiveMenu('/overview', 'workspace')).toBe('/overview')
     expect(resolveActiveMenu('/community/12', 'community')).toBe('/community')
