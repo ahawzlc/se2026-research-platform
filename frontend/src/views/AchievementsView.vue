@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import type { UploadRequestOptions } from 'element-plus'
 import type { FormInstance, FormRules } from 'element-plus'
@@ -42,6 +43,8 @@ const UPLOAD_ACCEPT = '.pdf,.doc,.docx,.ppt,.pptx,.xls,.xlsx,.txt,.md,.zip,.png,
 const UPLOAD_MAX_BYTES = 50 * 1024 * 1024
 
 const userStore = useUserStore()
+const route = useRoute()
+const router = useRouter()
 
 // ---------------------------------------------------------------- 列表
 
@@ -58,6 +61,8 @@ const size = ref(10)
 const loading = ref(false)
 /** 审批状态筛选（卡 A-3）；空串＝全部 */
 const approvalFilter = ref<AchievementApprovalStatus | ''>('')
+/** 深链定位的成果行高亮（卡 A-4：/achievements?id=<成果 id>） */
+const highlightId = ref('')
 
 /** 参与人选择器的数据源：当前项目所属课题组的成员（与任务负责人同源） */
 const teamMembers = ref<TeamMemberItem[]>([])
@@ -244,6 +249,9 @@ async function openDetail(row: AchievementItem): Promise<void> {
   detailLoading.value = true
   try {
     detail.value = await achievementsApi.fetchAchievement(row.id)
+  } catch {
+    // 拉不到详情（不存在 / 深链 404）：提示已由拦截器给出，弹窗不空开着
+    detailVisible.value = false
   } finally {
     detailLoading.value = false
   }
@@ -342,8 +350,23 @@ function formatSize(bytes: string): string {
   return `${(n / 1024 / 1024).toFixed(1)} MB`
 }
 
-onMounted(() => {
-  void loadProjects()
+/** 列表行高亮：深链定位的那一行 */
+function rowClassName({ row }: { row: AchievementItem }): string {
+  return row.id === highlightId.value ? 'row-highlight' : ''
+}
+
+onMounted(async () => {
+  await loadProjects()
+  // 沟通引用深链（卡 A-4）：/achievements?id=<成果 id> 自动弹出对应详情并高亮该行
+  const deepLinkId = typeof route.query.id === 'string' ? route.query.id : ''
+  if (deepLinkId) {
+    highlightId.value = deepLinkId
+    // openDetail 内部按 id 重新拉详情；不存在时由拦截器提示 404
+    await openDetail({ id: deepLinkId } as AchievementItem)
+    const { id: _ignored, ...rest } = route.query
+    void _ignored
+    void router.replace({ query: rest })
+  }
 })
 </script>
 
@@ -393,7 +416,7 @@ onMounted(() => {
     </el-empty>
 
     <template v-else>
-      <el-table v-loading="loading" :data="list">
+      <el-table v-loading="loading" :data="list" :row-class-name="rowClassName">
         <el-table-column label="成果名称" min-width="220">
           <template #default="{ row }">
             <el-tag size="small" :type="TYPE_META[row.type as AchievementType].tag">
@@ -691,6 +714,10 @@ onMounted(() => {
   margin-left: 8px;
   font-weight: 500;
   color: #303133;
+}
+
+:deep(.row-highlight) {
+  --el-table-tr-bg-color: var(--el-color-primary-light-9);
 }
 
 .approval-tag {

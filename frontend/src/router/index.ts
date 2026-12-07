@@ -108,6 +108,13 @@ const routes: RouteRecordRaw[] = [
         meta: { title: '课题组成员', domain: 'workspace', owner: 'A' }
       },
       {
+        // 线② 卡 A-4：审批中心；通知深链 /approvals?tab=inbox|outbox&id=<审批单 id>
+        path: 'approvals',
+        name: 'approvals',
+        component: () => import('@/views/ApprovalCenterView.vue'),
+        meta: { title: '审批中心', domain: 'workspace', owner: '线②' }
+      },
+      {
         path: 'notifications',
         name: 'notifications',
         component: () => import('@/views/NotificationsView.vue'),

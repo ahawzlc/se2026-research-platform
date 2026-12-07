@@ -52,6 +52,7 @@ export const DOMAIN_CONFIGS: Record<AppDomain, DomainConfig> = {
         label: '课题组治理',
         items: [
           { path: '/members', title: '课题组成员' },
+          { path: '/approvals', title: '审批中心' },
           { path: '/contribution', title: '参与度分析' }
         ]
       }
