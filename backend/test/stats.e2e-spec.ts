@@ -53,7 +53,12 @@ describe('D-1 HTTP 验收（真实 JWT/DTO/服务，替身数据库）', () => {
   beforeAll(async () => {
     const module = await Test.createTestingModule({ imports: [AppModule] })
       .overrideProvider(PrismaService)
-      .useValue({ $transaction: transaction })
+      .useValue({
+        $transaction: transaction,
+        // MeetingSummaryService.onModuleInit 会 updateMany 重置 pending 纪要，
+        // 不 mock 会在 e2e 启动日志里刷 ERROR。
+        meeting: { updateMany: jest.fn().mockResolvedValue({ count: 0 }) },
+      })
       .compile();
     app = module.createNestApplication();
     app.setGlobalPrefix('api/v1');

@@ -75,6 +75,9 @@ describe('成果上报审批 (e2e)', () => {
     },
   };
   const prisma = {
+    // MeetingSummaryService.onModuleInit 会 updateMany 重置 pending 纪要，
+    // 不 mock 会在 e2e 启动日志里刷 ERROR。
+    meeting: { updateMany: jest.fn().mockResolvedValue({ count: 0 }) },
     achievement: {
       create: tx.achievement.create,
       findFirst: jest.fn<Promise<unknown>, [unknown]>(),

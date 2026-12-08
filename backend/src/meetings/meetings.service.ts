@@ -211,20 +211,25 @@ export class MeetingsService {
     if (items.length === 0) return;
 
     const meetingIds = items.map((item) => BigInt(item.id));
+    const currentUserId = BigInt(userId);
 
     // 1. 查这些会议对应的讨论区会话 + 我的已读位点
+    //
+    // 这里**不能**再用 `members.some` 限定会话：conversation_member 行
+    // 是「第一次进讨论区」才建的，没打开过讨论区的组员会被整段过滤掉，
+    // 永远看不到未读角标（#108 D4）。可见范围由 list() 的
+    // `project.teamId in teamIds` 保证，不会越权看到别的组的会议。
     const conversations = await this.prisma.conversation.findMany({
       where: {
         type: 'meeting',
         deleted: 0,
         refId: { in: meetingIds },
-        members: { some: { userId: BigInt(userId), deleted: 0 } },
       },
       select: {
         id: true,
         refId: true,
         members: {
-          where: { userId: BigInt(userId), deleted: 0 },
+          where: { userId: currentUserId, deleted: 0 },
           select: { lastReadAt: true },
         },
       },
@@ -237,14 +242,29 @@ export class MeetingsService {
     );
 
     // 2. 一次把全部会话的消息拉出来（只要时间戳，不要正文）
+    //
+    // 自己发的消息不算未读：DB 层先用 senderId 排除，
+    // 内存层再兜一层（老查询 / mock 不带 senderId 时不影响）。
     const messages = await this.prisma.message.findMany({
-      where: { conversationId: { in: conversationIds }, deleted: 0 },
-      select: { conversationId: true, createdAt: true },
+      where: {
+        conversationId: { in: conversationIds },
+        deleted: 0,
+        senderId: { not: currentUserId },
+      },
+      select: { conversationId: true, createdAt: true, senderId: true },
     });
 
     // 3. 内存里按会话分组计数（避免逐会话 count 的 N+1）
     const unreadByConversation = new Map<string, number>();
     for (const msg of messages ?? []) {
+      const senderId = msg.senderId as bigint | null | undefined;
+      if (
+        senderId !== undefined &&
+        senderId !== null &&
+        senderId === currentUserId
+      ) {
+        continue;
+      }
       const key = msg.conversationId.toString();
       const lastReadAt = lastReadByConversation.get(msg.conversationId) ?? null;
       if (lastReadAt && msg.createdAt <= lastReadAt) continue;

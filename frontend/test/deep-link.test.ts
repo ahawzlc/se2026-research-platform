@@ -162,4 +162,42 @@ describe('成果页深链 /achievements?id=（卡 A-4）', () => {
     await flushPromises()
     expect(achievementsApi.fetchAchievement).not.toHaveBeenCalled()
   })
+
+  /**
+   * Issue #109 D5 防复发：成果不属于默认项目时，深链只弹详情不够——
+   * 列表还停在默认项目（空列表），既看不到高亮行，也看不出成果归属。
+   * 必须自动切到成果所属项目并重拉列表。
+   */
+  it('成果属于非默认项目 → 自动切到所属项目并以该项目重拉列表、高亮行', async () => {
+    const p1 = { ...PROJECT_DETAIL, id: 'p1', name: '项目一号' }
+    const p2 = { ...PROJECT_DETAIL, id: 'p2', name: '项目二号' }
+    projectsApi.fetchProjects.mockResolvedValue({ list: [p2, p1], total: 2 })
+
+    mocks.routeQuery = { id: '12' }
+    achievementsApi.fetchAchievement.mockResolvedValue({
+      ...ACHIEVEMENT_DETAIL,
+      projectId: 'p1',
+      projectName: '项目一号'
+    })
+    // 默认项目 p2 的成果列表为空；切到 p1 后目标行才出现
+    achievementsApi.fetchAchievements.mockImplementation(
+      (params: { projectId: string }) =>
+        Promise.resolve(
+          params.projectId === 'p1'
+            ? { list: [{ ...ACHIEVEMENT_DETAIL, projectId: 'p1' }], total: 1, page: 1, size: 10 }
+            : { list: [], total: 0, page: 1, size: 10 }
+        )
+    )
+
+    const wrapper = mount(AchievementsView, { global: { plugins: [ElementPlus] } })
+    await flushPromises()
+
+    // 自动把当前项目切到成果所属项目，并以它重拉列表
+    expect(achievementsApi.fetchAchievements).toHaveBeenLastCalledWith(
+      expect.objectContaining({ projectId: 'p1' })
+    )
+    // 目标行渲染出来并高亮
+    expect(wrapper.find('.row-highlight').exists()).toBe(true)
+    expect(wrapper.text()).toContain('深度学习综述')
+  })
 })

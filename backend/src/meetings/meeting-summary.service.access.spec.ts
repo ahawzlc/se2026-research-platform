@@ -36,6 +36,14 @@ interface MeetingRow {
   };
 }
 
+/** task 行快照（todosToTasks 幂等性用） */
+interface TaskRow {
+  id: bigint;
+  projectId: bigint;
+  title: string;
+  deleted: number;
+}
+
 /** file 行快照 */
 interface FileRow {
   id: bigint;
@@ -85,7 +93,9 @@ function buildFile(overrides: Partial<FileRow> = {}): FileRow {
  * 测不出写没写进去。
  */
 function createService() {
-  const state = { meeting: buildMeeting() };
+  const state = { meeting: buildMeeting(), tasks: [] as TaskRow[] };
+  /** 新建任务的自增 id（第一次建出来是 101） */
+  const taskSeq = { next: 101 };
 
   const prisma = {
     meeting: {
@@ -164,6 +174,22 @@ function createService() {
     message: {
       findMany: jest.fn<Promise<unknown[]>, [unknown]>().mockResolvedValue([]),
     },
+    /** 真查已建任务：state.tasks 是唯一数据源，回写后二次点击要能命中 */
+    task: {
+      findFirst: jest
+        .fn<Promise<TaskRow | null>, [unknown]>()
+        .mockImplementation((args: unknown) => {
+          const where =
+            (args as { where?: Record<string, unknown> }).where ?? {};
+          const row = state.tasks.find(
+            (t) =>
+              t.projectId === where.projectId &&
+              t.title === where.title &&
+              t.deleted === where.deleted,
+          );
+          return Promise.resolve(row ?? null);
+        }),
+    },
   };
   const ai = {
     isConfigured: true,
@@ -173,7 +199,22 @@ function createService() {
     emitToUser: jest.fn(),
   };
   const tasks = {
-    create: jest.fn<Promise<{ id: string }>, [string, unknown]>(),
+    create: jest
+      .fn<
+        Promise<{ id: string }>,
+        [string, { projectId: string; title: string }]
+      >()
+      .mockImplementation((_userId, dto) => {
+        const row: TaskRow = {
+          id: BigInt(taskSeq.next),
+          projectId: BigInt(dto.projectId),
+          title: dto.title,
+          deleted: 0,
+        };
+        taskSeq.next += 1;
+        state.tasks.push(row);
+        return Promise.resolve({ id: String(row.id) });
+      }),
   };
   const service = new MeetingSummaryService(
     prisma as unknown as PrismaService,
@@ -369,5 +410,41 @@ describe('MeetingSummaryService 陈旧 pending 兜底（S3）', () => {
 
     // 关键：不能抛出去
     await expect(service.onModuleInit()).resolves.toBeUndefined();
+  });
+});
+
+/**
+ * Issue #107 D2 防复发：待办转任务必须幂等。
+ *
+ * 回写格式是 `- [x]（#101）标题`，但 parseMinutes 会把所有待办统一成
+ * `- [ ] 标题`（丢掉勾选态、保留标题原文）。所以第二次点击时标题里
+ * 已经带了「（#101）」前缀，若不识别这个前缀，就会拿
+ * 「（#101）整理数据」当标题再建一个新任务，反复点就反复建单。
+ */
+describe('MeetingSummaryService.todosToTasks 幂等（#107 D2）', () => {
+  it('已回写的待办二次点击 → 不重复建单，且不套娃回写前缀', async () => {
+    const { service, prisma, tasks, state } = createService();
+    prisma.teamMember.findFirst.mockResolvedValue({ id: 1n });
+    state.meeting = buildMeeting({
+      minutes: '## 主题\n周会\n\n## 结论\n继续\n\n## 待办\n- [ ] 整理数据',
+    });
+
+    const first = await service.todosToTasks('99', '5');
+
+    // 第一次：建 1 个任务并回写任务号
+    expect(first.created).toEqual(['101']);
+    expect(first.skipped).toEqual([]);
+    expect(tasks.create).toHaveBeenCalledTimes(1);
+    expect(state.meeting.minutes).toContain('- [x]（#101）整理数据');
+
+    const second = await service.todosToTasks('99', '5');
+
+    // 第二次：识别出已回写前缀 → 跳过，不再建单
+    expect(second.created).toEqual([]);
+    expect(second.skipped).toEqual(['整理数据']);
+    expect(tasks.create).toHaveBeenCalledTimes(1);
+    // 回写也不能套娃成「（#101）（#102）整理数据」
+    expect(state.meeting.minutes).toContain('- [x]（#101）整理数据');
+    expect(state.meeting.minutes).not.toMatch(/（#101）\s*（#/);
   });
 });

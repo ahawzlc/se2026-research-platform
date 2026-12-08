@@ -39,7 +39,12 @@ describe('课题组退出与成员管理 (e2e)', () => {
       imports: [AppModule],
     })
       .overrideProvider(PrismaService)
-      .useValue({ ping: jest.fn().mockResolvedValue(true) })
+      .useValue({
+        ping: jest.fn().mockResolvedValue(true),
+        // MeetingSummaryService.onModuleInit 会 updateMany 重置 pending 纪要，
+        // 不 mock 会在 e2e 启动日志里刷 ERROR。
+        meeting: { updateMany: jest.fn().mockResolvedValue({ count: 0 }) },
+      })
       .overrideProvider(TeamsService)
       .useValue(teamsStub)
       .compile();

@@ -16,10 +16,10 @@ export interface MeetingMinutes {
   minutesUpdatedBy: string
   /** 最后更新时间 */
   minutesUpdatedAt: string
-  /** 生成状态 */
-  summaryStatus: SummaryStatus
-  /** 失败原因；成功时为空串 */
-  summaryError: string
+  /** 生成状态（后端字段 minutes_status） */
+  minutesStatus: SummaryStatus
+  /** 失败原因；成功时为空串（后端字段 minutes_error） */
+  minutesError: string
   /** 结构化待办（每条带 "- [ ] " 前缀） */
   todos: string[]
   /** 主题 */
@@ -48,7 +48,7 @@ export function saveMeetingMinutes(meetingId: string, minutes: string) {
   return http.put<MeetingMinutes>(`/api/v1/meetings/${meetingId}/minutes`, { minutes })
 }
 
-/** AI 自动总结（失败时后端写 summary_error，不抛 500） */
+/** AI 自动总结（失败时后端写 minutes_error，不抛 500） */
 export function summarizeMeetingMinutes(meetingId: string) {
   return http.post<MeetingMinutes>(`/api/v1/meetings/${meetingId}/minutes/summarize`)
 }

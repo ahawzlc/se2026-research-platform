@@ -18,6 +18,13 @@ import {
 import type { MinutesSource, SummaryStatus } from '../ai/ai.constants';
 import { TasksService } from '../tasks/tasks.service';
 
+/**
+ * 待办标题里已回写的任务号前缀，形如 `（#101）` / `(#101)`。
+ *
+ * 回写格式见 `todosToTasks`；识别它才能让二次点击保持幂等（#107 D2）。
+ */
+const TASK_ID_PREFIX = /^[（(]#\d+[）)]\s*/;
+
 /** 会议纪要条目 */
 export interface MeetingMinutesItem {
   /** 纪要正文（Markdown 风格：含 "## 主题" / "## 结论" / "## 待办" 小节） */
@@ -420,8 +427,20 @@ export class MeetingSummaryService implements OnModuleInit {
     const rewrites: Array<[string, string]> = [];
 
     for (const line of todos) {
-      const title = line.replace(/^-\s*\[[ xX]\]\s*/, '').trim();
-      if (!title) continue;
+      // parseMinutes 统一产出 "- [ ] 标题"；这里再兜一层裸勾选行
+      const rawTitle = line.replace(/^-\s*\[[ xX]\]\s*/, '').trim();
+      if (!rawTitle) continue;
+
+      // 已回写过任务号（"- [x]（#101）标题"）→ 这条待办早就转过任务了：
+      // parseMinutes 会丢掉勾选态但保留标题原文，所以第二次点击时
+      // 标题里带着「（#101）」，不识别就会拿它再建一单（#107 D2）。
+      if (TASK_ID_PREFIX.test(rawTitle)) {
+        const bareTitle = rawTitle.replace(TASK_ID_PREFIX, '').trim();
+        if (bareTitle) skipped.push(bareTitle);
+        continue;
+      }
+
+      const title = rawTitle;
 
       // 同项目下已有同名任务 → 跳过，不重复建
       const existing = await this.prisma.task.findFirst({
@@ -446,7 +465,16 @@ export class MeetingSummaryService implements OnModuleInit {
     if (rewrites.length > 0) {
       let body = meeting.minutes ?? '';
       for (const [from, to] of rewrites) {
-        body = body.split(from).join(to);
+        if (body.includes(from)) {
+          body = body.split(from).join(to);
+          continue;
+        }
+        // parseMinutes 把原本就是 "- [x] 标题" 的行归一成 "- [ ] 标题"，
+        // 正文没被改动过时要按勾选态再试一次，否则回写静默丢失
+        const checked = from.replace(/^-\s*\[\s\]/, '- [x]');
+        if (checked !== from) {
+          body = body.split(checked).join(to);
+        }
       }
       await this.prisma.meeting.update({
         where: { id: meeting.id },
@@ -490,7 +518,7 @@ export class MeetingSummaryService implements OnModuleInit {
     if ((meeting.project.deleted ?? 0) !== 0) {
       throw BizException.notFound('会议不存在');
     }
-    // 组外的人看不到这个组��会议
+    // 组外的人看不到这个组的会议
     const member = await this.prisma.teamMember.findFirst({
       where: {
         teamId: meeting.project.teamId,
