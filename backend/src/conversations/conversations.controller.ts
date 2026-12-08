@@ -81,6 +81,28 @@ export class ConversationsController {
     return this.conversations.listUnread(user.userId);
   }
 
+  @Get('chat/candidates')
+  @ApiOperation({
+    summary:
+      '私信候选列表（Issue #68 C-1 /chat 左栏「同组成员」；按课题组分组，同一人可出现在多个组）',
+  })
+  chatCandidates(@CurrentUser() user: CurrentUserPayload) {
+    return this.conversations.listChatCandidates(user.userId);
+  }
+
+  @Get('refs/search')
+  @ApiOperation({
+    summary:
+      '引用目标检索（Issue #70 C-2；项目 / 成果 / 文献，只返回当前用户可见的）',
+  })
+  searchRefs(
+    @CurrentUser() user: CurrentUserPayload,
+    @Query('keyword') keyword?: string,
+    @Query('type') type?: string,
+  ) {
+    return this.conversations.searchMessageRefs(user.userId, keyword, type);
+  }
+
   @Post('private-with')
   @ApiOperation({
     summary:
@@ -119,7 +141,7 @@ export class ConversationsController {
   @Post(':id/messages')
   @ApiOperation({
     summary:
-      '发送消息（零埋点；消息不计入参与度；带 fileId 时为文件消息，线③ 收尾）',
+      '发送消息（零埋点；消息不计入参与度；带 fileId 时为文件消息，线③ 收尾；带 refs 时为引用消息，Issue #70）',
   })
   send(
     @CurrentUser() user: CurrentUserPayload,
@@ -131,6 +153,7 @@ export class ConversationsController {
       id,
       dto.content,
       dto.fileId,
+      dto.refs,
     );
   }
 

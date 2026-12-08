@@ -30,4 +30,16 @@ export class ListConversationsQueryDto {
   @IsOptional()
   @IsIn(CONVERSATION_TYPES, { message: 'type 取值非法' })
   type?: ConversationTypeValue;
+
+  /**
+   * 按课题组过滤（Issue #68 C-1 多课题组筛选）。
+   *
+   * 只对**锚定在项目 / 会议上的会话**（group / meeting）有意义——
+   * 私信与任务评论没有唯一课题组归属，传了也过滤不出东西。
+   */
+  @ApiPropertyOptional({
+    description: '按课题组过滤（仅 group / meeting 会话适用）',
+  })
+  @IsOptional()
+  teamId?: string;
 }

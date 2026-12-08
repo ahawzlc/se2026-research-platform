@@ -8,6 +8,8 @@ import { useUserStore } from '@/store/user'
 import { useTeamStore } from '@/store/team'
 import { DOMAIN_CONFIGS, DOMAIN_LIST, resolveActiveMenu } from './nav-config'
 import type { AppDomain } from '@/router'
+import { useRealtime } from '@/composables/useRealtime'
+import { RT_EVENT } from '@/utils/realtime'
 
 const route = useRoute()
 const router = useRouter()
@@ -31,6 +33,7 @@ onMounted(() => {
   }
   void teamStore.loadTeams()
   // 顶栏角标（Issue #60 U-1）：通知 / 好友申请 / 消息未读 30s 轮询
+  // 卡 W-2：WS 连上后角标实时刷新，轮询降级为断线兜底
   void pollBadges()
   pollTimer = setInterval(() => {
     void pollBadges()
@@ -93,6 +96,42 @@ async function loadRecent(): Promise<void> {
   }
 }
 
+// ---------------------------------------------------------------- 实时通道（卡 W-2）
+
+/**
+ * 通知到达：铃铛未读数 +1，并把新通知塞进最近列表顶部。
+ *
+ * 走的是线① W-1 的 `notification:new` 事件——通知推给个人房间，
+ * 这里不需要额外订阅会话房间。
+ */
+useRealtime(RT_EVENT.NOTIFICATION_NEW, () => {
+  unreadCount.value += 1
+  void loadRecent()
+})
+
+/**
+ * 消息到达：顶栏消息角标 +1。
+ *
+ * 自己的消息不计未读（后端在 payload 里带 unreadIncrement）。
+ */
+useRealtime(RT_EVENT.MESSAGE_NEW, (payload) => {
+  const data = payload as { unreadIncrement?: number } | null
+  const increment = data?.unreadIncrement ?? 0
+  if (increment > 0) {
+    messageUnreadCount.value += increment
+  }
+})
+
+/**
+ * 会话已读：别的标签页 / 入口读了会话，顶栏角标同步归零。
+ *
+ * 直接按会话 id 扣减——不知道之前有多少，只能按「该会话的未读数归零」处理，
+ * 这里改为重新拉一次未读汇总（一次轻量请求，比维护增量状态可靠）。
+ */
+useRealtime(RT_EVENT.CONVERSATION_READ, () => {
+  void pollMessageUnread()
+})
+
 function refTarget(item: NotificationItem): string {
   // 已知来源跳对应页面；community_post 跳社区帖，friendship 跳好友页
   if (item.refType === 'community_post') {
@@ -101,7 +140,8 @@ function refTarget(item: NotificationItem): string {
     return `/community/${item.refId}${tab}`
   }
   if (item.refType === 'meeting') return `/meetings?meetingId=${encodeURIComponent(item.refId)}`
-  if (item.refType === 'conversation') return '/messages'
+  // 会话类通知 → 私信页（Issue #68 C-1 私信已独立成 /chat）
+  if (item.refType === 'conversation') return '/chat'
   // 好友通知 → 好友页（线③ 卡 E-3）
   // 「申请」类落到「收到的申请」页签，「通过」类落到「好友」页签
   if (item.refType === 'friendship') {
@@ -227,14 +267,14 @@ const settingsVisible = ref(false)
         <div class="app-header-right">
           <span class="app-header-title">{{ pageTitle }}</span>
 
-          <!-- 消息未读角标：线③ C-1 私信独立页(/chat)落地后改为指向 /chat -->
+          <!-- 消息未读角标：私信独立成 /chat（Issue #68 C-1）后指向 /chat -->
           <el-badge
             :value="messageUnreadCount"
             :hidden="messageUnreadCount === 0"
             :max="99"
             class="bell-badge"
           >
-            <span class="bell-icon" title="协作消息" @click="router.push('/messages')">💬</span>
+            <span class="bell-icon" title="私信聊天" @click="router.push('/chat')">💬</span>
           </el-badge>
 
           <!-- 好友入口从侧边栏移到顶栏（Issue #60）：角标为待处理申请数 -->

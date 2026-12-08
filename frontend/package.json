@@ -23,6 +23,7 @@
     "echarts": "^6.1.0",
     "element-plus": "^2.14.7",
     "pinia": "^4.0.3",
+    "socket.io-client": "^4.8.4",
     "vue": "^3.5.44",
     "vue-router": "^5.4.0",
     "vuedraggable": "^4.1.0"

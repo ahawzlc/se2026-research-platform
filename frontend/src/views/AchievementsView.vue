@@ -358,6 +358,10 @@ function rowClassName({ row }: { row: AchievementItem }): string {
 onMounted(async () => {
   await loadProjects()
   // 沟通引用深链（卡 A-4）：/achievements?id=<成果 id> 自动弹出对应详情并高亮该行
+  //
+  // ⚠️ 这里保留的是 **#104（卡 A-4）的实现**（带行高亮 + id 用后即清），
+  //    不是本分支 #70 的初版。两者功能相同、实现不同，
+  //    二轮复验已裁定「谁后合谁解，保留 #104 版」——本分支后合，故取 #104 版。
   const deepLinkId = typeof route.query.id === 'string' ? route.query.id : ''
   if (deepLinkId) {
     highlightId.value = deepLinkId

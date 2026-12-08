@@ -10,7 +10,13 @@ import {
 } from '@nestjs/common';
 import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
 import { MeetingsService } from './meetings.service';
-import { CreateMeetingDto, UpdateMeetingDto } from './dto/meeting.dto';
+import { MeetingSummaryService } from './meeting-summary.service';
+import {
+  CreateMeetingDto,
+  SaveMinutesDto,
+  UpdateMeetingDto,
+  UploadMeetingMaterialDto,
+} from './dto/meeting.dto';
 import { ListMeetingsQueryDto } from './dto/meeting-query.dto';
 import { CurrentUser } from '../common/decorators/current-user.decorator';
 import type { CurrentUserPayload } from '../common/decorators/current-user.decorator';
@@ -19,7 +25,10 @@ import type { CurrentUserPayload } from '../common/decorators/current-user.decor
 @ApiBearerAuth('bearer')
 @Controller('meetings')
 export class MeetingsController {
-  constructor(private readonly meetings: MeetingsService) {}
+  constructor(
+    private readonly meetings: MeetingsService,
+    private readonly summary: MeetingSummaryService,
+  ) {}
 
   @Post()
   @ApiOperation({
@@ -67,5 +76,58 @@ export class MeetingsController {
   @ApiOperation({ summary: '删除会议（逻辑删除；不撤销历史埋点）' })
   remove(@CurrentUser() user: CurrentUserPayload, @Param('id') id: string) {
     return this.meetings.remove(user.userId, id);
+  }
+
+  // ---------------------------------------------------------------- 纪要（卡 M-1+，线③）
+
+  @Get(':id/minutes')
+  @ApiOperation({
+    summary: '会议纪要（结构化：主题 / 结论 / 待办；含 AI 是否可用）',
+  })
+  minutes(@CurrentUser() user: CurrentUserPayload, @Param('id') id: string) {
+    return this.summary.get(user.userId, id);
+  }
+
+  @Put(':id/minutes')
+  @ApiOperation({ summary: '人工填写 / 编辑会议纪要' })
+  saveMinutes(
+    @CurrentUser() user: CurrentUserPayload,
+    @Param('id') id: string,
+    @Body() dto: SaveMinutesDto,
+  ) {
+    return this.summary.saveManual(user.userId, id, dto.minutes);
+  }
+
+  @Post(':id/minutes/summarize')
+  @ApiOperation({
+    summary:
+      'AI 自动总结会议纪要（DeepSeek；失败时写 summary_error，不抛 500）',
+  })
+  summarize(@CurrentUser() user: CurrentUserPayload, @Param('id') id: string) {
+    return this.summary.summarize(user.userId, id);
+  }
+
+  @Post(':id/minutes/upload')
+  @ApiOperation({
+    summary:
+      '上传会议材料（文档 / 音频）并总结；音频的 ASR 接口暂留（已存文件，不假装能转写）',
+  })
+  uploadMaterial(
+    @CurrentUser() user: CurrentUserPayload,
+    @Param('id') id: string,
+    @Body() dto: UploadMeetingMaterialDto,
+  ) {
+    return this.summary.uploadMaterial(user.userId, id, dto.fileId);
+  }
+
+  @Post(':id/minutes/todos-to-tasks')
+  @ApiOperation({
+    summary: '一键把纪要里的待办转成看板任务（同名任务跳过，不重复建）',
+  })
+  todosToTasks(
+    @CurrentUser() user: CurrentUserPayload,
+    @Param('id') id: string,
+  ) {
+    return this.summary.todosToTasks(user.userId, id);
   }
 }
