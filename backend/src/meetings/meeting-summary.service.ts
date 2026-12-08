@@ -1,4 +1,4 @@
-﻿import { Injectable, Logger } from '@nestjs/common';
+import { Injectable, Logger, OnModuleInit } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { extname } from 'node:path';
 import { readFile } from 'node:fs/promises';
@@ -12,6 +12,7 @@ import {
   AUDIO_EXT,
   MINUTES_SOURCE,
   SUMMARY_CONTEXT_MAX_CHARS,
+  SUMMARY_PENDING_STALE_MS,
   SUMMARY_STATUS,
 } from '../ai/ai.constants';
 import type { MinutesSource, SummaryStatus } from '../ai/ai.constants';
@@ -60,7 +61,7 @@ export interface MeetingMinutesDetail extends MeetingMinutesItem {
  * 本 PR **零自带迁移**——列与索引都已随 #90 上生产。
  */
 @Injectable()
-export class MeetingSummaryService {
+export class MeetingSummaryService implements OnModuleInit {
   constructor(
     private readonly prisma: PrismaService,
     private readonly ai: AiService,
@@ -68,6 +69,47 @@ export class MeetingSummaryService {
     private readonly realtime: RealtimeService,
     private readonly tasks: TasksService,
   ) {}
+
+  /**
+   * 启动时清理「上一世遗留的 pending」（S3 兜底之二）。
+   *
+   * 场景：AI 生成期间进程被杀掉（部署重启 / 容器重建），
+   * `catch` 不会执行 → `minutes_status` 永远留在 pending →
+   * 该会议的纪要重新生成**永远 409**「正在生成中」，只能人工改库恢复。
+   * 本仓库每天多次 CI 部署，这不是假想场景。
+   *
+   * 做法：进程一启动就把**所有** pending 置为 failed，并写明「服务重启中断」。
+   *
+   * 为什么敢「一启动就全清」：生产是**单实例** Docker Compose
+   * （`deploy/docker-compose.prod.yml` 里 `container_name: se2026-backend`，没有 scale），
+   * 所以启动时不可能有别的实例正在生成——清掉的一定是上一世的残留。
+   *
+   * ⚠️ 若将来改成多实例部署，这一步要改成「只清超过
+   *    `SUMMARY_PENDING_STALE_MS` 的」，否则会把别的实例正在跑的生成误杀。
+   *    那时 `clearStalePending`（按时间判陈旧）就是第二道防线。
+   */
+  async onModuleInit(): Promise<void> {
+    try {
+      const reset = await this.prisma.meeting.updateMany({
+        where: { minutesStatus: SUMMARY_STATUS.PENDING },
+        data: {
+          minutesStatus: SUMMARY_STATUS.FAILED,
+          minutesError: 'AI 总结被中断（服务重启），请重新生成',
+        },
+      });
+      if (reset.count > 0) {
+        new Logger(MeetingSummaryService.name).warn(
+          `启动时重置了 ${reset.count} 条卡在 pending 的会议纪要（服务重启中断）`,
+        );
+      }
+    } catch (error) {
+      // 启动期 DB 还没连上等情况不能把整个服务拖挂——
+      // 就算漏了重置，clearStalePending 也会兜住（用户重新生成时才发现并放行）。
+      new Logger(MeetingSummaryService.name).error(
+        `启动时重置 pending 纪要失败：${(error as Error).message}`,
+      );
+    }
+  }
 
   /** 读取会议纪要（无纪要时返回空结构，不报错） */
   async get(
@@ -163,6 +205,10 @@ export class MeetingSummaryService {
     //   ② 各阻塞一个 HTTP 请求至多 60s；
     //   ③ 后写覆盖先写——**旧总结覆盖新总结**（用户看到的是上一次的结果）。
     // 条件更新把这三件事一次挡住：DB 层面互斥，不依赖进程内状态（多实例也安全）。
+    //
+    // ⚠️ **但守卫有 stale 边界**（S3）：AI 生成期间进程被杀（部署重启 / 容器重建），
+    //    `catch` 不会执行 → `minutes_status` 永远留在 pending → 重新生成**永远 409**。
+    //    所以抢不到锁时先判一下 pending 是不是「早就死了」，是就把陈旧状态清掉再放行。
     const claimed = await this.prisma.meeting.updateMany({
       where: {
         id: meeting.id,
@@ -179,7 +225,28 @@ export class MeetingSummaryService {
       },
     });
     if (claimed.count === 0) {
-      throw BizException.conflict('会议纪要正在生成中，请稍候再试');
+      // 抢不到锁：可能是「真的有人在生成」，也可能是「上次生成被部署重启打断」留下的陈旧状态。
+      // 后者不能让会议卡死，所以先尝试清一次 stale pending，清得掉就重新抢锁。
+      if (await this.clearStalePending(meeting.id)) {
+        const retried = await this.prisma.meeting.updateMany({
+          where: {
+            id: meeting.id,
+            NOT: { minutesStatus: SUMMARY_STATUS.PENDING },
+          },
+          data: {
+            minutesStatus: SUMMARY_STATUS.PENDING,
+            minutesError: '',
+            minutesUpdatedBy: BigInt(userId),
+            minutesUpdatedAt: new Date(),
+            ...(source ? { minutesSource: source } : {}),
+          },
+        });
+        if (retried.count === 0) {
+          throw BizException.conflict('会议纪要正在生成中，请稍候再试');
+        }
+      } else {
+        throw BizException.conflict('会议纪要正在生成中，请稍候再试');
+      }
     }
     void this.emitSummaryReady(meeting.id);
 
@@ -508,6 +575,38 @@ export class MeetingSummaryService {
         minutesError: message.slice(0, 500),
       },
     });
+  }
+
+  /**
+   * 清理「陈旧的 pending」——S3 的兜底之一。
+   *
+   * 什么叫陈旧：`minutes_status = pending` 且**最后更新时间已超过
+   * `SUMMARY_PENDING_STALE_MS`**（90s = AI 超时 60s + 缓冲 30s）。
+   *
+   * 为什么需要（S1 的边界）：AI 生成期间进程被杀（部署重启 / 容器重建 / OOM），
+   * `catch` 不会执行，状态永远留在 pending → 该会议重新生成**永远 409**，
+   * 只能人工改库。这种会议会「卡死」，用户只能看着「正在生成中」干等。
+   *
+   * 做法：把陈旧的 pending 改成 failed，并写明「服务重启中断」，
+   * 这样用户看得懂为什么失败，也能重新点一次。
+   *
+   * @returns true = 确实清掉了一行陈旧 pending（调用方可重试抢锁）
+   */
+  private async clearStalePending(meetingId: bigint): Promise<boolean> {
+    const staleBefore = new Date(Date.now() - SUMMARY_PENDING_STALE_MS);
+    const cleared = await this.prisma.meeting.updateMany({
+      where: {
+        id: meetingId,
+        minutesStatus: SUMMARY_STATUS.PENDING,
+        // 用最后更新时间判陈旧：pending 是什么时候被抢到的
+        minutesUpdatedAt: { lt: staleBefore },
+      },
+      data: {
+        minutesStatus: SUMMARY_STATUS.FAILED,
+        minutesError: 'AI 总结被中断（服务重启或超时），请重新生成',
+      },
+    });
+    return cleared.count > 0;
   }
 
   /**

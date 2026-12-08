@@ -63,7 +63,6 @@ const loading = ref(false)
 const approvalFilter = ref<AchievementApprovalStatus | ''>('')
 /** 深链定位的成果行高亮（卡 A-4：/achievements?id=<成果 id>） */
 const highlightId = ref('')
-const route = useRoute()
 
 /** 参与人选择器的数据源：当前项目所属课题组的成员（与任务负责人同源） */
 const teamMembers = ref<TeamMemberItem[]>([])

@@ -113,3 +113,19 @@ export const SUMMARY_CONTEXT_MAX_CHARS = 24_000;
 
 /** 单个会议纪要最多转多少条待办（防模型吐出一长串） */
 export const SUMMARY_MAX_TODOS = 50;
+
+/**
+ * 「生成中」状态的最长有效期（毫秒）——超过就视为 stale（卡 S3）。
+ *
+ * 背景：S1 给 `summarize` 加了并发守卫（条件更新抢 pending，抢不到 → 409）。
+ * 但守卫留下了��个边界——**AI 生成期间进程被杀掉**（部署重启、容器重建、
+ * OOM），`catch` 不会执行，`minutes_status` 就**永远留在 pending**，
+ * 该会议的纪要重新生成会**永远 409**「正在生成中」，只能人工改库恢复。
+ *
+ * 这个常量是那道兜底的判据：pending 超过这么久 → 认定生成已死 → 放行重试。
+ *
+ * 取值 = AI 超时（60s）+ 缓冲（30s）。
+ * 缓冲要给够：请求刚发出时 AI 可能正跑满 60s，
+ * 加上「标记 pending → 真正发起 fetch」的间隙，60s 整会误杀正常的生成。
+ */
+export const SUMMARY_PENDING_STALE_MS = 90_000;

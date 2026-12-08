@@ -99,18 +99,50 @@ function createService() {
           state.meeting = { ...state.meeting, ...data };
           return Promise.resolve(state.meeting);
         }),
-      /** 条件更新：模拟「目标是 pending 就抢不到」的语义 */
+      /**
+       * 条件更新：按 `where` 真的判一遍 state。
+       *
+       * 要判的条件不止一种（S1 的 NOT pending、S3 的 pending + 时间早于阈值），
+       * 所以写成小求值器而不是写死某一种——写死的话，
+       * 测「陈旧 pending 被清掉」时会假绿。
+       */
       updateMany: jest
         .fn<Promise<{ count: number }>, [unknown]>()
         .mockImplementation((args: unknown) => {
           const data = (args as { data?: Partial<MeetingRow> }).data ?? {};
-          const where = (
-            args as { where?: { NOT?: { minutesStatus?: string } } }
-          ).where;
-          const target = where?.NOT?.minutesStatus;
-          if (target !== undefined && state.meeting.minutesStatus === target) {
+          const where =
+            (args as { where?: Record<string, unknown> }).where ?? {};
+          const row = state.meeting;
+
+          if (where.id !== undefined && row.id !== where.id) {
             return Promise.resolve({ count: 0 });
           }
+          // NOT: { minutesStatus: X } → 当前值不能等于 X
+          const not = where.NOT as { minutesStatus?: string } | undefined;
+          if (not?.minutesStatus !== undefined) {
+            if (row.minutesStatus === not.minutesStatus) {
+              return Promise.resolve({ count: 0 });
+            }
+          }
+          // minutesStatus: 'pending' → 当前值必须等于 pending
+          if (
+            typeof where.minutesStatus === 'string' &&
+            row.minutesStatus !== where.minutesStatus
+          ) {
+            return Promise.resolve({ count: 0 });
+          }
+          // minutesUpdatedAt: { lt: Date } → 最后更新时间必须早于该时刻
+          const updatedAt = where.minutesUpdatedAt as { lt?: Date } | undefined;
+          if (updatedAt?.lt) {
+            // Prisma 语义：null 不满足 lt（SQL 里 NULL 比较结果是 UNKNOWN）
+            if (row.minutesUpdatedAt === null) {
+              return Promise.resolve({ count: 0 });
+            }
+            if (!(row.minutesUpdatedAt.getTime() < updatedAt.lt.getTime())) {
+              return Promise.resolve({ count: 0 });
+            }
+          }
+
           state.meeting = { ...state.meeting, ...data };
           return Promise.resolve({ count: 1 });
         }),
@@ -219,7 +251,11 @@ describe('MeetingSummaryService.uploadMaterial 文件归属（B1）', () => {
 describe('MeetingSummaryService.summarize 并发守卫（S1）', () => {
   it('已有一次生成在进行中 → 409', async () => {
     const { service, prisma, ai, state } = createService();
-    state.meeting = buildMeeting({ minutesStatus: SUMMARY_STATUS.PENDING });
+    // 刚刚才标上 pending（真实场景：标记 pending 时一定会同时写 minutesUpdatedAt）
+    state.meeting = buildMeeting({
+      minutesStatus: SUMMARY_STATUS.PENDING,
+      minutesUpdatedAt: new Date(),
+    });
     prisma.teamMember.findFirst.mockResolvedValue({ id: 1n });
 
     await expectBizError(
@@ -267,5 +303,71 @@ describe('MeetingSummaryService.summarize 错误脱敏（B2）', () => {
     // 关键：上游响应体一个字都不能漏进用户可见字段
     expect(result.minutesError).not.toContain('sk-SECRET');
     expect(result.minutesError).not.toContain('Incorrect API key');
+  });
+});
+
+describe('MeetingSummaryService 陈旧 pending 兜底（S3）', () => {
+  /**
+   * S1 的互斥留下了个边界：AI 生成期间进程被杀（部署重启 / 容器重建），
+   * catch 不会执行 → minutes_status 永远留在 pending →
+   * 重新生成**永远 409**，会议卡死，只能人工改库。
+   */
+
+  it('pending 已超时（陈旧）→ 清掉后放行重新生成', async () => {
+    const { service, prisma, ai, state } = createService();
+    // 状态是 pending，但最后更新时间是 10 分钟前 → 早于 90s 阈值
+    state.meeting = buildMeeting({
+      minutesStatus: SUMMARY_STATUS.PENDING,
+      minutesUpdatedAt: new Date(Date.now() - 10 * 60 * 1000),
+    });
+    prisma.teamMember.findFirst.mockResolvedValue({ id: 1n });
+    ai.summarizeMeeting.mockResolvedValue({
+      topic: '主题',
+      conclusion: '结论',
+      todos: ['- [ ] 干一件事'],
+    });
+
+    const result = await service.summarize('99', '5');
+
+    // 关键：不该被 409 挡住，而是真的重新生成了
+    expect(ai.summarizeMeeting).toHaveBeenCalled();
+    expect(result.minutesStatus).toBe(SUMMARY_STATUS.READY);
+  });
+
+  it('pending 还没超时（真的在生成）→ 仍然 409，不打断别人', async () => {
+    const { service, prisma, ai, state } = createService();
+    // 刚刚才标上 pending → 是真的有人在生成
+    state.meeting = buildMeeting({
+      minutesStatus: SUMMARY_STATUS.PENDING,
+      minutesUpdatedAt: new Date(),
+    });
+    prisma.teamMember.findFirst.mockResolvedValue({ id: 1n });
+
+    await expectBizError(
+      service.summarize('99', '5'),
+      409,
+      '会议纪要正在生成中，请稍候再试',
+    );
+    expect(ai.summarizeMeeting).not.toHaveBeenCalled();
+  });
+
+  it('启动时重置 pending → 不留卡死的会议', async () => {
+    const { service, prisma, state } = createService();
+    state.meeting = buildMeeting({ minutesStatus: SUMMARY_STATUS.PENDING });
+
+    await service.onModuleInit();
+
+    // 关键：pending 被清成 failed，并写明是重启中断
+    expect(state.meeting.minutesStatus).toBe(SUMMARY_STATUS.FAILED);
+    expect(state.meeting.minutesError).toContain('服务重启');
+    expect(prisma.meeting.updateMany).toHaveBeenCalled();
+  });
+
+  it('启动时重置失败不能把服务拖挂（DB 还没连上等情况）', async () => {
+    const { service, prisma } = createService();
+    prisma.meeting.updateMany.mockRejectedValue(new Error('连接失败'));
+
+    // 关键：不能抛出去
+    await expect(service.onModuleInit()).resolves.toBeUndefined();
   });
 });
