@@ -7,7 +7,8 @@ const utcTime = (value: string) => Date.parse(`${value}T00:00:00.000Z`)
 
 describe('甘特图真实 ECharts 时区刻度', () => {
   it('东八区跨年刻度与里程碑柱端点按 UTC 日期完全对齐', () => {
-    expect(process.env.TZ).toBe('Asia/Shanghai')
+    const previousTimezone = process.env.TZ
+    process.env.TZ = 'Asia/Shanghai'
 
     const start = utcTime('2026-12-20')
     const end = utcTime('2027-01-05')
@@ -52,6 +53,8 @@ describe('甘特图真实 ECharts 时区刻度', () => {
     } finally {
       chart.dispose()
       vi.restoreAllMocks()
+      if (previousTimezone === undefined) delete process.env.TZ
+      else process.env.TZ = previousTimezone
       Object.defineProperty(HTMLCanvasElement.prototype, 'getContext', {
         configurable: true,
         writable: true,
