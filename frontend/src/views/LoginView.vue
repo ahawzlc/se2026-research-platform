@@ -120,29 +120,33 @@ async function handleSubmit(): Promise<void> {
   display: flex;
   align-items: center;
   justify-content: center;
-  background: #f5f7fa;
+  padding: 24px;
+  background:
+    radial-gradient(ellipse at 15% 15%, rgb(37 99 235 / 11%), transparent 32%),
+    radial-gradient(ellipse at 85% 85%, rgb(14 165 233 / 9%), transparent 30%), var(--app-bg);
 }
 
 .login-panel {
-  width: 400px;
-  padding: 32px;
-  background: #ffffff;
+  width: min(420px, 100%);
+  padding: 36px;
+  background: var(--app-surface);
   border: 1px solid var(--app-border);
-  border-radius: 12px;
+  border-radius: 18px;
+  box-shadow: 0 20px 55px rgb(30 64 175 / 10%);
 }
 
 .login-title {
   margin: 0 0 8px;
-  font-size: 18px;
-  font-weight: 500;
-  color: #303133;
+  font-size: 21px;
+  font-weight: 700;
+  color: var(--app-text);
   line-height: 1.5;
 }
 
 .login-subtitle {
   margin: 0 0 24px;
   font-size: 13px;
-  color: #909399;
+  color: var(--app-text-muted);
 }
 
 .login-submit {
@@ -152,7 +156,13 @@ async function handleSubmit(): Promise<void> {
 .login-switch {
   margin-top: 16px;
   font-size: 13px;
-  color: #909399;
+  color: var(--app-text-muted);
   text-align: center;
+}
+
+@media (max-width: 480px) {
+  .login-panel {
+    padding: 28px 22px;
+  }
 }
 </style>

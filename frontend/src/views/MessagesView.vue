@@ -12,11 +12,14 @@ import MessageRefPicker from '@/components/MessageRefPicker.vue'
 import type { SelectedRef } from '@/components/MessageRefPicker.vue'
 
 /** 会话类型中文名与标签配色（comment 为 B-3 任务评论复用的锚定会话，零未读） */
-const TYPE_META: Record<ConversationType, { label: string; tag: 'info' | 'success' | 'warning' | 'danger' }> = {
-    comment: { label: '任务评论', tag: 'info' },
-    group: { label: '项目讨论区', tag: 'success' },
-    private: { label: '私信', tag: 'warning' },
-    meeting: { label: '会议讨论区', tag: 'danger' }
+const TYPE_META: Record<
+  ConversationType,
+  { label: string; tag: 'info' | 'success' | 'warning' | 'danger' }
+> = {
+  comment: { label: '任务评论', tag: 'info' },
+  group: { label: '项目讨论区', tag: 'success' },
+  private: { label: '私信', tag: 'warning' },
+  meeting: { label: '会议讨论区', tag: 'danger' }
 }
 
 /** 未读轮询间隔：SRS 口径 30 秒（docs/01 已废弃旧 3–5 秒） */
@@ -56,9 +59,7 @@ const teamFilter = ref('')
 /** 我加入的课题组（顶栏切换器同源） */
 const teamStore = useTeamStore()
 
-const activeConversation = computed(() =>
-  conversations.value.find((c) => c.id === activeId.value)
-)
+const activeConversation = computed(() => conversations.value.find((c) => c.id === activeId.value))
 
 /** 按类型 Tab + 课题组筛选后的会话 */
 const visibleConversations = computed(() => {
@@ -312,9 +313,7 @@ function openGroupDialog(): void {
   groupProjectId.value = ''
   groupVisible.value = true
   if (projects.value.length === 0) {
-    void projectsApi
-      .fetchProjects({ page: 1, size: 100 })
-      .then((r) => (projects.value = r.list))
+    void projectsApi.fetchProjects({ page: 1, size: 100 }).then((r) => (projects.value = r.list))
   }
 }
 
@@ -397,11 +396,7 @@ onBeforeUnmount(() => {
       <!-- 类型 Tab + 课题组筛选（Issue #68 C-1） -->
       <div class="conv-filters">
         <el-radio-group v-model="activeScope" size="small">
-          <el-radio-button
-            v-for="(meta, key) in SCOPE_META"
-            :key="key"
-            :value="key"
-          >
+          <el-radio-button v-for="(meta, key) in SCOPE_META" :key="key" :value="key">
             {{ meta.label }}
           </el-radio-button>
         </el-radio-group>
@@ -437,10 +432,16 @@ onBeforeUnmount(() => {
           @click="openConversation(conv)"
         >
           <div class="conv-line">
-            <el-tag size="small" :type="TYPE_META[conv.type as ConversationType].tag" effect="plain">
+            <el-tag
+              size="small"
+              :type="TYPE_META[conv.type as ConversationType].tag"
+              effect="plain"
+            >
               {{ TYPE_META[conv.type as ConversationType].label }}
             </el-tag>
-            <span class="conv-name">{{ conv.title || TYPE_META[conv.type as ConversationType].label }}</span>
+            <span class="conv-name">
+              {{ conv.title || TYPE_META[conv.type as ConversationType].label }}
+            </span>
             <!-- 课题组标签（Issue #68 C-1）：同一会话在不同人视角下所属组可能不同 -->
             <el-tag v-if="conv.teamName" size="small" type="info" effect="plain">
               {{ conv.teamName }}
@@ -460,14 +461,27 @@ onBeforeUnmount(() => {
     </el-card>
 
     <!-- 右栏：消息区 -->
-    <el-card shadow="never" class="chat-card" :body-style="{ padding: 0, display: 'flex', flexDirection: 'column', height: '100%' }">
+    <el-card
+      shadow="never"
+      class="chat-card"
+      :body-style="{ padding: 0, display: 'flex', flexDirection: 'column', height: '100%' }"
+    >
       <template #header>
         <div class="chat-header">
           <template v-if="activeConversation">
-            <el-tag size="small" :type="TYPE_META[activeConversation.type as ConversationType].tag" effect="plain">
+            <el-tag
+              size="small"
+              :type="TYPE_META[activeConversation.type as ConversationType].tag"
+              effect="plain"
+            >
               {{ TYPE_META[activeConversation.type as ConversationType].label }}
             </el-tag>
-            <span class="chat-name">{{ activeConversation.title || TYPE_META[activeConversation.type as ConversationType].label }}</span>
+            <span class="chat-name">
+              {{
+                activeConversation.title ||
+                TYPE_META[activeConversation.type as ConversationType].label
+              }}
+            </span>
           </template>
           <span v-else class="chat-name muted">选择左侧会话开始</span>
           <span class="chat-hint">消息不计入参与度统计</span>
@@ -573,7 +587,12 @@ onBeforeUnmount(() => {
       <p class="dialog-hint">一个项目一个讨论区，组内成员都可见；重复进入会复用已有讨论区</p>
       <template #footer>
         <el-button @click="groupVisible = false">取消</el-button>
-        <el-button type="primary" :disabled="!groupProjectId" :loading="groupLoading" @click="handleGroupCreate">
+        <el-button
+          type="primary"
+          :disabled="!groupProjectId"
+          :loading="groupLoading"
+          @click="handleGroupCreate"
+        >
           进入讨论区
         </el-button>
       </template>
@@ -603,18 +622,29 @@ onBeforeUnmount(() => {
 
 .conv-header {
   display: flex;
-  align-items: center;
-  justify-content: space-between;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 10px;
 }
 
 .conv-title {
+  min-width: 0;
   font-size: 14px;
   font-weight: 500;
+  line-height: 1.4;
 }
 
 .conv-actions {
-  display: flex;
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 6px;
+}
+
+.conv-actions :deep(.el-button) {
+  min-width: 0;
+  margin-left: 0;
+  padding-right: 6px;
+  padding-left: 6px;
 }
 
 /* 类型 Tab + 课题组筛选（Issue #68 C-1） */

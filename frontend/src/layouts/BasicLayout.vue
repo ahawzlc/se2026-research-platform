@@ -174,9 +174,7 @@ function goFriendRequests(): void {
 
 // ---------------------------------------------------------------- 双大类导航
 /** 当前大类：路由自带 domain 时跟随；通用个人页（通知/主页）保持上一次选择 */
-const activeDomain = ref<AppDomain>(
-  (route.meta.domain as AppDomain | undefined) ?? 'workspace'
-)
+const activeDomain = ref<AppDomain>((route.meta.domain as AppDomain | undefined) ?? 'workspace')
 
 watch(
   () => route.meta.domain,
@@ -252,7 +250,10 @@ const settingsVisible = ref(false)
             :model-value="teamStore.currentTeamId || 'all'"
             class="team-switcher"
             size="small"
-            @change="(v: string | number | boolean | undefined) => handleTeamChange(v === 'all' ? '' : String(v ?? ''))"
+            @change="
+              (v: string | number | boolean | undefined) =>
+                handleTeamChange(v === 'all' ? '' : String(v ?? ''))
+            "
           >
             <el-option label="全部课题组" value="all" />
             <el-option
@@ -344,12 +345,13 @@ const settingsVisible = ref(false)
 <style scoped>
 .app-layout {
   height: 100%;
+  min-width: 320px;
 }
 
 .app-aside {
   display: flex;
   flex-direction: column;
-  background: #ffffff;
+  background: var(--app-surface);
   border-right: 1px solid var(--app-border);
 }
 
@@ -359,13 +361,47 @@ const settingsVisible = ref(false)
   align-items: center;
   padding: 0 20px;
   font-size: 15px;
-  color: #303133;
+  font-weight: 700;
+  letter-spacing: 0.01em;
+  color: var(--app-text);
   border-bottom: 1px solid var(--app-border);
 }
 
 .app-menu {
   flex: 1;
   border-right: none;
+  background: transparent;
+}
+
+.app-menu :deep(.el-menu-item-group__title) {
+  padding: 18px 18px 7px;
+  color: var(--app-text-subtle);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+}
+
+.app-menu :deep(.el-menu-item) {
+  width: calc(100% - 20px);
+  height: 42px;
+  margin: 2px 10px;
+  padding: 0 12px !important;
+  border-radius: var(--app-radius-sm);
+  color: var(--app-text-secondary);
+  transition:
+    color 0.16s ease,
+    background-color 0.16s ease;
+}
+
+.app-menu :deep(.el-menu-item:hover) {
+  color: var(--app-primary);
+  background: var(--app-surface-soft);
+}
+
+.app-menu :deep(.el-menu-item.is-active) {
+  color: var(--app-primary);
+  background: var(--app-primary-soft);
+  font-weight: 600;
 }
 
 .app-header {
@@ -373,7 +409,8 @@ const settingsVisible = ref(false)
   align-items: center;
   justify-content: space-between;
   height: var(--app-header-height);
-  background: #ffffff;
+  padding: 0 20px;
+  background: var(--app-surface);
   border-bottom: 1px solid var(--app-border);
 }
 
@@ -383,31 +420,72 @@ const settingsVisible = ref(false)
   gap: 12px;
 }
 
+.app-header :deep(.el-radio-group) {
+  display: inline-flex;
+  gap: 2px;
+  padding: 3px;
+  border-radius: var(--app-radius-md);
+  background: var(--app-surface-soft);
+}
+
+.app-header :deep(.el-radio-button__inner) {
+  padding: 7px 12px;
+  border: 0 !important;
+  border-radius: var(--app-radius-sm) !important;
+  background: transparent;
+  box-shadow: none !important;
+  color: var(--app-text-muted);
+  font-size: 12px;
+  transition:
+    color 0.16s ease,
+    background-color 0.16s ease,
+    box-shadow 0.16s ease;
+}
+
+.app-header :deep(.el-radio-button__original-radio:checked + .el-radio-button__inner) {
+  background: var(--app-surface);
+  box-shadow: 0 1px 3px rgb(15 23 42 / 12%) !important;
+  color: var(--app-primary);
+  font-weight: 600;
+}
+
 .team-switcher {
   width: 220px;
 }
 
 .app-header-title {
   font-size: 15px;
-  color: #303133;
+  color: var(--app-text);
+  font-weight: 600;
 }
 
 .app-user {
   cursor: pointer;
-  color: #606266;
+  color: var(--app-text-secondary);
   outline: none;
 }
 
 .app-header-right {
   display: flex;
   align-items: center;
-  gap: 18px;
+  gap: 16px;
 }
 
 .bell-icon {
+  display: inline-flex;
+  width: 34px;
+  height: 34px;
+  align-items: center;
+  justify-content: center;
   cursor: pointer;
   font-size: 16px;
   line-height: 1;
+  border-radius: var(--app-radius-pill);
+  transition: background-color 0.16s ease;
+}
+
+.bell-icon:hover {
+  background: var(--app-surface-soft);
 }
 
 .bell-panel-head {
@@ -416,13 +494,13 @@ const settingsVisible = ref(false)
   align-items: center;
   margin-bottom: 4px;
   font-weight: 600;
-  color: #303133;
+  color: var(--app-text);
 }
 
 .bell-empty {
   padding: 12px 0;
   text-align: center;
-  color: #909399;
+  color: var(--app-text-muted);
   font-size: 13px;
 }
 
@@ -433,7 +511,7 @@ const settingsVisible = ref(false)
 }
 
 .bell-item:hover {
-  background: #f5f7fa;
+  background: var(--app-surface-soft);
 }
 
 .is-unread .bell-item-title {
@@ -443,12 +521,46 @@ const settingsVisible = ref(false)
 .bell-item-time {
   margin-top: 2px;
   font-size: 12px;
-  color: #909399;
+  color: var(--app-text-subtle);
 }
 
 .app-main {
-  padding: 16px;
+  min-width: 0;
+  padding: 24px;
+  background: var(--app-bg);
   overflow-y: auto;
+}
+
+@media (max-width: 900px) {
+  .app-aside {
+    width: 190px !important;
+  }
+
+  .app-main {
+    padding: 16px;
+  }
+}
+
+@media (max-width: 640px) {
+  .app-header {
+    padding: 0 12px;
+  }
+
+  .app-header-left {
+    gap: 6px;
+  }
+
+  .team-switcher {
+    width: 150px;
+  }
+
+  .app-header-right {
+    gap: 6px;
+  }
+
+  .app-header-title {
+    display: none;
+  }
 }
 @media (max-width: 720px) {
   .participation-layout {

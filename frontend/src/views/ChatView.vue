@@ -51,9 +51,7 @@ const candidates = ref<ChatCandidateItem[]>([])
 /** 好友列表 */
 const friends = ref<{ id: string; nickname: string; avatar: string; publicUid: string }[]>([])
 
-const activeConversation = computed(() =>
-  conversations.value.find((c) => c.id === activeId.value)
-)
+const activeConversation = computed(() => conversations.value.find((c) => c.id === activeId.value))
 
 async function loadConversations(): Promise<void> {
   listLoading.value = true
@@ -116,19 +114,16 @@ const tabItems = computed<ChatListItem[]>(() => {
     return candidates.value
       .filter(
         (c) =>
-          !kw ||
-          c.nickname.toLowerCase().includes(kw) ||
-          c.publicUid.toLowerCase().includes(kw)
+          !kw || c.nickname.toLowerCase().includes(kw) || c.publicUid.toLowerCase().includes(kw)
       )
-      .sort(
-        (a, b) => a.teamName.localeCompare(b.teamName) || a.nickname.localeCompare(b.nickname)
-      )
+      .sort((a, b) => a.teamName.localeCompare(b.teamName) || a.nickname.localeCompare(b.nickname))
   }
 
   if (activeTab.value === 'friends') {
     return friends.value
       .filter(
-        (f) => !kw || f.nickname.toLowerCase().includes(kw) || f.publicUid.toLowerCase().includes(kw)
+        (f) =>
+          !kw || f.nickname.toLowerCase().includes(kw) || f.publicUid.toLowerCase().includes(kw)
       )
       .map((f) => ({
         userId: f.id,
@@ -310,11 +305,14 @@ async function pollUnread(): Promise<void> {
 const { connected } = useRealtime(
   RT_EVENT.MESSAGE_NEW,
   () => {
-    if (!activeId.value) return
+    const conversationId = activeId.value
+    if (!conversationId) return
     void conversationsApi
-      .fetchMessages(activeId.value, 200)
+      .fetchMessages(conversationId, 200)
       .then((list) => {
-        if (activeId.value) messages.value = list
+        if (activeId.value !== conversationId) return
+        messages.value = list
+        void scrollToBottom()
       })
       .catch(() => {})
   },
@@ -322,10 +320,14 @@ const { connected } = useRealtime(
     // 重连后补拉一次
     void pollUnread()
     if (activeId.value) {
+      const conversationId = activeId.value
+      if (!conversationId) return
       void conversationsApi
-        .fetchMessages(activeId.value, 200)
+        .fetchMessages(conversationId, 200)
         .then((list) => {
-          if (activeId.value) messages.value = list
+          if (activeId.value !== conversationId) return
+          messages.value = list
+          void scrollToBottom()
         })
         .catch(() => {})
     }
@@ -333,16 +335,20 @@ const { connected } = useRealtime(
 )
 
 /** WS 断开时才启用轮询 */
-watch(connected, (status) => {
-  if (pollTimer) {
-    clearInterval(pollTimer)
-    pollTimer = null
-  }
-  if (status === 'connected') return
-  pollTimer = setInterval(() => {
-    void pollUnread()
-  }, POLL_INTERVAL_MS)
-}, { immediate: true })
+watch(
+  connected,
+  (status) => {
+    if (pollTimer) {
+      clearInterval(pollTimer)
+      pollTimer = null
+    }
+    if (status === 'connected') return
+    pollTimer = setInterval(() => {
+      void pollUnread()
+    }, POLL_INTERVAL_MS)
+  },
+  { immediate: true }
+)
 
 // ---------------------------------------------------------------- 生命周期
 
@@ -786,14 +792,39 @@ onBeforeUnmount(() => {
 
 .msg-input {
   border-top: 1px solid #ebeef5;
-  padding: 10px 12px;
-  display: flex;
-  flex-direction: column;
+  padding: 8px 10px;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto auto;
+  align-items: end;
   gap: 8px;
 }
 
 .msg-upload {
-  align-self: flex-start;
+  min-width: max-content;
+}
+
+.msg-input > :deep(.el-textarea) {
+  min-width: 0;
+}
+
+.msg-input > :deep(.el-textarea .el-textarea__inner) {
+  min-height: 40px !important;
+  max-height: 96px;
+  resize: vertical;
+}
+
+.msg-input > .msg-pending-file {
+  grid-column: 1 / -1;
+}
+
+@media (max-width: 640px) {
+  .msg-input {
+    grid-template-columns: minmax(0, 1fr) auto auto;
+  }
+
+  .msg-input > :deep(.el-textarea) {
+    grid-column: 1 / -1;
+  }
 }
 
 .msg-pending-file {

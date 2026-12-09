@@ -10,7 +10,7 @@
  *  - 两者都没有：显示「—」占位；
  *  - 操作列有附件时提供「下载」入口，同样按原文件名下载。
  */
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
 import ElementPlus from 'element-plus'
 import LiteraturesView from '@/views/LiteraturesView.vue'
@@ -18,8 +18,10 @@ import type { LiteratureItem } from '@/api/literatures'
 import { formatFileSize } from '@/utils/display'
 
 const mocks = vi.hoisted(() => ({
+  route: { query: {} as Record<string, string> },
   literaturesApi: {
     fetchLiteratures: vi.fn(),
+    fetchLiterature: vi.fn(),
     updateReadStatus: vi.fn(),
     createLiterature: vi.fn(),
     updateLiterature: vi.fn(),
@@ -37,6 +39,8 @@ const mocks = vi.hoisted(() => ({
 }))
 
 const { literaturesApi, projectsApi, teamsApi } = mocks
+
+vi.mock('vue-router', () => ({ useRoute: () => mocks.route }))
 
 vi.mock('@/api', () => ({
   literaturesApi: mocks.literaturesApi,
@@ -79,17 +83,26 @@ async function mountWithRows(rows: LiteratureItem[]) {
   teamsApi.fetchMyTeams.mockResolvedValue([])
 
   const wrapper = mount(LiteraturesView, {
+    attachTo: document.body,
     global: {
       plugins: [ElementPlus]
     }
   })
+  wrappers.push(wrapper)
   await flushPromises()
   return wrapper
 }
 
+const wrappers: Array<ReturnType<typeof mount>> = []
+afterEach(() => {
+  for (const wrapper of wrappers.splice(0)) wrapper.unmount()
+  vi.restoreAllMocks()
+})
+
 describe('LiteraturesView 文献下载入口（Issue #95）', () => {
   beforeEach(() => {
     vi.clearAllMocks()
+    mocks.route.query = {}
   })
 
   it('仅有附件时渲染下载链接：download 为原文件名，并展示文件大小', async () => {
@@ -144,11 +157,51 @@ describe('LiteraturesView 文献下载入口（Issue #95）', () => {
       })
     ])
 
-    const downloadBtn = wrapper
-      .findAll('.el-table__body a')
-      .find((a) => a.text().trim() === '下载')
+    const downloadBtn = wrapper.findAll('.el-table__body a').find((a) => a.text().trim() === '下载')
     expect(downloadBtn).toBeTruthy()
     expect(downloadBtn!.attributes('href')).toBe('/api/v1/files/f1')
     expect(downloadBtn!.attributes('download')).toBe('论文.pdf')
+  })
+})
+
+describe('LiteraturesView 文献引用深链（Issue #75）', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+    mocks.route.query = { id: '42' }
+  })
+
+  it('等待列表加载和目标行渲染后再滚动，首屏目标不重复请求详情', async () => {
+    let resolveList!: (result: { list: LiteratureItem[]; total: number }) => void
+    literaturesApi.fetchLiteratures.mockImplementationOnce(
+      () => new Promise((resolve) => (resolveList = resolve))
+    )
+    const scroll = vi.spyOn(HTMLElement.prototype, 'scrollIntoView').mockImplementation(() => {})
+    const wrapper = await mountWithRows([])
+    expect(scroll).not.toHaveBeenCalled()
+    resolveList({ list: [makeRow({ id: '42', title: '首屏目标文献' })], total: 1 })
+    await flushPromises()
+    expect(wrapper.find('.lit-linked [data-lit-id="42"]').text()).toBe('首屏目标文献')
+    expect(scroll).toHaveBeenCalledWith({ behavior: 'smooth', block: 'center' })
+    expect(scroll.mock.instances[0]).toBe(wrapper.find('[data-lit-id="42"]').element)
+    expect(literaturesApi.fetchLiterature).not.toHaveBeenCalled()
+  })
+
+  it('目标不在首屏时读取可见详情并定位，同时保留现有列表', async () => {
+    literaturesApi.fetchLiterature.mockResolvedValue(makeRow({ id: '42', title: '跨页目标文献' }))
+    const scroll = vi.spyOn(HTMLElement.prototype, 'scrollIntoView').mockImplementation(() => {})
+    const wrapper = await mountWithRows([makeRow({ id: '1', title: '原首屏文献' })])
+    expect(literaturesApi.fetchLiterature).toHaveBeenCalledExactlyOnceWith('42')
+    expect(wrapper.find('[data-lit-id="1"]').text()).toBe('原首屏文献')
+    expect(wrapper.find('.lit-linked [data-lit-id="42"]').text()).toBe('跨页目标文献')
+    expect(scroll.mock.instances[0]).toBe(wrapper.find('[data-lit-id="42"]').element)
+  })
+
+  it('目标已删除或不可见时保留正常列表，不伪造高亮行或滚动', async () => {
+    literaturesApi.fetchLiterature.mockRejectedValue(new Error('目标文献不存在'))
+    const scroll = vi.spyOn(HTMLElement.prototype, 'scrollIntoView').mockImplementation(() => {})
+    const wrapper = await mountWithRows([makeRow({ id: '1', title: '正常可见文献' })])
+    expect(wrapper.find('[data-lit-id="1"]').text()).toBe('正常可见文献')
+    expect(wrapper.find('.lit-linked').exists()).toBe(false)
+    expect(scroll).not.toHaveBeenCalled()
   })
 })

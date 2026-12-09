@@ -11,11 +11,12 @@ import type { MyTeamItem } from '@/api/teams'
 import { formatFileSize } from '@/utils/display'
 
 /** 阅读状态中文名与标签配色（枚举与后端 READ_STATUSES 对齐，不得自造） */
-const READ_STATUS_META: Record<ReadStatus, { label: string; tag: 'info' | 'warning' | 'success' }> = {
-  unread: { label: '未读', tag: 'info' },
-  reading: { label: '阅读中', tag: 'warning' },
-  read: { label: '已读', tag: 'success' }
-}
+const READ_STATUS_META: Record<ReadStatus, { label: string; tag: 'info' | 'warning' | 'success' }> =
+  {
+    unread: { label: '未读', tag: 'info' },
+    reading: { label: '阅读中', tag: 'warning' },
+    read: { label: '已读', tag: 'success' }
+  }
 
 /** 与后端上传白名单/大小上限保持一致（file.constants.ts / Nginx 50m） */
 const UPLOAD_ACCEPT = '.pdf,.doc,.docx,.ppt,.pptx,.xls,.xlsx,.txt,.md,.zip,.png,.jpg,.jpeg'
@@ -96,11 +97,7 @@ const form = reactive({
 })
 
 /** 外链与附件至少提供一个（与后端口径一致的前端预检） */
-const validateSource = (
-  _rule: unknown,
-  _value: string,
-  callback: (error?: Error) => void
-) => {
+const validateSource = (_rule: unknown, _value: string, callback: (error?: Error) => void) => {
   if (!form.sourceUrl.trim() && !form.fileId) {
     callback(new Error('外链与附件至少提供一个'))
   } else {
@@ -217,22 +214,31 @@ async function handleRemove(row: LiteratureItem): Promise<void> {
   await loadList()
 }
 
-onMounted(() => {
-  void loadList()
+onMounted(async () => {
+  const id = route?.query?.id
+  if (typeof id === 'string' && id) linkedId.value = id
+
+  await loadList()
   void projectsApi.fetchProjects({ page: 1, size: 100 }).then((r) => (projects.value = r.list))
   void teamsApi.fetchMyTeams().then((r) => (myTeams.value = r))
   // 深链（Issue #70 C-2）：引用卡片在新标签页打开 /literatures?id=<id>，
-  // 这里把对应那条高亮并滚到视野里（文献没有详情弹窗，列表定位即可）。
-  //
-  // route 可能拿不到 query（测试里没挂 router）——用 ?. 兜住，
-  // 免得「只是深链」把整个页面挂掉。
-  const id = route?.query?.id
+  // 等首屏列表加载后定位；若目标不在当前页，再按 id 加载后追加到当前视图。
+  // 文献没有详情弹窗，列表定位即可。
   if (typeof id === 'string' && id) {
-    linkedId.value = id
-    void nextTick(() => {
-      const el = document.querySelector(`[data-lit-id="${id}"]`)
-      el?.scrollIntoView({ behavior: 'smooth', block: 'center' })
-    })
+    if (!list.value.some((row) => row.id === id)) {
+      try {
+        const linked = await literaturesApi.fetchLiterature(id)
+        list.value = [...list.value, linked]
+      } catch {
+        // 不可见或已删除的目标保留正常文献列表，由请求拦截器显示错误。
+        return
+      }
+    }
+    await nextTick()
+    const target = [...document.querySelectorAll<HTMLElement>('[data-lit-id]')].find(
+      (element) => element.dataset.litId === id
+    )
+    target?.scrollIntoView({ behavior: 'smooth', block: 'center' })
   }
 })
 </script>
@@ -280,7 +286,9 @@ onMounted(() => {
     <el-table
       v-loading="loading"
       :data="list"
-      :row-class-name="({ row }: { row: LiteratureItem }) => (row.id === linkedId ? 'lit-linked' : '')"
+      :row-class-name="
+        ({ row }: { row: LiteratureItem }) => (row.id === linkedId ? 'lit-linked' : '')
+      "
     >
       <el-table-column label="标题" min-width="240">
         <template #default="{ row }">
@@ -373,15 +381,29 @@ onMounted(() => {
     >
       <el-form ref="formRef" :model="form" :rules="rules" label-width="80px">
         <el-form-item label="标题" prop="title">
-          <el-input v-model="form.title" maxlength="300" placeholder="如：Attention Is All You Need" />
+          <el-input
+            v-model="form.title"
+            maxlength="300"
+            placeholder="如：Attention Is All You Need"
+          />
         </el-form-item>
         <el-form-item label="关联项目">
-          <el-select v-model="form.projectId" clearable filterable class="full-width" placeholder="选填">
+          <el-select
+            v-model="form.projectId"
+            clearable
+            filterable
+            class="full-width"
+            placeholder="选填"
+          >
             <el-option v-for="p in projects" :key="p.id" :label="p.name" :value="p.id" />
           </el-select>
         </el-form-item>
         <el-form-item label="外链" prop="sourceUrl">
-          <el-input v-model="form.sourceUrl" maxlength="500" placeholder="https://…（与附件至少填一个）" />
+          <el-input
+            v-model="form.sourceUrl"
+            maxlength="500"
+            placeholder="https://…（与附件至少填一个）"
+          />
         </el-form-item>
         <el-form-item label="附件">
           <div class="upload-area">
@@ -422,12 +444,15 @@ onMounted(() => {
 <style scoped>
 .toolbar {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 10px;
+  gap: 12px;
+  width: 100%;
 }
 
 .filter-keyword {
-  width: 200px;
+  width: min(260px, 100%);
+  flex: 1 1 220px;
 }
 
 .filter-status {
@@ -441,12 +466,13 @@ onMounted(() => {
 .toolbar-actions {
   margin-left: auto;
   display: flex;
+  flex-wrap: wrap;
   gap: 8px;
 }
 
 .lit-title {
   font-weight: 500;
-  color: #303133;
+  color: var(--app-text);
 }
 
 /* 深链高亮行（Issue #70 C-2）：从引用卡片跳进来时定位到的那条 */
@@ -463,9 +489,10 @@ onMounted(() => {
   margin: 0 6px 2px 0;
   padding: 1px 8px;
   font-size: 12px;
-  color: #606266;
-  background: #f4f4f5;
-  border-radius: 9px;
+  color: var(--app-text-secondary);
+  background: var(--app-surface-soft);
+  border: 1px solid var(--app-border);
+  border-radius: var(--app-radius-pill);
 }
 
 .file-link {
@@ -496,7 +523,7 @@ onMounted(() => {
 }
 
 .file-size {
-  color: #909399;
+  color: var(--app-text-muted);
   font-size: 12px;
 }
 
@@ -511,7 +538,7 @@ onMounted(() => {
 }
 
 .muted {
-  color: #909399;
+  color: var(--app-text-muted);
   font-size: 12px;
 }
 
@@ -540,7 +567,9 @@ onMounted(() => {
 }
 
 .pager {
-  margin-top: 14px;
+  margin-top: 18px;
+  padding-top: 12px;
+  border-top: 1px solid var(--app-border);
   display: flex;
   justify-content: flex-end;
 }
