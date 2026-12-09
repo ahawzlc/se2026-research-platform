@@ -93,6 +93,8 @@ async function render(): Promise<void> {
   if (!chart) {
     chart = echarts.init(chartRef.value)
   }
+  // 行数改变时 chart-box 高度由 rows 驱动；ECharts 不会自行感知容器尺寸变化。
+  chart.resize()
   const currentDate = today()
   const range = getGanttDateRange(rows.value, currentDate)
   const { min, max } = range
@@ -308,7 +310,12 @@ onBeforeUnmount(() => {
               今天
             </span>
           </div>
-          <div ref="chartRef" v-loading="loading" class="chart-box" :style="{ height: chartHeight }" />
+          <div
+            ref="chartRef"
+            v-loading="loading"
+            class="chart-box"
+            :style="{ height: chartHeight }"
+          />
         </div>
       </template>
     </el-card>
