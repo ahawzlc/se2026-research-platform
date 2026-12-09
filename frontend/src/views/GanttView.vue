@@ -35,6 +35,7 @@ const loading = ref(false)
 let chart: echarts.ECharts | null = null
 
 const currentProject = computed(() => projects.value.find((p) => p.id === currentProjectId.value))
+const chartHeight = computed(() => `${Math.max(420, rows.value.length * 64 + 100)}px`)
 
 /**
  * 甘特图行数据：里程碑按截止日期排布。
@@ -98,6 +99,9 @@ async function render(): Promise<void> {
   const includeYear = ganttRangeCrossesYear(range)
 
   const option: ChartOption = {
+    // 日期数据与 toGanttTime/formatGanttAxisDate 均按 UTC 零点处理；
+    // 显式启用 UTC，避免 Asia/Shanghai 等非 UTC 时区的刻度整体偏移一天。
+    useUTC: true,
     tooltip: {
       trigger: 'item',
       formatter: (params) => {
@@ -109,7 +113,7 @@ async function render(): Promise<void> {
         return `${row.name}<br/>${row.start} ~ ${row.end}<br/>${status}`
       }
     } as TooltipComponentOption,
-    grid: { left: 140, right: 32, top: 32, bottom: 48 },
+    grid: { left: 280, right: 32, top: 32, bottom: 48 },
     xAxis: {
       type: 'time',
       min,
@@ -124,7 +128,7 @@ async function render(): Promise<void> {
       type: 'category',
       data: rows.value.map((r) => r.name),
       inverse: true,
-      axisLabel: { width: 120, overflow: 'truncate' }
+      axisLabel: { width: 240, overflow: 'break', lineHeight: 16 }
     },
     series: [
       {
@@ -304,7 +308,7 @@ onBeforeUnmount(() => {
               今天
             </span>
           </div>
-          <div ref="chartRef" v-loading="loading" class="chart-box" />
+          <div ref="chartRef" v-loading="loading" class="chart-box" :style="{ height: chartHeight }" />
         </div>
       </template>
     </el-card>
@@ -335,7 +339,7 @@ onBeforeUnmount(() => {
 
 .chart-box {
   width: 100%;
-  height: 420px;
+  min-height: 420px;
 }
 
 .chart-legend {
@@ -370,5 +374,11 @@ onBeforeUnmount(() => {
 .legend-today {
   width: 14px;
   border-top: 2px dashed #e6a23c;
+}
+
+@media (max-width: 720px) {
+  .chart-box {
+    min-height: 500px;
+  }
 }
 </style>
