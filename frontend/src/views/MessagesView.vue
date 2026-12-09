@@ -64,6 +64,8 @@ const activeConversation = computed(() =>
 const visibleConversations = computed(() => {
   const scope = SCOPE_META[activeScope.value]
   return conversations.value.filter((c) => {
+    // 私信归 /chat：本页「全部」页签也不能漏出来（#108 D3）
+    if (c.type === 'private') return false
     if (scope.type && c.type !== scope.type) return false
     if (teamFilter.value && c.teamId !== teamFilter.value) return false
     return true

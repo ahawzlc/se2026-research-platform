@@ -367,6 +367,13 @@ onMounted(async () => {
     highlightId.value = deepLinkId
     // openDetail 内部按 id 重新拉详情；不存在时由拦截器提示 404
     await openDetail({ id: deepLinkId } as AchievementItem)
+    // 成果不属于当前项目时（默认项目 / 上次停留的项目），列表里根本没有
+    // 这一行——切到成果所属项目并重拉，高亮才有落点（#109 D5）
+    if (detail.value?.projectId && detail.value.projectId !== currentProjectId.value) {
+      currentProjectId.value = detail.value.projectId
+      page.value = 1
+      await Promise.all([loadList(), loadMembers()])
+    }
     const { id: _ignored, ...rest } = route.query
     void _ignored
     void router.replace({ query: rest })

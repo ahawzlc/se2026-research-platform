@@ -44,6 +44,9 @@ describe('底座 (e2e)', () => {
       .overrideProvider(PrismaService)
       .useValue({
         ping: jest.fn().mockResolvedValue(true),
+        // MeetingSummaryService.onModuleInit 会 updateMany 重置 pending 纪要，
+        // 不 mock 会在 e2e 启动日志里刷 ERROR。
+        meeting: { updateMany: jest.fn().mockResolvedValue({ count: 0 }) },
         user: {
           findFirst: jest.fn().mockResolvedValue({
             id: 1n,

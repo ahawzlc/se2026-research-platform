@@ -71,10 +71,12 @@ vi.mock('vue-router', () => ({
 // ---------------------------------------------------------------- 夹具
 
 function conversation(over: Record<string, unknown> = {}) {
+  // 默认用项目讨论区：私信已在 Issue #68 C-1 剥离到 /chat，
+  // 消息页的「全部」页签不再展示 private（Issue #108 D3）
   return {
     id: '10',
-    type: 'private',
-    title: '与爱丽丝的会话',
+    type: 'group',
+    title: '感知实验组讨论区',
     refType: '',
     refId: '',
     lastMessage: '',
@@ -136,6 +138,34 @@ async function openFirstConversation(wrapper: Awaited<ReturnType<typeof mountVie
     await flushPromises()
   }
 }
+
+// ---------------------------------------------------------------- 协作消息页签
+
+/**
+ * Issue #108 D3：私信已剥离到 /chat，但「全部」页签仍把 private 会话
+ * 混在协作讨论区里（按类型页签看不到，只有「全部」漏）。这里钉住过滤。
+ */
+describe('全部页签剥离私信（#108 D3）', () => {
+  it('全部页签自动过滤 private 私信会话，只保留项目 / 会议 / 评论讨论区', async () => {
+    conversationsApi.fetchConversations.mockResolvedValue({
+      list: [
+        conversation({ id: '10', type: 'private', title: '与爱丽丝的私信' }),
+        conversation({ id: '11', type: 'group', title: '项目讨论区 A' }),
+        conversation({ id: '12', type: 'meeting', title: '会议讨论区 B' }),
+        conversation({ id: '13', type: 'comment', title: '任务评论 C' })
+      ],
+      total: 4
+    })
+
+    const wrapper = await mountView()
+
+    expect(wrapper.findAll('.conv-item')).toHaveLength(3)
+    expect(wrapper.text()).not.toContain('与爱丽丝的私信')
+    expect(wrapper.text()).toContain('项目讨论区 A')
+    expect(wrapper.text()).toContain('会议讨论区 B')
+    expect(wrapper.text()).toContain('任务评论 C')
+  })
+})
 
 // ---------------------------------------------------------------- 附件卡片
 
@@ -265,13 +295,15 @@ describe('会议讨论区在消息页的只读处理（PR #51 评审）', () => 
   /**
    * 评审意见 N2：消息页快速切换会话时，别的会话被误锁成只读。
    *
-   * 实测：点开已结束的讨论区（只读查询还在路上），马上切到私信会话，
-   * 响应回来后私信输入框被禁用、挂着「会议已结束，讨论区只读」。
+   * 实测：点开已结束的讨论区（只读查询还在路上），马上切到项目讨论区，
+   * 响应回来后讨论区输入框被禁用、挂着「会议已结束，讨论区只读」。
+   *
+   * 注：私信已不在本页展示（#108 D3），这里用项目讨论区做「另一个会话」。
    */
   it('快速切换会话：过期的只读响应被丢弃，不误锁当前会话', async () => {
-    const privateConv = conversation({ id: '30', type: 'private', title: '与爱丽丝的会话' })
+    const groupConv = conversation({ id: '30', type: 'group', title: '感知实验组讨论区' })
     conversationsApi.fetchConversations.mockResolvedValue({
-      list: [meetingConv, privateConv],
+      list: [meetingConv, groupConv],
       total: 2
     })
 
@@ -291,12 +323,12 @@ describe('会议讨论区在消息页的只读处理（PR #51 评审）', () => 
     await meetingItem.trigger('click')
     await flushPromises()
 
-    // 马上切到私信会话
-    const privateItem = wrapper.findAll('.conv-item')[1]
-    await privateItem.trigger('click')
+    // 马上切到项目讨论区
+    const groupItem = wrapper.findAll('.conv-item')[1]
+    await groupItem.trigger('click')
     await flushPromises()
 
-    // 这时候已结束的讨论区的只读响应才回来 —— 不能把私信锁成只读
+    // 这时候已结束的讨论区的只读响应才回来 —— 不能把当前会话锁成只读
     resolveReadOnly?.({ readOnly: true, reason: '会议已结束，讨论区只读' })
     await flushPromises()
 
@@ -308,12 +340,12 @@ describe('会议讨论区在消息页的只读处理（PR #51 评审）', () => 
    * 评审意见 N2 顺带提到：拉消息列表那一行有同样的问题
    * （E-3 就有的老问题，但既然在改这个函数就一起加上）。
    *
-   * 实测：私信会话下面会显示成会议讨论的消息。
+   * 实测：项目讨论区下面会显示成会议讨论的消息。
    */
   it('快速切换会话：过期的消息列表被丢弃，不串台', async () => {
-    const privateConv = conversation({ id: '30', type: 'private', title: '与爱丽丝的会话' })
+    const groupConv = conversation({ id: '30', type: 'group', title: '感知实验组讨论区' })
     conversationsApi.fetchConversations.mockResolvedValue({
-      list: [meetingConv, privateConv],
+      list: [meetingConv, groupConv],
       total: 2
     })
 
@@ -332,21 +364,21 @@ describe('会议讨论区在消息页的只读处理（PR #51 评审）', () => 
     await meetingItem.trigger('click')
     await flushPromises()
 
-    // 切到私信会话，它的拉消息正常返回
+    // 切到项目讨论区，它的拉消息正常返回
     conversationsApi.fetchMessages.mockResolvedValue([
-      message({ id: '777', content: '这是私信的内容' })
+      message({ id: '777', content: '这是项目讨论区的内容' })
     ])
-    const privateItem = wrapper.findAll('.conv-item')[1]
-    await privateItem.trigger('click')
+    const groupItem = wrapper.findAll('.conv-item')[1]
+    await groupItem.trigger('click')
     await flushPromises()
 
-    expect(wrapper.text()).toContain('这是私信的内容')
+    expect(wrapper.text()).toContain('这是项目讨论区的内容')
 
-    // 现在第一个会话的响应才回来 —— 不能盖到私信会话下面
+    // 现在第一个会话的响应才回来 —— 不能盖到当前会话下面
     resolveFirst?.([message({ id: '888', content: '这是会议讨论的内容' })])
     await flushPromises()
 
-    expect(wrapper.text()).toContain('这是私信的内容')
+    expect(wrapper.text()).toContain('这是项目讨论区的内容')
     expect(wrapper.text()).not.toContain('这是会议讨论的内容')
   })
 })

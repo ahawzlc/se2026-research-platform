@@ -103,11 +103,11 @@ const detail = ref<MeetingItem | null>(null)
 /**
  * 会议纪要 + AI 自动总结。
  *
- * 纪要落在 meeting 表的 6 列（Issue #64 冻结口径）：
- * minutes / minutes_source / minutes_updated_by / minutes_updated_at /
- * summary_status / summary_error。
+ * 纪要落在 meeting 表的 7 列（Issue #64 冻结口径）：
+ * minutes / minutes_status / minutes_source / minutes_error /
+ * minutes_file_id / minutes_updated_by / minutes_updated_at。
  *
- * **失败不弹错误页**：AI 总结失败时后端把原因写进 summary_error，
+ * **失败不弹错误页**：AI 总结失败时后端把原因写进 minutes_error，
  * 这里显示成一条红色提示，用户能看懂发生了什么、能重试。
  */
 const minutes = ref<MeetingMinutes | null>(null)
@@ -227,6 +227,11 @@ async function handleTodosToTasks(): Promise<void> {
       `已创建 ${result.created.length} 个任务` +
         (result.skipped.length > 0 ? `，跳过 ${result.skipped.length} 个同名任务` : ''),
     )
+    // 后端会把已建任务的待办回写成 "- [x]（#id）标题"，重拉一次
+    // 纪要，用户马上能在正文里看到哪些待办已转换（#107 D2）
+    if (result.created.length > 0) {
+      await loadMinutes(detail.value.id)
+    }
   } catch {
     // 提示由拦截器统一处理
   } finally {
@@ -1031,12 +1036,12 @@ onBeforeUnmount(() => {
                 {{ MINUTES_SOURCE_LABEL[minutes.minutesSource] }}
               </el-tag>
               <el-tag
-                v-if="minutes && minutes.summaryStatus !== 'none'"
+                v-if="minutes && minutes.minutesStatus !== 'none'"
                 size="small"
-                :type="minutes.summaryStatus === 'failed' ? 'danger' : 'info'"
+                :type="minutes.minutesStatus === 'failed' ? 'danger' : 'info'"
                 effect="plain"
               >
-                {{ SUMMARY_STATUS_LABEL[minutes.summaryStatus] }}
+                {{ SUMMARY_STATUS_LABEL[minutes.minutesStatus] }}
               </el-tag>
               <span v-if="minutes?.minutesUpdatedAt" class="muted minutes-time">
                 {{ minutes.minutesUpdatedAt }}
@@ -1045,13 +1050,13 @@ onBeforeUnmount(() => {
 
             <!-- AI 总结失败 → 红色提示 + 重试按钮（不弹错误页） -->
             <el-alert
-              v-if="minutes?.summaryStatus === 'failed' && minutes.summaryError"
+              v-if="minutes?.minutesStatus === 'failed' && minutes.minutesError"
               type="error"
               :closable="false"
               show-icon
               class="minutes-error"
             >
-              {{ minutes.summaryError }}
+              {{ minutes.minutesError }}
             </el-alert>
 
             <!-- 操作区 -->

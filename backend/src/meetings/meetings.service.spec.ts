@@ -572,4 +572,60 @@ describe('MeetingsService 未读角标（Issue #71 M-2）', () => {
 
     expect(result.list[0].unreadCount).toBe(0);
   });
+
+  /**
+   * Issue #108 D4 防复发：从未打开过讨论区的组员看不到未读角标。
+   *
+   * 根因：`conversation.findMany` 的 `where.members.some` 要求
+   * conversation_member 里已有我的行，而这一行是「第一次进讨论区」才建的。
+   * 于是没进过讨论区的人永远统计不到未读——角标对他们形同虚设。
+   */
+  it('从未进过讨论区（members 为空）仍统计他人未读，并排除本人消息', async () => {
+    const { service, prisma } = createService();
+    prisma.teamMember.findMany.mockResolvedValue([
+      { userId: 1n, teamId: 7n } as { userId: bigint },
+    ]);
+    prisma.meeting.count.mockResolvedValue(1);
+    prisma.meeting.findMany.mockResolvedValue([buildMeeting({ id: 5n })]);
+
+    // 我还没打开过讨论区 → 会话行存在，但 members 里没有我
+    prisma.conversation.findMany.mockResolvedValue([
+      { id: 90n, refId: 5n, members: [] },
+    ]);
+    // 别人发 1 条、我自己发 1 条：自己发的不算未读
+    prisma.message.findMany.mockResolvedValue([
+      {
+        conversationId: 90n,
+        senderId: 2n,
+        createdAt: new Date('2026-11-24T01:00:00Z'),
+      },
+      {
+        conversationId: 90n,
+        senderId: 1n,
+        createdAt: new Date('2026-11-24T02:00:00Z'),
+      },
+    ]);
+
+    const result = await service.list('1', { page: 1, size: 10 });
+
+    expect(result.list[0].unreadCount).toBe(1);
+
+    // 关键：不能再靠 members.some 限定会话（否则没进过讨论区的人永远 0）
+    const convArgs = prisma.conversation.findMany.mock.calls[0][0] as {
+      where: Record<string, unknown>;
+    };
+    expect(convArgs.where.members).toBeUndefined();
+    expect(convArgs.where.type).toBe('meeting');
+    expect(convArgs.where.refId).toEqual({ in: [5n] });
+
+    // 本人消息在 DB 层就排除（内存循环再兜一层，见实现）
+    const msgArgs = prisma.message.findMany.mock.calls[0][0] as {
+      where: Record<string, unknown>;
+    };
+    expect(msgArgs.where.senderId).toEqual({ not: 1n });
+
+    // 仍然各查一次，没有 N+1
+    expect(prisma.conversation.findMany).toHaveBeenCalledTimes(1);
+    expect(prisma.message.findMany).toHaveBeenCalledTimes(1);
+  });
 });
