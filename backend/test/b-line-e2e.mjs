@@ -284,7 +284,7 @@ async function main() {
       projectId,
       title: `写文献综述_${suffix}`,
       description: 'E2E',
-      assigneeId: regA.data?.user?.id,
+      assigneeIds: [regA.data?.user?.id],
       priority: 'high',
       dueDate: '2026-11-20'
     }

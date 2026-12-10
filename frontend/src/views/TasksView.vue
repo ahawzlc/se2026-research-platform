@@ -236,7 +236,7 @@ const editingId = ref('')
 const form = reactive({
   title: '',
   description: '',
-  assigneeId: '',
+  assigneeIds: [] as string[],
   priority: 'medium' as TaskPriority,
   dueDate: '',
   status: 'todo' as TaskStatus
@@ -258,7 +258,7 @@ function openCreate(status: TaskStatus = 'todo'): void {
   editingId.value = ''
   form.title = ''
   form.description = ''
-  form.assigneeId = ''
+  form.assigneeIds = []
   form.priority = 'medium'
   form.dueDate = ''
   form.status = status
@@ -269,7 +269,7 @@ function openEdit(task: TaskItem): void {
   editingId.value = task.id
   form.title = task.title
   form.description = task.description
-  form.assigneeId = task.assigneeId
+  form.assigneeIds = task.assignees.map((assignee) => assignee.userId)
   form.priority = task.priority
   form.dueDate = task.dueDate
   form.status = task.status
@@ -286,7 +286,7 @@ async function handleSubmit(): Promise<void> {
     const payload = {
       title: form.title,
       description: form.description || undefined,
-      assigneeId: form.assigneeId || undefined,
+      assigneeIds: form.assigneeIds,
       priority: form.priority,
       dueDate: form.dueDate || undefined
     }
@@ -403,8 +403,14 @@ onMounted(async () => {
             {{ currentProject.taskDone }} / {{ currentProject.taskTotal }} 已完成
           </span>
           <el-tooltip
-            v-if="currentProject && currentProject.approvalStatus && currentProject.approvalStatus !== 'none'"
-            :content="currentProject.approvalStatus === 'pending' ? '立项审批待审批' : '立项审批已驳回'"
+            v-if="
+              currentProject &&
+              currentProject.approvalStatus &&
+              currentProject.approvalStatus !== 'none'
+            "
+            :content="
+              currentProject.approvalStatus === 'pending' ? '立项审批待审批' : '立项审批已驳回'
+            "
             placement="top"
           >
             <el-tag
@@ -414,11 +420,7 @@ onMounted(async () => {
               {{ currentProject.approvalStatus === 'pending' ? '待审批' : '已驳回' }}
             </el-tag>
           </el-tooltip>
-          <el-tooltip
-            :disabled="!approvalBlocked"
-            :content="approvalBlockedHint"
-            placement="top"
-          >
+          <el-tooltip :disabled="!approvalBlocked" :content="approvalBlockedHint" placement="top">
             <span>
               <el-button
                 type="primary"
@@ -472,8 +474,8 @@ onMounted(async () => {
                   </el-tag>
                 </div>
                 <div class="task-card-meta">
-                  <span v-if="element.assigneeName" class="task-assignee">
-                    @{{ element.assigneeName }}
+                  <span v-if="element.assignees.length" class="task-assignee">
+                    @{{ element.assignees.map((assignee) => assignee.nickname).join('、') }}
                   </span>
                   <span v-else class="task-assignee task-unassigned">待认领</span>
                   <span
@@ -512,11 +514,14 @@ onMounted(async () => {
         </el-form-item>
         <el-form-item label="负责人">
           <el-select
-            v-model="form.assigneeId"
-            placeholder="待认领"
+            v-model="form.assigneeIds"
+            placeholder="选择负责人（可多选）"
             clearable
             class="full-width"
             filterable
+            multiple
+            collapse-tags
+            collapse-tags-tooltip
           >
             <el-option
               v-for="member in teamMembers"
@@ -570,6 +575,12 @@ onMounted(async () => {
       :title="`任务评论 · ${commentTask?.title ?? ''}`"
       size="480px"
     >
+      <div v-if="commentTask" class="comment-task-summary">
+        <strong>负责人</strong>
+        <span>
+          {{ commentTask.assignees.map((assignee) => assignee.nickname).join('、') || '待认领' }}
+        </span>
+      </div>
       <div v-loading="commentLoading" class="comment-list">
         <el-empty
           v-if="comments.length === 0 && !commentLoading"
@@ -761,6 +772,19 @@ onMounted(async () => {
 
 .comment-list {
   min-height: 200px;
+}
+
+.comment-task-summary {
+  display: flex;
+  gap: 10px;
+  margin-bottom: 16px;
+  color: #606266;
+  font-size: 13px;
+}
+
+.comment-task-summary strong {
+  color: #303133;
+  font-weight: 500;
 }
 
 .comment-item {

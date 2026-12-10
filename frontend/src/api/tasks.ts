@@ -14,9 +14,7 @@ export interface TaskItem {
   projectName: string
   title: string
   description: string
-  /** 未指派时为空串 */
-  assigneeId: string
-  assigneeName: string
+  assignees: Array<{ userId: string; nickname: string }>
   status: TaskStatus
   priority: TaskPriority
   dueDate: string
@@ -40,7 +38,7 @@ export interface TaskPayload {
   projectId: string
   title: string
   description?: string
-  assigneeId?: string
+  assigneeIds?: string[]
   priority?: TaskPriority
   dueDate?: string
   status?: TaskStatus
@@ -69,10 +67,7 @@ export function createTask(payload: TaskPayload) {
 }
 
 /** 更新任务基本信息 */
-export function updateTask(
-  id: string,
-  payload: Partial<Omit<TaskPayload, 'projectId'>>
-) {
+export function updateTask(id: string, payload: Partial<Omit<TaskPayload, 'projectId'>>) {
   return http.put<TaskItem>(`/api/v1/tasks/${id}`, payload)
 }
 

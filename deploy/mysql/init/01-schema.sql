@@ -157,7 +157,6 @@ CREATE TABLE `task` (
   `project_id`  BIGINT UNSIGNED NOT NULL                COMMENT 'project.id',
   `title`       VARCHAR(200)    NOT NULL                COMMENT '任务标题',
   `description` TEXT            NULL                    COMMENT '任务描述',
-  `assignee_id` BIGINT UNSIGNED NULL                    COMMENT '负责人 user.id，可为空（待认领）',
   `status`      VARCHAR(20)     NOT NULL DEFAULT 'todo' COMMENT '状态：todo / doing / done（看板三列）',
   `priority`    VARCHAR(10)     NOT NULL DEFAULT 'medium' COMMENT '优先级：low / medium / high',
   `due_date`    DATE            NULL                    COMMENT '截止日期',
@@ -167,9 +166,7 @@ CREATE TABLE `task` (
   `deleted`     TINYINT UNSIGNED NOT NULL DEFAULT 0     COMMENT '逻辑删除：0 正常，1 已删除',
   PRIMARY KEY (`id`),
   KEY `idx_task_project_status` (`project_id`, `status`, `sort_order`),
-  KEY `idx_task_assignee` (`assignee_id`),
-  CONSTRAINT `task_project_id_fkey` FOREIGN KEY (`project_id`) REFERENCES `project` (`id`) ON DELETE RESTRICT ON UPDATE CASCADE,
-  CONSTRAINT `task_assignee_id_fkey` FOREIGN KEY (`assignee_id`) REFERENCES `user` (`id`) ON DELETE SET NULL ON UPDATE CASCADE
+  CONSTRAINT `task_project_id_fkey` FOREIGN KEY (`project_id`) REFERENCES `project` (`id`) ON DELETE RESTRICT ON UPDATE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='任务';
 
 DROP TABLE IF EXISTS `task_assignee`;

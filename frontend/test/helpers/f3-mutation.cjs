@@ -24,12 +24,12 @@ function main() {
   const utils = 'src/utils/overview.ts'
   const overview = 'src/views/OverviewView.vue'
   const mutations = [
-    ['取消负责人过滤', utils, 'task.assigneeId === userId && ', ''],
+    ['取消负责人过滤', utils, 'task.assignees.some((assignee) => assignee.userId === userId) && ', ''],
     [
       '带入已完成任务',
       utils,
-      "task.assigneeId === userId && task.status !== 'done'",
-      'task.assigneeId === userId'
+      "task.assignees.some((assignee) => assignee.userId === userId) && task.status !== 'done'",
+      'task.assignees.some((assignee) => assignee.userId === userId)'
     ],
     ['只读第一页', utils, 'all.push(...result.list)', 'all.push(...result.list); return all'],
     ['不传当前用户 id', overview, 'loadMyTasks(userStore.userInfo?.id)', 'loadMyTasks()'],

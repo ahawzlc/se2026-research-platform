@@ -105,7 +105,10 @@ export async function fetchAllTasks(query: Omit<TaskQuery, 'page' | 'size'>): Pr
 /** 独立于网络的归属/状态过滤，接口异常返回其他负责人的任务时也不展示。 */
 export function selectMyTasks(tasks: TaskItem[], userId?: string): TaskItem[] {
   if (!userId) return []
-  return tasks.filter((task) => task.assigneeId === userId && task.status !== 'done')
+  return tasks.filter(
+    (task) =>
+      task.assignees.some((assignee) => assignee.userId === userId) && task.status !== 'done'
+  )
 }
 
 export async function loadMyTasks(userId?: string): Promise<TaskItem[]> {

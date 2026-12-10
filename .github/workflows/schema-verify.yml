@@ -59,7 +59,7 @@ jobs:
             [ "$2" = "$1" ] || { echo "::error::$3 期望 $1 实际 $2"; exit 1; }
           }
           check 26 "$(q "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema='se2026'")" "全库表数"
-          check 47 "$(q "SELECT COUNT(*) FROM information_schema.referential_constraints WHERE constraint_schema='se2026'")" "外键总数"
+          check 46 "$(q "SELECT COUNT(*) FROM information_schema.referential_constraints WHERE constraint_schema='se2026'")" "V-2 切换后外键总数"
           check 8  "$(q "SELECT COUNT(*) FROM se2026.community_tag WHERE deleted=0")" "标签字典种子"
           # 缺陷 2 回归（20261130-02）：标签名必须是预置中文。中文被按 cp1252 二次编码
           # 写库时（缺 SET NAMES utf8mb4），这条会直接失败
@@ -131,8 +131,7 @@ jobs:
           check "minutes_updated_at creator_id created_at" \
             "$(q "SELECT GROUP_CONCAT(column_name ORDER BY ordinal_position SEPARATOR ' ') FROM information_schema.columns WHERE table_schema='se2026' AND table_name='meeting' AND column_name IN ('minutes_updated_at','creator_id','created_at')")" \
             "meeting 表列顺序（creator_id）"
-          # task.assignee_id 本补丁保留（drop 与数据搬迁归 V-2 业务 PR）
-          check 1  "$(q "SELECT COUNT(*) FROM information_schema.columns WHERE table_schema='se2026' AND table_name='task' AND column_name='assignee_id'")" "task.assignee_id 列保留"
+          check 0  "$(q "SELECT COUNT(*) FROM information_schema.columns WHERE table_schema='se2026' AND table_name='task' AND column_name='assignee_id'")" "旧 task.assignee_id 列已移除"
           # 线③ 卡 C-2 预留：message.refs JSON 列，排在 ref_id 之后
           check 1 "$(q "SELECT COUNT(*) FROM information_schema.columns WHERE table_schema='se2026' AND table_name='message' AND column_name='refs' AND data_type='json'")" "message.refs JSON 列存在"
           check "ref_type ref_id refs created_at" \
@@ -147,6 +146,12 @@ jobs:
           git show origin/develop:deploy/mysql/init/01-schema.sql > /tmp/base.sql
           mysql -h127.0.0.1 -uroot -e 'DROP DATABASE `se2026`'
           mysql -h127.0.0.1 -uroot < /tmp/base.sql
+          mysql -h127.0.0.1 -uroot se2026 <<'SQL'
+          INSERT INTO `user` (`username`, `password_hash`, `nickname`) VALUES ('v2-migration-user', 'test-hash', 'V2测试');
+          INSERT INTO `team` (`name`, `invite_code`, `owner_id`) VALUES ('V2迁移测试组', 'V2MIGRATION0001', 1);
+          INSERT INTO `project` (`team_id`, `name`) VALUES (1, 'V2迁移测试项目');
+          INSERT INTO `task` (`project_id`, `title`, `assignee_id`) VALUES (1, 'V2迁移前单负责人任务', 1);
+          SQL
           echo "基线表数: $(mysql -h127.0.0.1 -uroot -N -e "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema='se2026'")"
           for f in deploy/mysql/migrations/*.sql; do
             echo ">> 回放 $f"
@@ -159,7 +164,7 @@ jobs:
           q() { mysql -h127.0.0.1 -uroot -N -e "$1"; }
           check() { [ "$2" = "$1" ] || { echo "::error::$3 期望 $1 实际 $2"; exit 1; }; }
           check 26 "$(q "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema='se2026'")" "全库表数"
-          check 47 "$(q "SELECT COUNT(*) FROM information_schema.referential_constraints WHERE constraint_schema='se2026'")" "外键总数"
+          check 46 "$(q "SELECT COUNT(*) FROM information_schema.referential_constraints WHERE constraint_schema='se2026'")" "V-2 切换后外键总数"
           check 8  "$(q "SELECT COUNT(*) FROM se2026.community_tag WHERE deleted=0")" "标签字典种子"
           # 缺陷 2 回归（20261130-02）：标签名必须是预置中文。中文被按 cp1252 二次编码
           # 写库时（缺 SET NAMES utf8mb4），这条会直接失败
@@ -230,8 +235,8 @@ jobs:
           check "minutes_updated_at creator_id created_at" \
             "$(q "SELECT GROUP_CONCAT(column_name ORDER BY ordinal_position SEPARATOR ' ') FROM information_schema.columns WHERE table_schema='se2026' AND table_name='meeting' AND column_name IN ('minutes_updated_at','creator_id','created_at')")" \
             "meeting 表列顺序（creator_id）"
-          # task.assignee_id 本补丁保留（drop 与数据搬迁归 V-2 业务 PR）
-          check 1  "$(q "SELECT COUNT(*) FROM information_schema.columns WHERE table_schema='se2026' AND table_name='task' AND column_name='assignee_id'")" "task.assignee_id 列保留"
+          check 0  "$(q "SELECT COUNT(*) FROM information_schema.columns WHERE table_schema='se2026' AND table_name='task' AND column_name='assignee_id'")" "旧 task.assignee_id 列已移除"
+          check 1  "$(q "SELECT COUNT(*) FROM se2026.task_assignee WHERE task_id=1 AND user_id=1 AND deleted=0")" "V-2 存量负责人迁移成功"
           # 线③ 卡 C-2 预留：message.refs JSON 列，排在 ref_id 之后
           check 1 "$(q "SELECT COUNT(*) FROM information_schema.columns WHERE table_schema='se2026' AND table_name='message' AND column_name='refs' AND data_type='json'")" "message.refs JSON 列存在"
           check "ref_type ref_id refs created_at" \
@@ -250,8 +255,12 @@ jobs:
           # 卡 A-1：重复回放后结构不变——ADD COLUMN / KEY / CONSTRAINT 已被 -f 跳过，没有多出列或外键
           [ "$(q "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema='se2026'")" = 26 ] \
             || { echo "::error::迁移重复执行后表数变化"; exit 1; }
-          [ "$(q "SELECT COUNT(*) FROM information_schema.referential_constraints WHERE constraint_schema='se2026'")" = 47 ] \
+          [ "$(q "SELECT COUNT(*) FROM information_schema.referential_constraints WHERE constraint_schema='se2026'")" = 46 ] \
             || { echo "::error::迁移重复执行后外键数变化"; exit 1; }
+          [ "$(q "SELECT COUNT(*) FROM se2026.task_assignee WHERE task_id=1 AND user_id=1 AND deleted=0")" = 1 ] \
+            || { echo "::error::迁移重复执行后负责人关系丢失或重复"; exit 1; }
+          [ "$(q "SELECT COUNT(*) FROM information_schema.columns WHERE table_schema='se2026' AND table_name='task' AND column_name='assignee_id'")" = 0 ] \
+            || { echo "::error::迁移重复执行后旧负责人列重新出现"; exit 1; }
           [ "$(q "SELECT COUNT(*) FROM information_schema.columns WHERE table_schema='se2026' AND table_name='meeting'")" = 18 ] \
             || { echo "::error::迁移重复执行后 meeting 列数变化"; exit 1; }
           [ "$(q "SELECT COUNT(*) FROM information_schema.columns WHERE table_schema='se2026' AND table_name='approval'")" = 14 ] \

@@ -9,6 +9,11 @@ function createService() {
       create: jest.fn<Promise<unknown>, [unknown]>(),
       update: jest.fn<Promise<unknown>, [unknown]>(),
     },
+    taskAssignee: {
+      findMany: jest.fn<Promise<unknown[]>, [unknown]>(),
+      create: jest.fn<Promise<unknown>, [unknown]>(),
+      update: jest.fn<Promise<unknown>, [unknown]>(),
+    },
   };
   const prisma = {
     project: {
@@ -37,6 +42,7 @@ function createService() {
     prisma as unknown as PrismaService,
     activity as unknown as ActivityService,
   );
+  tx.taskAssignee.findMany.mockResolvedValue([]);
   return { service, prisma, tx, activity };
 }
 
@@ -46,7 +52,6 @@ const CREATED_TASK = {
   projectId: 3n,
   title: '冒烟任务',
   description: '',
-  assigneeId: null,
   status: 'todo',
   priority: 'medium',
   dueDate: null,
@@ -54,7 +59,7 @@ const CREATED_TASK = {
   createdAt: new Date('2026-11-11T12:00:00Z'),
   updatedAt: new Date('2026-11-11T12:00:00Z'),
   project: { name: '项目甲', teamId: 7n },
-  assignee: null,
+  assignees: [],
 };
 
 /** 打通 requireProject（操作者 user 1 是组 7 成员） */
@@ -73,15 +78,17 @@ describe('TasksService.create 的负责人校验', () => {
   it('负责人不是本课题组成员 → 400', async () => {
     const { service, prisma, tx } = createService();
     mockCallerIsMember(prisma);
-    // resolveAssignee 内的两次回查：项目 → 组员关系（无）
+    // resolveAssignees 内批量查找成员（无）
     prisma.project.findFirst.mockResolvedValue(PROJECT);
-    prisma.teamMember.findFirst.mockResolvedValue(null);
+    prisma.teamMember.findMany
+      .mockResolvedValueOnce([{ teamId: 7n }])
+      .mockResolvedValueOnce([]);
 
     await expect(
       service.create('1', {
         projectId: '3',
         title: '冒烟任务',
-        assigneeId: '99',
+        assigneeIds: ['99'],
       }),
     ).rejects.toMatchObject({
       code: 400,
@@ -99,21 +106,29 @@ describe('TasksService.create 的负责人校验', () => {
       role: 'member',
     });
     tx.task.findFirst.mockResolvedValue(null); // 列内无任务 → sortOrder=100
-    tx.task.create.mockResolvedValue({ ...CREATED_TASK, assigneeId: 2n });
+    prisma.teamMember.findMany
+      .mockResolvedValueOnce([{ teamId: 7n }])
+      .mockResolvedValueOnce([{ userId: 2n }]);
+    tx.taskAssignee.findMany.mockResolvedValue([]);
+    tx.task.create.mockResolvedValue(CREATED_TASK);
     // create 收尾走 detail：requireTask 回查
     prisma.task.findFirst.mockResolvedValue({
       ...CREATED_TASK,
-      assigneeId: 2n,
-      assignee: { username: 'lisi', nickname: '李四' },
+      assignees: [
+        { userId: 2n, user: { id: 2n, username: 'lisi', nickname: '李四' } },
+      ],
     });
 
     const result = await service.create('1', {
       projectId: '3',
       title: '冒烟任务',
-      assigneeId: '2',
+      assigneeIds: ['2'],
     });
 
-    expect(result.assigneeName).toBe('李四');
+    expect(result.assignees).toEqual([{ userId: '2', nickname: '李四' }]);
+    expect(tx.taskAssignee.create).toHaveBeenCalledWith({
+      data: { taskId: 11n, userId: 2n },
+    });
     expect(activity.recordInTransaction).toHaveBeenCalledWith(
       tx,
       expect.objectContaining({ type: 'task_create', refId: 11n }),
@@ -132,10 +147,58 @@ describe('TasksService.create 的负责人校验', () => {
     expect(prisma.teamMember.findFirst).not.toHaveBeenCalled();
     // 读 mock.calls 显式断言，避免 expect.any 触发 no-unsafe-assignment
     const createCalls = tx.task.create.mock.calls as unknown as Array<
-      [{ data: { assigneeId: bigint | null } }]
+      [{ data: Record<string, unknown> }]
     >;
     expect(createCalls).toHaveLength(1);
-    expect(createCalls[0][0].data.assigneeId).toBeNull();
+    expect(createCalls[0][0].data).not.toHaveProperty('assigneeId');
+    expect(tx.taskAssignee.create).not.toHaveBeenCalled();
+  });
+
+  it('去重负责人，并在更新时软删移除项、恢复原关系行', async () => {
+    const { service, prisma, tx } = createService();
+    mockCallerIsMember(prisma);
+    prisma.project.findFirst.mockResolvedValue(PROJECT);
+    prisma.teamMember.findMany.mockImplementation((args: unknown) => {
+      const query = args as { where?: { userId?: { in?: bigint[] } } };
+      return Promise.resolve(
+        query.where?.userId?.in
+          ? [{ userId: 2n }, { userId: 3n }]
+          : [{ teamId: 7n }],
+      );
+    });
+    tx.task.findFirst.mockResolvedValue(null);
+    tx.task.create.mockResolvedValue(CREATED_TASK);
+    tx.taskAssignee.findMany
+      .mockResolvedValueOnce([])
+      .mockResolvedValueOnce([
+        { id: 21n, userId: 2n, deleted: 0 },
+        { id: 22n, userId: 3n, deleted: 0 },
+      ])
+      .mockResolvedValueOnce([
+        { id: 21n, userId: 2n, deleted: 1 },
+        { id: 22n, userId: 3n, deleted: 0 },
+      ]);
+    prisma.task.findFirst.mockResolvedValue({ ...CREATED_TASK, assignees: [] });
+
+    const created = await service.create('1', {
+      projectId: '3',
+      title: '双负责人',
+      assigneeIds: ['2', '2', '3'],
+    });
+    expect(tx.taskAssignee.create).toHaveBeenCalledTimes(2);
+    expect(created.assignees).toEqual([]);
+
+    await service.update('1', created.id, { assigneeIds: ['3'] });
+    expect(tx.taskAssignee.update).toHaveBeenCalledWith({
+      where: { id: 21n },
+      data: { deleted: 1 },
+    });
+    await service.update('1', created.id, { assigneeIds: ['3', '2'] });
+    expect(tx.taskAssignee.update).toHaveBeenCalledWith({
+      where: { id: 21n },
+      data: { deleted: 0 },
+    });
+    expect(tx.taskAssignee.create).toHaveBeenCalledTimes(2);
   });
 });
 

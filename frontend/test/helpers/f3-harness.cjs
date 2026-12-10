@@ -158,7 +158,7 @@ function task(id, overrides = {}) {
     projectId: 'p1',
     projectName: '项目一',
     title: `任务 ${id}`,
-    assigneeId: 'u1',
+    assignees: [{ userId: 'u1', nickname: '甲' }],
     status: 'todo',
     priority: 'medium',
     dueDate: '',

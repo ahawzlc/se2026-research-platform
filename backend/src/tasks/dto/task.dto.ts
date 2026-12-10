@@ -1,6 +1,7 @@
 import { Transform, Type } from 'class-transformer';
 import {
   IsBoolean,
+  IsArray,
   IsDateString,
   IsIn,
   IsInt,
@@ -8,6 +9,7 @@ import {
   IsOptional,
   IsString,
   Max,
+  ArrayMaxSize,
   MaxLength,
   Min,
 } from 'class-validator';
@@ -81,10 +83,15 @@ export class CreateTaskDto {
   @IsString()
   description?: string;
 
-  @ApiPropertyOptional({ description: '负责人 id；不传表示待认领' })
+  @ApiPropertyOptional({
+    description: '负责人 userId 列表；不传或空数组表示待认领，最多 50 人',
+    type: [String],
+  })
   @IsOptional()
-  @IsString()
-  assigneeId?: string;
+  @IsArray()
+  @IsString({ each: true })
+  @ArrayMaxSize(50, { message: '负责人最多 50 人' })
+  assigneeIds?: string[];
 
   @ApiPropertyOptional({
     description: '优先级',
@@ -124,10 +131,15 @@ export class UpdateTaskDto {
   @IsString()
   description?: string;
 
-  @ApiPropertyOptional({ description: '负责人 id；传空字符串表示取消指派' })
+  @ApiPropertyOptional({
+    description: '负责人 userId 列表；传空数组表示清空全部负责人，最多 50 人',
+    type: [String],
+  })
   @IsOptional()
-  @IsString()
-  assigneeId?: string;
+  @IsArray()
+  @IsString({ each: true })
+  @ArrayMaxSize(50, { message: '负责人最多 50 人' })
+  assigneeIds?: string[];
 
   @ApiPropertyOptional({ description: '优先级', enum: TASK_PRIORITIES })
   @IsOptional()

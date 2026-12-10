@@ -24,9 +24,9 @@ test('归属过滤排除他人、已完成、未指派；保留跨项目 todo/do
   const rows = [
     task('mine-a'),
     task('mine-b', { projectId: 'p2', status: 'doing' }),
-    task('other', { assigneeId: 'u2' }),
+    task('other', { assignees: [{ userId: 'u2', nickname: '乙' }] }),
     task('done', { status: 'done' }),
-    task('unassigned', { assigneeId: '' })
+    task('unassigned', { assignees: [] })
   ]
   assert.deepEqual(ids(utils.selectMyTasks(rows, 'u1')), ['mine-a', 'mine-b'])
   assert.deepEqual(ids(utils.selectMyTasks(rows)), [])
@@ -43,13 +43,19 @@ test('没有 userId 时待办为空，且不发任务请求', async () => {
 test('我的任务用 assigneeId 跨项目查询，107 条翻两页且第二页参与过滤', async () => {
   const rows = Array.from({ length: 107 }, (_, i) => task(String(i), { projectId: `p${i}` }))
   rows[103] = task('done', { status: 'done' })
-  rows[104] = task('other', { assigneeId: 'u2' })
-  rows[105] = task('unassigned', { assigneeId: '' })
+  rows[104] = task('other', { assignees: [{ userId: 'u2', nickname: '乙' }] })
+  rows[105] = task('unassigned', { assignees: [] })
+  rows[106] = task('secondary-owner', {
+    assignees: [
+      { userId: 'u2', nickname: '乙' },
+      { userId: 'u1', nickname: '甲' }
+    ]
+  })
   const api = makeApi({ fetchTasks: async ({ page, size }) => paginate(rows, page, size) })
   const utils = loadUtils(api, fixedDate(NOW))
   const result = await utils.loadMyTasks('u1')
   assert.equal(result.length, 104)
-  assert.ok(ids(result).includes('106'))
+  assert.ok(ids(result).includes('secondary-owner'))
   assert.ok(!ids(result).includes('done'))
   assert.ok(!ids(result).includes('other'))
   assert.ok(!ids(result).includes('unassigned'))
@@ -187,7 +193,7 @@ test('Dashboard 把 store.userInfo.id 传入真实加载器，不请求 /auth/me
     userInfo: { id: 'u7' },
     fetchTasks: async ({ assigneeId }) => {
       assert.equal(assigneeId, 'u7')
-      return { list: [task('mine', { assigneeId: 'u7', projectId: 'p107' })], total: 1 }
+      return { list: [task('mine', { assignees: [{ userId: 'u7', nickname: '甲' }], projectId: 'p107' })], total: 1 }
     }
   })
   t.after(app.stop)
@@ -208,7 +214,7 @@ test('没有用户信息时先 /auth/me，再按返回 id 取待办', async (t) 
     },
     fetchTasks: async ({ assigneeId }) => {
       events.push(`tasks:${assigneeId}`)
-      return { list: [task('mine', { assigneeId: 'u8' })], total: 1 }
+      return { list: [task('mine', { assignees: [{ userId: 'u8', nickname: '甲' }] })], total: 1 }
     }
   })
   t.after(app.stop)
@@ -246,7 +252,7 @@ test('汇总请求失败不影响待办；已完成/他人任务不能混入真�
     fetchTasks: async ({ assigneeId }) => {
       if (!assigneeId) throw new Error('summary-fail')
       return {
-        list: [task('mine'), task('done', { status: 'done' }), task('other', { assigneeId: 'u2' })],
+        list: [task('mine'), task('done', { status: 'done' }), task('other', { assignees: [{ userId: 'u2', nickname: '乙' }] })],
         total: 3
       }
     }
