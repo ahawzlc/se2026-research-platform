@@ -325,7 +325,8 @@ onBeforeUnmount(() => {
 <style scoped>
 .toolbar {
   display: flex;
-  gap: 12px;
+  flex-wrap: wrap;
+  gap: 14px;
   align-items: center;
 }
 
@@ -335,13 +336,16 @@ onBeforeUnmount(() => {
 
 .project-meta {
   font-size: 13px;
-  color: #909399;
+  color: var(--app-text-muted);
+  padding: 6px 10px;
+  border-radius: var(--app-radius-pill);
+  background: var(--app-surface-soft);
 }
 
 .empty-hint {
   margin: 4px 0 0;
   font-size: 13px;
-  color: #909399;
+  color: var(--app-text-muted);
 }
 
 .chart-box {
@@ -351,10 +355,10 @@ onBeforeUnmount(() => {
 
 .chart-legend {
   display: flex;
-  gap: 16px;
+  gap: 14px;
   justify-content: flex-end;
-  margin-bottom: 4px;
-  color: #606266;
+  margin: 0 4px 8px;
+  color: var(--app-text-muted);
   font-size: 12px;
 }
 
@@ -371,16 +375,16 @@ onBeforeUnmount(() => {
 }
 
 .legend-swatch.normal {
-  background: #409eff;
+  background: var(--app-primary);
 }
 
 .legend-swatch.overdue {
-  background: #f56c6c;
+  background: var(--app-danger);
 }
 
 .legend-today {
   width: 14px;
-  border-top: 2px dashed #e6a23c;
+  border-top: 2px dashed var(--app-warning);
 }
 
 @media (max-width: 720px) {

@@ -12,7 +12,10 @@ const TYPE_LABEL: Record<ApprovalType, string> = {
 }
 
 /** 审批状态徽标 */
-const STATUS_META: Record<ApprovalStatus, { label: string; tag: 'warning' | 'success' | 'danger' }> = {
+const STATUS_META: Record<
+  ApprovalStatus,
+  { label: string; tag: 'warning' | 'success' | 'danger' }
+> = {
   pending: { label: '待审批', tag: 'warning' },
   approved: { label: '已通过', tag: 'success' },
   rejected: { label: '已驳回', tag: 'danger' }
@@ -171,13 +174,17 @@ onMounted(async () => {
     <el-table v-loading="loading" :data="list">
       <el-table-column label="类型" width="110">
         <template #default="{ row }">
-          <el-tag size="small" type="info">{{ TYPE_LABEL[row.type as ApprovalType] ?? row.type }}</el-tag>
+          <el-tag size="small" type="info">
+            {{ TYPE_LABEL[row.type as ApprovalType] ?? row.type }}
+          </el-tag>
         </template>
       </el-table-column>
       <el-table-column label="审批对象" min-width="220">
         <template #default="{ row }">
           <span class="ref-title">{{ row.ref.title || '（对象已删除）' }}</span>
-          <el-tag v-if="row.ref.deleted" size="small" type="danger" class="deleted-tag">已删除</el-tag>
+          <el-tag v-if="row.ref.deleted" size="small" type="danger" class="deleted-tag">
+            已删除
+          </el-tag>
         </template>
       </el-table-column>
       <el-table-column label="课题组" min-width="140" prop="team.name" />
@@ -203,7 +210,11 @@ onMounted(async () => {
       </el-table-column>
     </el-table>
 
-    <el-empty v-if="list.length === 0 && !loading" description="这里还没有审批单" :image-size="80" />
+    <el-empty
+      v-if="list.length === 0 && !loading"
+      description="这里还没有审批单"
+      :image-size="80"
+    />
 
     <div class="pager">
       <el-pagination
@@ -234,8 +245,12 @@ onMounted(async () => {
             </el-descriptions-item>
             <el-descriptions-item label="课题组">{{ detail.team.name }}</el-descriptions-item>
             <el-descriptions-item label="发起时间">{{ detail.createdAt }}</el-descriptions-item>
-            <el-descriptions-item label="申请人">{{ detail.applicant.nickname || detail.applicant.id }}</el-descriptions-item>
-            <el-descriptions-item label="审批人">{{ detail.approver.nickname || detail.approver.id }}</el-descriptions-item>
+            <el-descriptions-item label="申请人">
+              {{ detail.applicant.nickname || detail.applicant.id }}
+            </el-descriptions-item>
+            <el-descriptions-item label="审批人">
+              {{ detail.approver.nickname || detail.approver.id }}
+            </el-descriptions-item>
             <el-descriptions-item label="申请说明" :span="2">
               {{ detail.note || '—' }}
             </el-descriptions-item>
@@ -255,7 +270,12 @@ onMounted(async () => {
               placeholder="审批意见：通过时选填；驳回时必填（将作为驳回理由通知申请人）"
             />
             <div class="decision-actions">
-              <el-button type="danger" plain :loading="decideLoading" @click="handleDecide('rejected')">
+              <el-button
+                type="danger"
+                plain
+                :loading="decideLoading"
+                @click="handleDecide('rejected')"
+              >
                 驳回
               </el-button>
               <el-button type="primary" :loading="decideLoading" @click="handleDecide('approved')">
@@ -275,27 +295,31 @@ onMounted(async () => {
 <style scoped>
 .toolbar {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 14px;
+  justify-content: space-between;
+  gap: 12px;
 }
 
 .tab-buttons {
   display: flex;
-  gap: 0;
+  flex-wrap: wrap;
+  gap: 6px;
 }
 
-.tab-buttons :deep(.el-button + .el-button) {
-  margin-left: -1px;
+.tab-buttons :deep(.el-button) {
+  margin-left: 0;
+  border-radius: var(--app-radius-pill);
 }
 
 .toolbar-hint {
   font-size: 13px;
-  color: #909399;
+  color: var(--app-text-muted);
 }
 
 .ref-title {
   font-weight: 500;
-  color: #303133;
+  color: var(--app-text);
 }
 
 .deleted-tag {
@@ -304,11 +328,13 @@ onMounted(async () => {
 
 .arrow {
   margin: 0 4px;
-  color: #909399;
+  color: var(--app-text-muted);
 }
 
 .pager {
-  margin-top: 14px;
+  margin-top: 18px;
+  padding-top: 12px;
+  border-top: 1px solid var(--app-border);
   display: flex;
   justify-content: flex-end;
 }

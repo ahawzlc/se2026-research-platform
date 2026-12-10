@@ -236,7 +236,11 @@ onMounted(async () => {
           >
             <span class="todo-title">{{ task.title }}</span>
             <span class="todo-project">{{ task.projectName }}</span>
-            <span v-if="task.dueDate" class="todo-due" :class="{ 'is-overdue': isTaskOverdue(task) }">
+            <span
+              v-if="task.dueDate"
+              class="todo-due"
+              :class="{ 'is-overdue': isTaskOverdue(task) }"
+            >
               {{ isTaskOverdue(task) ? '已逾期 ' : '' }}{{ task.dueDate }}
             </span>
             <span v-else class="todo-due">未设置截止日期</span>
@@ -380,10 +384,12 @@ onMounted(async () => {
 }
 
 .section-title {
-  margin: 20px 0 12px;
-  font-size: 15px;
-  font-weight: 500;
-  color: #303133;
+  margin: 24px 0 14px;
+  padding-left: 10px;
+  border-left: 3px solid var(--app-primary);
+  font-size: 16px;
+  font-weight: 650;
+  color: var(--app-text);
 }
 
 .section-title:first-child {
@@ -396,8 +402,8 @@ onMounted(async () => {
 
 .my-todos,
 .recent-meetings {
-  margin-bottom: 16px;
-  border-radius: 8px;
+  margin-bottom: 18px;
+  border-radius: var(--app-radius-lg);
 }
 
 .todo-head {
@@ -409,7 +415,7 @@ onMounted(async () => {
 
 .tip-text {
   margin: 8px 0;
-  color: #909399;
+  color: var(--app-text-muted);
   font-size: 13px;
 }
 
@@ -420,15 +426,15 @@ onMounted(async () => {
   width: 100%;
   padding: 10px 4px;
   border: 0;
-  border-bottom: 1px dashed #ebeef5;
+  border-bottom: 1px solid var(--app-border);
   background: transparent;
-  color: #303133;
+  color: var(--app-text);
   text-align: left;
   cursor: pointer;
 }
 
 .todo-item:hover {
-  background: #f5f7fa;
+  background: var(--app-surface-soft);
 }
 
 .todo-title {
@@ -441,7 +447,7 @@ onMounted(async () => {
 .todo-project,
 .todo-due {
   overflow: hidden;
-  color: #909399;
+  color: var(--app-text-muted);
   font-size: 12px;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -511,11 +517,11 @@ onMounted(async () => {
 }
 
 .overdue-title {
-  color: #303133;
+  color: var(--app-text);
 }
 
 .muted {
-  color: #909399;
+  color: var(--app-text-muted);
   font-size: 12px;
 }
 
@@ -533,7 +539,7 @@ onMounted(async () => {
 .project-name {
   font-size: 14px;
   font-weight: 500;
-  color: #303133;
+  color: var(--app-text);
 }
 
 .project-line {
@@ -542,7 +548,7 @@ onMounted(async () => {
   align-items: center;
   gap: 8px;
   font-size: 13px;
-  color: #606266;
+  color: var(--app-text-secondary);
 }
 
 .project-progress {
@@ -586,7 +592,7 @@ onMounted(async () => {
   align-items: center;
   gap: 8px;
   padding: 6px 0;
-  border-bottom: 1px solid #f0f0f0;
+  border-bottom: 1px solid var(--app-border);
   font-size: 13px;
 }
 
@@ -595,13 +601,13 @@ onMounted(async () => {
 }
 
 .work-title {
-  color: #303133;
+  color: var(--app-text);
 }
 
 .work-due {
   margin-left: auto;
   font-size: 12px;
-  color: #909399;
+  color: var(--app-text-muted);
   flex-shrink: 0;
 }
 

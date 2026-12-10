@@ -3,7 +3,14 @@ import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } 
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import type { FormInstance, FormRules } from 'element-plus'
-import { conversationsApi, fileApi, meetingMinutesApi, meetingsApi, projectsApi, teamsApi } from '@/api'
+import {
+  conversationsApi,
+  fileApi,
+  meetingMinutesApi,
+  meetingsApi,
+  projectsApi,
+  teamsApi
+} from '@/api'
 import type { MeetingItem } from '@/api/meetings'
 import type { MeetingMinutes } from '@/api/meeting-minutes'
 import type { MessageItem } from '@/api/conversations'
@@ -130,7 +137,7 @@ const MINUTES_SOURCE_LABEL: Record<string, string> = {
   manual: '人工填写',
   discussion: '讨论区生成',
   document: '文档生成',
-  audio: '音频生成',
+  audio: '音频生成'
 }
 
 /** 纪要状态中文名（与后端 minutes_status 冻结枚举一一对应） */
@@ -138,7 +145,7 @@ const SUMMARY_STATUS_LABEL: Record<string, string> = {
   none: '未生成',
   pending: '生成中',
   ready: '已生成',
-  failed: '生成失败',
+  failed: '生成失败'
 }
 
 /** 加载纪要（失败不阻断详情展示） */
@@ -174,10 +181,7 @@ async function handleSaveMinutes(): Promise<void> {
   if (!detail.value || minutesSaving.value) return
   minutesSaving.value = true
   try {
-    minutes.value = await meetingMinutesApi.saveMeetingMinutes(
-      detail.value.id,
-      minutesDraft.value,
-    )
+    minutes.value = await meetingMinutesApi.saveMeetingMinutes(detail.value.id, minutesDraft.value)
     minutesEditing.value = false
   } catch {
     // 提示由拦截器统一处理
@@ -204,10 +208,7 @@ async function handleUploadMaterial(): Promise<void> {
   materialUploading.value = true
   try {
     const uploaded = await fileApi.uploadFile(materialFile.value)
-    minutes.value = await meetingMinutesApi.uploadMeetingMaterial(
-      detail.value.id,
-      uploaded.id,
-    )
+    minutes.value = await meetingMinutesApi.uploadMeetingMaterial(detail.value.id, uploaded.id)
     minutesDraft.value = minutes.value.minutes
     materialFile.value = undefined
   } catch {
@@ -225,7 +226,7 @@ async function handleTodosToTasks(): Promise<void> {
     const result = await meetingMinutesApi.todosToTasks(detail.value.id)
     ElMessage.success(
       `已创建 ${result.created.length} 个任务` +
-        (result.skipped.length > 0 ? `，跳过 ${result.skipped.length} 个同名任务` : ''),
+        (result.skipped.length > 0 ? `，跳过 ${result.skipped.length} 个同名任务` : '')
     )
     // 后端会把已建任务的待办回写成 "- [x]（#id）标题"，重拉一次
     // 纪要，用户马上能在正文里看到哪些待办已转换（#107 D2）
@@ -286,8 +287,7 @@ function handleDiscussionScroll(): void {
   const el = discussionScrollRef.value
   if (!el) return
   // 距底部 40px 以内视为「贴着底部」
-  discussionPinnedToBottom.value =
-    el.scrollHeight - el.scrollTop - el.clientHeight <= 40
+  discussionPinnedToBottom.value = el.scrollHeight - el.scrollTop - el.clientHeight <= 40
 }
 
 /**
@@ -394,7 +394,7 @@ async function pollDiscussion(): Promise<void> {
   })
   if (request !== discussionRequest) return
   // 列表未读角标同步归零（Issue #71 M-2）
-  if (discussionMeetingId.value) clearMeetingUnread(discussionMeetingId.value)  // 用户没往上翻才滚到底部
+  if (discussionMeetingId.value) clearMeetingUnread(discussionMeetingId.value) // 用户没往上翻才滚到底部
   if (discussionPinnedToBottom.value) {
     await scrollDiscussionToBottom()
   }
@@ -988,7 +988,14 @@ onBeforeUnmount(() => {
       </template>
     </el-dialog>
 
-    <el-dialog v-model="detailVisible" title="会议详情" width="680px" @closed="handleDetailClosed">
+    <el-dialog
+      v-model="detailVisible"
+      title="会议详情"
+      width="680px"
+      top="4vh"
+      class="meeting-detail-dialog"
+      @closed="handleDetailClosed"
+    >
       <div v-loading="detailLoading" class="meeting-detail">
         <template v-if="detail">
           <el-descriptions :column="2" border>
@@ -1070,11 +1077,7 @@ onBeforeUnmount(() => {
               >
                 {{ minutes?.minutes ? '重新 AI 总结' : 'AI 总结' }}
               </el-button>
-              <el-button
-                v-if="!minutesEditing"
-                size="small"
-                @click="minutesEditing = true"
-              >
+              <el-button v-if="!minutesEditing" size="small" @click="minutesEditing = true">
                 手动编辑
               </el-button>
               <el-button
@@ -1108,9 +1111,7 @@ onBeforeUnmount(() => {
                 :on-change="handleMaterialChange"
                 accept=".pdf,.doc,.docx,.ppt,.pptx,.txt,.md,.mp3,.wav,.m4a,.webm,.ogg"
               >
-                <el-button size="small" :disabled="!detail">
-                  选择材料
-                </el-button>
+                <el-button size="small" :disabled="!detail">选择材料</el-button>
               </el-upload>
               <el-button
                 v-if="materialFile"
@@ -1123,9 +1124,7 @@ onBeforeUnmount(() => {
               </el-button>
             </div>
 
-            <p v-if="materialFile" class="minutes-material">
-              已选：{{ materialFile.name }}
-            </p>
+            <p v-if="materialFile" class="minutes-material">已选：{{ materialFile.name }}</p>
 
             <!-- 编辑态：文本框 -->
             <el-input
@@ -1205,11 +1204,7 @@ onBeforeUnmount(() => {
                 description="还没有人发言"
                 :image-size="50"
               />
-              <div
-                v-for="msg in discussionMessages"
-                :key="msg.id"
-                class="discussion-msg"
-              >
+              <div v-for="msg in discussionMessages" :key="msg.id" class="discussion-msg">
                 <span class="discussion-sender">{{ msg.senderName }}</span>
                 <span class="discussion-text">{{ msg.content }}</span>
                 <!-- 文件消息（线③ 收尾）：附件卡片；附件被删除时后端不下发 file，降级为纯文本 -->
@@ -1274,7 +1269,9 @@ onBeforeUnmount(() => {
               <el-button
                 type="primary"
                 :loading="discussionSending"
-                :disabled="!discussionDraft.trim() || discussionReadOnly || !discussionConversationId"
+                :disabled="
+                  !discussionDraft.trim() || discussionReadOnly || !discussionConversationId
+                "
                 @click="sendDiscussionMessage"
               >
                 发送
@@ -1399,6 +1396,22 @@ onBeforeUnmount(() => {
   display: grid;
   gap: 14px;
   min-height: 120px;
+}
+
+:global(.meeting-detail-dialog.el-dialog) {
+  display: flex;
+  max-height: 92vh;
+  flex-direction: column;
+  margin-bottom: 0;
+}
+
+:global(.meeting-detail-dialog.el-dialog .el-dialog__header) {
+  flex: none;
+}
+
+:global(.meeting-detail-dialog.el-dialog .el-dialog__body) {
+  min-height: 0;
+  overflow-y: auto;
 }
 
 .members-title {

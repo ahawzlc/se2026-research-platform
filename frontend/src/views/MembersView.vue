@@ -8,9 +8,7 @@ import type { AssignableRole, CreatedTeam, MyTeamItem, TeamMemberItem } from '@/
 /** 我的课题组列表与当前选中组 */
 const teams = ref<MyTeamItem[]>([])
 const currentTeamId = ref('')
-const currentTeam = computed(() =>
-  teams.value.find((team) => team.id === currentTeamId.value)
-)
+const currentTeam = computed(() => teams.value.find((team) => team.id === currentTeamId.value))
 /** 是否组长：控制角色修改、转让组长与移除成员入口的显隐 */
 const isOwner = computed(() => currentTeam.value?.role === 'owner')
 
@@ -310,11 +308,7 @@ onMounted(() => {
         </el-select>
         <span v-if="currentTeam" class="team-meta">入组时间：{{ currentTeam.joinedAt }}</span>
         <div class="toolbar-actions">
-          <el-button
-            v-if="isOwner"
-            :loading="inviteCodeLoading"
-            @click="handleViewInviteCode"
-          >
+          <el-button v-if="isOwner" :loading="inviteCodeLoading" @click="handleViewInviteCode">
             查看邀请码
           </el-button>
           <el-button
@@ -423,10 +417,17 @@ onMounted(() => {
     </el-dialog>
 
     <!-- 建组成功：邀请码（之后可在成员管理页重新查看） -->
-    <el-dialog :model-value="createdTeam !== null" title="课题组已创建" width="460px" @close="createdTeam = null">
+    <el-dialog
+      :model-value="createdTeam !== null"
+      title="课题组已创建"
+      width="460px"
+      @close="createdTeam = null"
+    >
       <template v-if="createdTeam">
         <p class="invite-tip">邀请码如下，请复制后发给组员（之后可随时在成员管理页重新查看）：</p>
-        <div class="invite-code" @click="copyInviteCode(createdTeam.inviteCode)">{{ createdTeam.inviteCode }}</div>
+        <div class="invite-code" @click="copyInviteCode(createdTeam.inviteCode)">
+          {{ createdTeam.inviteCode }}
+        </div>
         <p class="invite-hint">点击邀请码即可复制</p>
       </template>
       <template #footer>
@@ -448,7 +449,13 @@ onMounted(() => {
 
     <!-- 入组 -->
     <el-dialog v-model="joinVisible" title="凭邀请码入组" width="460px">
-      <el-form ref="joinFormRef" :model="joinForm" :rules="joinRules" label-width="90px" @submit.prevent>
+      <el-form
+        ref="joinFormRef"
+        :model="joinForm"
+        :rules="joinRules"
+        label-width="90px"
+        @submit.prevent
+      >
         <el-form-item label="邀请码" prop="inviteCode">
           <el-input
             v-model="joinForm.inviteCode"
@@ -469,34 +476,37 @@ onMounted(() => {
 <style scoped>
 .toolbar {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 12px;
+  width: 100%;
 }
 
 .team-select {
-  width: 280px;
+  width: min(280px, 100%);
 }
 
 .team-meta {
   font-size: 13px;
-  color: #909399;
+  color: var(--app-text-muted);
 }
 
 .toolbar-actions {
   margin-left: auto;
   display: flex;
+  flex-wrap: wrap;
   gap: 8px;
 }
 
 .empty-hint {
   margin: 4px 0 0;
   font-size: 13px;
-  color: #909399;
+  color: var(--app-text-muted);
 }
 
 .member-name {
   font-weight: 500;
-  color: #303133;
+  color: var(--app-text);
 }
 
 .member-username {
@@ -506,11 +516,13 @@ onMounted(() => {
 }
 
 .owner-self-hint {
-  color: #c0c4cc;
+  color: var(--app-text-subtle);
 }
 
 .pager {
-  margin-top: 14px;
+  margin-top: 18px;
+  padding-top: 12px;
+  border-top: 1px solid var(--app-border);
   display: flex;
   justify-content: flex-end;
 }
@@ -518,7 +530,7 @@ onMounted(() => {
 .invite-tip {
   margin: 0 0 12px;
   font-size: 13px;
-  color: #606266;
+  color: var(--app-text-secondary);
   line-height: 1.8;
 }
 
@@ -528,9 +540,10 @@ onMounted(() => {
   font-size: 24px;
   letter-spacing: 6px;
   font-weight: 600;
-  color: #303133;
-  background: #f5f7fa;
-  border-radius: 6px;
+  color: var(--app-text);
+  background: var(--app-surface-soft);
+  border: 1px dashed var(--app-border-strong);
+  border-radius: var(--app-radius-md);
   cursor: pointer;
   user-select: all;
 }
@@ -538,7 +551,7 @@ onMounted(() => {
 .invite-hint {
   margin: 8px 0 0;
   font-size: 12px;
-  color: #909399;
+  color: var(--app-text-muted);
   text-align: center;
 }
 </style>
