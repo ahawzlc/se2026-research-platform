@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, onBeforeUnmount, ref, watch } from 'vue'
+import { useRouter } from 'vue-router'
 import * as echarts from 'echarts/core'
 import { CustomChart } from 'echarts/charts'
 import { GridComponent, TooltipComponent } from 'echarts/components'
@@ -9,7 +10,15 @@ import type { CustomSeriesOption } from 'echarts/charts'
 import type { GridComponentOption, TooltipComponentOption } from 'echarts/components'
 import { projectsApi } from '@/api'
 import { today } from '@/utils/overview'
-import { buildGanttRows, ganttStatusLabel, getGanttDateRange, toGanttTime } from '@/utils/gantt'
+import {
+  buildGanttRows,
+  formatGanttAxisDate,
+  ganttRangeCrossesYear,
+  ganttStatusLabel,
+  getGanttDateRange,
+  getGanttRowForClick,
+  toGanttTime
+} from '@/utils/gantt'
 import type { GanttRow } from '@/utils/gantt'
 import type { ProjectItem } from '@/api/projects'
 
@@ -19,12 +28,14 @@ type ChartOption = ComposeOption<CustomSeriesOption | GridComponentOption | Tool
 echarts.use([CustomChart, GridComponent, TooltipComponent, CanvasRenderer])
 
 const projects = ref<ProjectItem[]>([])
+const router = useRouter()
 const currentProjectId = ref('')
 const chartRef = ref<HTMLElement | null>(null)
 const loading = ref(false)
 let chart: echarts.ECharts | null = null
 
 const currentProject = computed(() => projects.value.find((p) => p.id === currentProjectId.value))
+const chartHeight = computed(() => `${Math.max(420, rows.value.length * 64 + 100)}px`)
 
 /**
  * 甘特图行数据：里程碑按截止日期排布。
@@ -82,10 +93,17 @@ async function render(): Promise<void> {
   if (!chart) {
     chart = echarts.init(chartRef.value)
   }
+  // 行数改变时 chart-box 高度由 rows 驱动；ECharts 不会自行感知容器尺寸变化。
+  chart.resize()
   const currentDate = today()
-  const { min, max } = getGanttDateRange(rows.value, currentDate)
+  const range = getGanttDateRange(rows.value, currentDate)
+  const { min, max } = range
+  const includeYear = ganttRangeCrossesYear(range)
 
   const option: ChartOption = {
+    // 日期数据与 toGanttTime/formatGanttAxisDate 均按 UTC 零点处理；
+    // 显式启用 UTC，避免 Asia/Shanghai 等非 UTC 时区的刻度整体偏移一天。
+    useUTC: true,
     tooltip: {
       trigger: 'item',
       formatter: (params) => {
@@ -97,18 +115,22 @@ async function render(): Promise<void> {
         return `${row.name}<br/>${row.start} ~ ${row.end}<br/>${status}`
       }
     } as TooltipComponentOption,
-    grid: { left: 140, right: 32, top: 32, bottom: 48 },
+    grid: { left: 280, right: 32, top: 32, bottom: 48 },
     xAxis: {
       type: 'time',
       min,
       max,
-      axisLabel: { formatter: '{MM}-{dd}', hideOverlap: true },
+      axisLabel: {
+        formatter: (value: number) => formatGanttAxisDate(value, includeYear),
+        hideOverlap: true
+      },
       splitLine: { show: true }
     },
     yAxis: {
       type: 'category',
       data: rows.value.map((r) => r.name),
-      axisLabel: { width: 120, overflow: 'truncate' }
+      inverse: true,
+      axisLabel: { width: 240, overflow: 'break', lineHeight: 16 }
     },
     series: [
       {
@@ -208,6 +230,16 @@ async function render(): Promise<void> {
     ]
   }
   chart.setOption(option, true)
+  chart.off('click')
+  chart.on('click', (params) => {
+    if (params.componentType !== 'series' || typeof params.seriesIndex !== 'number') return
+    const row = getGanttRowForClick(rows.value, params.seriesIndex, params.dataIndex)
+    if (!row || !currentProjectId.value) return
+    void router.push({
+      name: 'projects',
+      query: { projectId: currentProjectId.value, milestoneId: row.id }
+    })
+  })
 }
 
 function handleResize(): void {
@@ -278,7 +310,12 @@ onBeforeUnmount(() => {
               今天
             </span>
           </div>
-          <div ref="chartRef" v-loading="loading" class="chart-box" />
+          <div
+            ref="chartRef"
+            v-loading="loading"
+            class="chart-box"
+            :style="{ height: chartHeight }"
+          />
         </div>
       </template>
     </el-card>
@@ -309,7 +346,7 @@ onBeforeUnmount(() => {
 
 .chart-box {
   width: 100%;
-  height: 420px;
+  min-height: 420px;
 }
 
 .chart-legend {
@@ -344,5 +381,11 @@ onBeforeUnmount(() => {
 .legend-today {
   width: 14px;
   border-top: 2px dashed #e6a23c;
+}
+
+@media (max-width: 720px) {
+  .chart-box {
+    min-height: 500px;
+  }
 }
 </style>
