@@ -53,7 +53,6 @@ model User {
   ownedTeams        Team[]              @relation("TeamOwner")
   teamMemberships   TeamMember[]
   projectMemberships ProjectMember[]
-  assignedTasks     Task[]              @relation("TaskAssignee")
   uploadedFiles     File[]              @relation("FileUploader")
   uploadedLiterature Literature[]       @relation("LiteratureUploader")
   meetingAttendances MeetingAttendee[]
@@ -219,7 +218,6 @@ model Task {
   projectId   BigInt    @map("project_id") @db.UnsignedBigInt
   title       String    @db.VarChar(200)
   description String?   @db.Text
-  assigneeId  BigInt?   @map("assignee_id") @db.UnsignedBigInt
   status      String    @default("todo") @db.VarChar(20)
   priority    String    @default("medium") @db.VarChar(10)
   dueDate     DateTime? @map("due_date") @db.Date
@@ -228,13 +226,10 @@ model Task {
   updatedAt   DateTime  @default(now()) @updatedAt @map("updated_at") @db.DateTime(0)
   deleted     Int       @default(0) @db.UnsignedTinyInt
 
-  project  Project @relation(fields: [projectId], references: [id])
-  assignee User?   @relation("TaskAssignee", fields: [assigneeId], references: [id])
-  /// V-2（#93）多负责人；assigneeId 双轨保留，删列归 V-2 业务 PR
+  project   Project        @relation(fields: [projectId], references: [id])
   assignees TaskAssignee[]
 
   @@index([projectId, status, sortOrder], map: "idx_task_project_status")
-  @@index([assigneeId], map: "idx_task_assignee")
   @@map("task")
 }
 

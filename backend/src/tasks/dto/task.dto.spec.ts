@@ -1,7 +1,7 @@
 import 'reflect-metadata';
 import { plainToInstance } from 'class-transformer';
 import { validate } from 'class-validator';
-import { ListTasksQueryDto } from './task.dto';
+import { CreateTaskDto, ListTasksQueryDto, UpdateTaskDto } from './task.dto';
 
 /**
  * 任务列表 mine 参数的回归单测。
@@ -48,5 +48,33 @@ describe('ListTasksQueryDto.mine', () => {
     expect(dto.mine).toBe(true);
     expect(dto.page).toBe(2);
     expect(dto.size).toBe(10);
+  });
+});
+
+describe('任务负责人数组 DTO', () => {
+  it('创建与更新允许空数组清空，也接受多个字符串 id', async () => {
+    for (const dto of [
+      plainToInstance(CreateTaskDto, {
+        projectId: '1',
+        title: '多人任务',
+        assigneeIds: ['2', '3'],
+      }),
+      plainToInstance(UpdateTaskDto, { assigneeIds: [] }),
+    ]) {
+      expect(await validate(dto)).toHaveLength(0);
+    }
+  });
+
+  it('负责人数组拒绝非字符串成员与超过 50 人', async () => {
+    const malformed = plainToInstance(CreateTaskDto, {
+      projectId: '1',
+      title: '非法任务',
+      assigneeIds: ['2', 3],
+    });
+    const oversized = plainToInstance(UpdateTaskDto, {
+      assigneeIds: Array.from({ length: 51 }, (_, index) => String(index + 1)),
+    });
+    expect(await validate(malformed)).not.toHaveLength(0);
+    expect(await validate(oversized)).not.toHaveLength(0);
   });
 });

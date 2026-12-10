@@ -68,6 +68,11 @@ describe('项目立项审批 (e2e)', () => {
       create: jest.fn<Promise<unknown>, [unknown]>(),
       findFirst: jest.fn<Promise<unknown>, [unknown]>(),
     },
+    taskAssignee: {
+      findMany: jest.fn<Promise<unknown[]>, [unknown]>().mockResolvedValue([]),
+      create: jest.fn<Promise<unknown>, [unknown]>(),
+      update: jest.fn<Promise<unknown>, [unknown]>(),
+    },
     milestone: { create: jest.fn<Promise<unknown>, [unknown]>() },
     approval: { create: jest.fn<Promise<unknown>, [unknown]>() },
     // 事务内查「审批人资格」；事务外的成员查询是另一个替身，两边返回值不串
@@ -414,14 +419,13 @@ describe('项目立项审批 (e2e)', () => {
       projectId: 5n,
       title: '冒烟任务',
       description: '',
-      assigneeId: null,
       status: 'todo',
       priority: 'medium',
       dueDate: null,
       sortOrder: 100,
       createdAt: new Date('2026-12-05T10:00:00Z'),
       project: { name: '校园二手书平台', teamId: 7n },
-      assignee: null,
+      assignees: [],
     };
 
     // 待审批项目：建任务 / 建里程碑都 403

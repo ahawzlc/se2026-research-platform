@@ -22,9 +22,7 @@ export interface TaskItem {
   projectName: string;
   title: string;
   description: string;
-  assigneeId: string;
-  /** 负责人展示信息；未指派时为空 */
-  assigneeName: string;
+  assignees: Array<{ userId: string; nickname: string }>;
   status: string;
   priority: string;
   dueDate: string;
@@ -90,8 +88,12 @@ export class TasksService {
         where,
         include: {
           project: { select: { name: true, teamId: true } },
-          assignee: {
-            select: { username: true, nickname: true },
+          assignees: {
+            where: { deleted: 0 },
+            include: {
+              user: { select: { id: true, username: true, nickname: true } },
+            },
+            orderBy: { id: 'asc' },
           },
         },
         orderBy: [{ status: 'asc' }, { sortOrder: 'asc' }, { id: 'asc' }],
@@ -114,7 +116,13 @@ export class TasksService {
       where: { id: task.id, deleted: 0 },
       include: {
         project: { select: { name: true, teamId: true } },
-        assignee: { select: { username: true, nickname: true } },
+        assignees: {
+          where: { deleted: 0 },
+          include: {
+            user: { select: { id: true, username: true, nickname: true } },
+          },
+          orderBy: { id: 'asc' },
+        },
       },
     });
     if (!row) {
@@ -127,7 +135,10 @@ export class TasksService {
   async create(userId: string, dto: CreateTaskDto): Promise<TaskItem> {
     const project = await this.requireProject(dto.projectId, userId);
     assertProjectNotBlocked(project, '任务');
-    const assigneeId = await this.resolveAssignee(dto.assigneeId, project.id);
+    const assigneeIds = await this.resolveAssignees(
+      dto.assigneeIds,
+      project.id,
+    );
 
     const task = await this.prisma.$transaction(async (tx) => {
       const created = await tx.task.create({
@@ -135,7 +146,6 @@ export class TasksService {
           projectId: project.id,
           title: dto.title,
           description: dto.description ?? '',
-          assigneeId,
           status: dto.status ?? 'todo',
           priority: dto.priority ?? 'medium',
           dueDate: dto.dueDate ? toDate(dto.dueDate) : null,
@@ -146,6 +156,7 @@ export class TasksService {
           ),
         },
       });
+      await this.syncAssignees(tx, created.id, assigneeIds);
       // 埋点与业务写入同事务（docs/03 第二节）
       await this.activity.recordInTransaction(tx, {
         userId,
@@ -167,26 +178,28 @@ export class TasksService {
     dto: UpdateTaskDto,
   ): Promise<TaskItem> {
     const task = await this.requireTask(taskIdParam, userId);
-    const assigneeId =
-      dto.assigneeId === undefined
+    const assigneeIds =
+      dto.assigneeIds === undefined
         ? undefined
-        : dto.assigneeId === ''
-          ? null
-          : await this.resolveAssignee(dto.assigneeId, task.projectId);
+        : await this.resolveAssignees(dto.assigneeIds, task.projectId);
 
-    await this.prisma.task.update({
-      where: { id: task.id },
-      data: {
-        ...(dto.title !== undefined ? { title: dto.title } : {}),
-        ...(dto.description !== undefined
-          ? { description: dto.description }
-          : {}),
-        ...(dto.priority !== undefined ? { priority: dto.priority } : {}),
-        ...(dto.dueDate !== undefined
-          ? { dueDate: dto.dueDate ? toDate(dto.dueDate) : null }
-          : {}),
-        ...(assigneeId !== undefined ? { assigneeId } : {}),
-      },
+    await this.prisma.$transaction(async (tx) => {
+      await tx.task.update({
+        where: { id: task.id },
+        data: {
+          ...(dto.title !== undefined ? { title: dto.title } : {}),
+          ...(dto.description !== undefined
+            ? { description: dto.description }
+            : {}),
+          ...(dto.priority !== undefined ? { priority: dto.priority } : {}),
+          ...(dto.dueDate !== undefined
+            ? { dueDate: dto.dueDate ? toDate(dto.dueDate) : null }
+            : {}),
+        },
+      });
+      if (assigneeIds !== undefined) {
+        await this.syncAssignees(tx, task.id, assigneeIds);
+      }
     });
     return this.detail(userId, taskIdParam);
   }
@@ -344,10 +357,17 @@ export class TasksService {
     }
     if (query.assigneeId) {
       const assigneeId = parseId(query.assigneeId);
-      where.assigneeId = assigneeId === null ? BigInt(-1) : assigneeId;
+      where.assignees = {
+        some: {
+          userId: assigneeId === null ? BigInt(-1) : assigneeId,
+          deleted: 0,
+        },
+      };
     }
     if (query.mine) {
-      where.assigneeId = BigInt(userId);
+      where.assignees = {
+        some: { userId: BigInt(userId), deleted: 0 },
+      };
     }
     return where;
   }
@@ -394,33 +414,79 @@ export class TasksService {
     return project;
   }
 
-  /** 校验负责人属于本课题组；不传表示待认领 */
-  private async resolveAssignee(
-    assigneeIdParam: string | undefined,
+  /** 校验负责人都属于本课题组；去重并保留请求顺序 */
+  private async resolveAssignees(
+    assigneeIdsParam: string[] | undefined,
     projectId: bigint,
-  ): Promise<bigint | null> {
-    if (!assigneeIdParam) {
-      return null;
+  ): Promise<bigint[]> {
+    if (!assigneeIdsParam?.length) return [];
+    const ids: bigint[] = [];
+    const seen = new Set<string>();
+    for (const raw of assigneeIdsParam) {
+      const id = parseId(raw);
+      if (id === null) throw BizException.param('assigneeIds 含非法 id');
+      if (seen.has(id.toString())) continue;
+      seen.add(id.toString());
+      ids.push(id);
     }
-    const assigneeId = parseId(assigneeIdParam);
-    if (assigneeId === null) {
-      throw BizException.param('assigneeId 非法');
-    }
-    // 调用前均已过 requireProject，项目必然存在
+    if (ids.length > 50) throw BizException.param('负责人最多 50 人');
+
     const project = await this.prisma.project.findFirst({
       where: { id: projectId, deleted: 0 },
       select: { teamId: true },
     });
     if (project) {
-      const member = await this.prisma.teamMember.findFirst({
-        where: { teamId: project.teamId, userId: assigneeId, deleted: 0 },
-        select: { id: true },
+      const members = await this.prisma.teamMember.findMany({
+        where: { teamId: project.teamId, userId: { in: ids }, deleted: 0 },
+        select: { userId: true },
       });
-      if (!member) {
+      const memberIds = new Set(
+        members.map((member) => member.userId.toString()),
+      );
+      if (ids.some((id) => !memberIds.has(id.toString()))) {
         throw BizException.param('负责人必须是本课题组成员');
       }
     }
-    return assigneeId;
+    return ids;
+  }
+
+  /** 替换负责人集合；唯一键包含软删行，恢复时必须更新原行。 */
+  private async syncAssignees(
+    tx: Prisma.TransactionClient,
+    taskId: bigint,
+    assigneeIds: bigint[],
+  ): Promise<void> {
+    const existing = await tx.taskAssignee.findMany({
+      where: { taskId },
+      select: { id: true, userId: true, deleted: true },
+    });
+    const wanted = new Set(assigneeIds.map((id) => id.toString()));
+    const existingByUser = new Map(
+      existing.map((row) => [row.userId.toString(), row]),
+    );
+
+    for (const row of existing) {
+      const userId = row.userId.toString();
+      if (!wanted.has(userId) && row.deleted === 0) {
+        await tx.taskAssignee.update({
+          where: { id: row.id },
+          data: { deleted: 1 },
+        });
+      }
+    }
+    for (const userId of assigneeIds) {
+      const previous = existingByUser.get(userId.toString());
+      if (previous) {
+        if (previous.deleted !== 0) {
+          await tx.taskAssignee.update({
+            where: { id: previous.id },
+            data: { deleted: 0 },
+          });
+        }
+      } else {
+        await tx.taskAssignee.create({ data: { taskId, userId } });
+      }
+    }
   }
 
   /** 目标列的下一个排序值：取该列最大 sort_order + STEP */
@@ -494,14 +560,16 @@ export class TasksService {
     projectId: bigint;
     title: string;
     description: string | null;
-    assigneeId: bigint | null;
     status: string;
     priority: string;
     dueDate: Date | null;
     sortOrder: number;
     createdAt: Date;
     project: { name: string };
-    assignee: { username: string; nickname: string } | null;
+    assignees: Array<{
+      userId: bigint;
+      user: { id: bigint; username: string; nickname: string };
+    }>;
   }): TaskItem {
     return {
       id: toIdString(row.id),
@@ -509,10 +577,10 @@ export class TasksService {
       projectName: row.project.name,
       title: row.title,
       description: row.description ?? '',
-      assigneeId: row.assigneeId === null ? '' : toIdString(row.assigneeId),
-      assigneeName: row.assignee
-        ? row.assignee.nickname || row.assignee.username
-        : '',
+      assignees: row.assignees.map((assignee) => ({
+        userId: toIdString(assignee.userId),
+        nickname: assignee.user.nickname || assignee.user.username,
+      })),
       status: row.status,
       priority: row.priority,
       dueDate: formatDate(row.dueDate),

@@ -100,28 +100,39 @@ maybe('项目与任务链真库集成（线④ T-1b）', () => {
     const created = await task();
     expect(created).toMatchObject({
       projectId: project.id,
-      assigneeId: '',
+      assignees: [],
       status: 'todo',
       sortOrder: 100,
     });
     const assigned = await http<TaskItem>('put', `/tasks/${created.id}`, {
-      assigneeId: member().userId,
+      assigneeIds: [member().userId, alice().userId],
       title: '同组成员负责',
       dueDate: '2026-12-01',
     });
     expect(assigned).toMatchObject({
-      assigneeId: member().userId,
       title: '同组成员负责',
       dueDate: '2026-12-01',
     });
+    expect(assigned.assignees.map((assignee) => assignee.userId)).toEqual([
+      member().userId,
+      alice().userId,
+    ]);
     await state(created.id, 'doing', member().token);
     expect(await state(created.id, 'done', member().token)).toMatchObject({
       status: 'done',
     });
     expect(
+      await f.prisma.taskAssignee.findMany({
+        where: { taskId: BigInt(created.id), deleted: 0 },
+        orderBy: { id: 'asc' },
+      }),
+    ).toMatchObject([
+      { userId: BigInt(member().userId), deleted: 0 },
+      { userId: BigInt(alice().userId), deleted: 0 },
+    ]);
+    expect(
       await f.prisma.task.findUnique({ where: { id: BigInt(created.id) } }),
     ).toMatchObject({
-      assigneeId: BigInt(member().userId),
       status: 'done',
       deleted: 0,
     });
@@ -169,7 +180,7 @@ maybe('项目与任务链真库集成（线④ T-1b）', () => {
     const second = await task('第二页');
     const third = await task('另一状态');
     for (const id of [first.id, second.id, third.id])
-      await http('put', `/tasks/${id}`, { assigneeId: member().userId });
+      await http('put', `/tasks/${id}`, { assigneeIds: [member().userId] });
     await state(third.id, 'doing');
     const query = {
       projectId: project.id,
@@ -191,9 +202,63 @@ maybe('项目与任务链真库集成（线④ T-1b）', () => {
     ).toMatchObject({ total: 0, list: [] });
   });
 
+  it('多负责人可按任一负责人查询并同步 F-3 mine；替换移除后重新添加恢复原行', async () => {
+    const created = await http<TaskItem>(
+      'post',
+      '/tasks',
+      {
+        projectId: project.id,
+        title: '多人共同负责',
+        assigneeIds: [member().userId, member().userId, alice().userId],
+      },
+      alice().token,
+      201,
+    );
+    expect(created.assignees.map((assignee) => assignee.userId)).toEqual([
+      member().userId,
+      alice().userId,
+    ]);
+    for (const userId of [member().userId, alice().userId]) {
+      expect(
+        (await list({ projectId: project.id, assigneeId: userId })).list.map(
+          (row) => row.id,
+        ),
+      ).toContain(created.id);
+    }
+    expect(
+      (
+        await list({ projectId: project.id, mine: true }, member().token)
+      ).list.map((row) => row.id),
+    ).toContain(created.id);
+
+    const original = await f.prisma.taskAssignee.findFirstOrThrow({
+      where: { taskId: BigInt(created.id), userId: BigInt(member().userId) },
+    });
+    await http('put', `/tasks/${created.id}`, {
+      assigneeIds: [alice().userId],
+    });
+    expect(
+      await f.prisma.taskAssignee.findUnique({ where: { id: original.id } }),
+    ).toMatchObject({ deleted: 1 });
+
+    await http('put', `/tasks/${created.id}`, {
+      assigneeIds: [member().userId, alice().userId],
+    });
+    expect(
+      await f.prisma.taskAssignee.findUnique({ where: { id: original.id } }),
+    ).toMatchObject({ deleted: 0 });
+    expect(
+      await f.prisma.taskAssignee.count({
+        where: { taskId: BigInt(created.id), userId: BigInt(member().userId) },
+      }),
+    ).toBe(1);
+  });
+
   it('任务逻辑删除：行保留、列表/详情/项目计数排除，完成贡献变为inactive_task', async () => {
     const created = await task();
-    await http('put', `/tasks/${created.id}`, { assigneeId: alice().userId });
+    await http('put', `/tasks/${created.id}`, {
+      assigneeIds: [alice().userId],
+    });
     await state(created.id, 'done');
     expect((await stats()).sampleSize).toBe(2);
     await http('delete', `/tasks/${created.id}`);
@@ -228,7 +293,9 @@ maybe('项目与任务链真库集成（线④ T-1b）', () => {
 
   it('项目逻辑删除：任务不级联改删，但项目/任务列表、详情、计数与来源均不可见', async () => {
     const created = await task();
-    await http('put', `/tasks/${created.id}`, { assigneeId: member().userId });
+    await http('put', `/tasks/${created.id}`, {
+      assigneeIds: [member().userId],
+    });
     await state(created.id, 'done');
     const kept = await http<ProjectItem>(
       'post',
@@ -345,14 +412,13 @@ maybe('项目与任务链真库集成（线④ T-1b）', () => {
     const own = await http<TaskItem>(
       'post',
       '/tasks',
-      { projectId: b.id, title: 'B组自己的任务', assigneeId: bob().userId },
+      { projectId: b.id, title: 'B组自己的任务', assigneeIds: [bob().userId] },
       bob().token,
       201,
     );
-    // 故意构造历史异常数据，校验权限不被assigneeId绕过；不是业务授权操作。
-    await f.prisma.task.update({
-      where: { id: BigInt(a.id) },
-      data: { assigneeId: BigInt(bob().userId) },
+    // 故意构造历史异常数据，校验权限不被负责人过滤绕过；不是业务授权操作。
+    await f.prisma.taskAssignee.create({
+      data: { taskId: BigInt(a.id), userId: BigInt(bob().userId) },
     });
     const tasks = await list({}, bob().token);
     expect(tasks.list.map((row) => row.id)).toContain(own.id);
@@ -494,7 +560,7 @@ maybe('项目与任务链真库集成（线④ T-1b）', () => {
     await http(
       'post',
       '/tasks',
-      { projectId: project.id, title: '非法指派', assigneeId: bob().userId },
+      { projectId: project.id, title: '非法指派', assigneeIds: [bob().userId] },
       alice().token,
       400,
     );
@@ -508,13 +574,15 @@ maybe('项目与任务链真库集成（线④ T-1b）', () => {
     await http(
       'put',
       `/tasks/${created.id}`,
-      { assigneeId: bob().userId },
+      { assigneeIds: [bob().userId] },
       alice().token,
       400,
     );
     expect(
-      await f.prisma.task.findUnique({ where: { id: BigInt(created.id) } }),
-    ).toMatchObject({ assigneeId: null });
+      await f.prisma.taskAssignee.findMany({
+        where: { taskId: BigInt(created.id) },
+      }),
+    ).toEqual([]);
   });
 
   it('成员关系被逻辑删除后，旧JWT不再能读写该组项目和任务', async () => {

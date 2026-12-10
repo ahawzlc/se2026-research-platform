@@ -303,9 +303,9 @@ describe('我的待办筛选', () => {
 
 describe('按负责人过滤', () => {
   const tasks = [
-    task({ id: '1', assigneeId: 'u1', status: 'todo' }),
-    task({ id: '2', assigneeId: 'u2', status: 'todo' }),
-    task({ id: '3', assigneeId: 'u1', status: 'done' })
+    task({ id: '1', assignees: [{ userId: 'u1', nickname: '成员一' }], status: 'todo' }),
+    task({ id: '2', assignees: [{ userId: 'u2', nickname: '成员二' }], status: 'todo' }),
+    task({ id: '3', assignees: [{ userId: 'u1', nickname: '成员一' }], status: 'done' })
   ]
 
   it('只保留自己的未完成任务', () => {

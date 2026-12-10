@@ -94,6 +94,9 @@ export class ProjectTaskFixture {
           await tx.activityLog.deleteMany({
             where: { teamId: { in: this.teamIds } },
           });
+          await tx.taskAssignee.deleteMany({
+            where: { taskId: { in: taskIds } },
+          });
           await tx.task.deleteMany({
             where: { projectId: { in: projectIds } },
           });

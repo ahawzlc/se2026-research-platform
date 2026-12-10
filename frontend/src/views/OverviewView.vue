@@ -116,7 +116,7 @@ const STATUS_META: Record<TaskStatus, { label: string; type: 'info' | 'warning' 
 const memberGroups = computed(() => {
   const groups = new Map<string, TaskItem[]>()
   for (const task of visibleTasks.value) {
-    const key = task.assigneeName || '待认领'
+    const key = task.assignees.map((assignee) => assignee.nickname).join('、') || '待认领'
     groups.set(key, [...(groups.get(key) ?? []), task])
   }
   return [...groups.entries()]
@@ -277,7 +277,9 @@ onMounted(async () => {
           <span class="overdue-date">{{ task.dueDate }}</span>
           <span class="overdue-title">{{ task.title }}</span>
           <span class="muted">{{ task.projectName }}</span>
-          <span class="muted">{{ task.assigneeName || '待认领' }}</span>
+          <span class="muted">
+            {{ task.assignees.map((assignee) => assignee.nickname).join('、') || '待认领' }}
+          </span>
         </div>
         <div v-for="m in snapshot?.overdueMilestones" :key="'m' + m.id" class="overdue-item">
           <span class="overdue-date">{{ m.dueDate }}</span>
