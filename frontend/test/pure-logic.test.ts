@@ -259,6 +259,16 @@ describe('我的待办筛选', () => {
     const result = filterMyTasks(tasks, 'all', now)
     expect(result[result.length - 1].title).toBe('无日期')
   })
+
+  it('无日期任务出现在输入中段时仍排在所有有日期任务之后', () => {
+    const interleaved = [
+      task({ id: '6', title: '周日', dueDate: '2026-11-29' }),
+      task({ id: '7', title: '无日期', dueDate: '' }),
+      task({ id: '8', title: '昨天', dueDate: '2026-11-26' })
+    ]
+    const result = filterMyTasks(interleaved, 'all', now)
+    expect(result.map((item) => item.title)).toEqual(['昨天', '周日', '无日期'])
+  })
 })
 
 describe('按负责人过滤', () => {
