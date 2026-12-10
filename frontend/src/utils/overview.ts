@@ -55,6 +55,8 @@ export interface OverviewSnapshot {
 }
 
 export async function loadOverview(): Promise<OverviewSnapshot> {
+  // The overdue banner is a bounded snapshot: first 100 projects, then first 100 tasks per project.
+  // Keep this scope explicit; the cross-project "My tasks" card uses fetchAllTasks separately.
   const projectResult = await projectsApi.fetchProjects({ page: 1, size: 100 })
   const projects = projectResult.list
 
