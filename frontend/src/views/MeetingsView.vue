@@ -672,7 +672,7 @@ async function handleSubmit(): Promise<void> {
     } else {
       await meetingsApi.updateMeeting(editingId.value, {
         title: form.title.trim(),
-        heldAt: form.heldAt || undefined,
+        heldAt: form.heldAt || null,
         location: form.location.trim(),
         content: form.content,
         attendeeIds: form.attendeeIds
@@ -706,6 +706,45 @@ async function removeMeeting(row: MeetingItem): Promise<void> {
   await meetingsApi.deleteMeeting(row.id)
   ElMessage.success('会议已删除')
   await loadMeetings()
+}
+
+async function endMeetingEarly(): Promise<void> {
+  const target = detail.value
+  if (!target || !target.canManage || target.status === 'ended') return
+
+  const confirmed = await ElMessageBox.confirm(
+    `确定提前结束会议“${target.title}”吗？结束后会议讨论区将立即只读。`,
+    '提前结束会议',
+    {
+      type: 'warning',
+      confirmButtonText: '提前结束',
+      cancelButtonText: '取消'
+    }
+  ).catch(() => false)
+  if (!confirmed) return
+
+  let ended: MeetingItem
+  try {
+    ended = await meetingsApi.endMeeting(target.id)
+  } catch {
+    // 请求拦截器已提示错误；保留详情和讨论区当前状态，供用户重试。
+    return
+  }
+  detail.value = ended
+  const index = meetings.value.findIndex((item) => item.id === ended.id)
+  if (index >= 0) meetings.value[index] = ended
+  discussionReadOnly.value = true
+  discussionReadOnlyReason.value = '会议已结束，讨论区只读'
+  stopDiscussionPolling()
+  ElMessage.success('会议已结束')
+  await loadMeetings()
+}
+
+function editDetailMeeting(): void {
+  const target = detail.value
+  if (!target?.canManage) return
+  detailVisible.value = false
+  openEdit(target)
 }
 
 let detailRequest = 0
@@ -851,11 +890,13 @@ onBeforeUnmount(() => {
             </template>
           </el-table-column>
 
-          <el-table-column label="操作" width="190" fixed="right">
+          <el-table-column label="操作" width="220" fixed="right">
             <template #default="{ row }">
               <el-button link type="primary" @click="openDetail(row)">详情</el-button>
-              <el-button link @click="openEdit(row)">编辑</el-button>
-              <el-button link type="danger" @click="removeMeeting(row)">删除</el-button>
+              <el-button v-if="row.canManage" link @click="openEdit(row)">编辑</el-button>
+              <el-button v-if="row.canManage" link type="danger" @click="removeMeeting(row)">
+                删除
+              </el-button>
             </template>
           </el-table-column>
         </el-table>
@@ -1280,6 +1321,18 @@ onBeforeUnmount(() => {
           </div>
         </template>
       </div>
+      <template #footer>
+        <el-button
+          v-if="detail?.canManage"
+          :disabled="detail.status === 'ended'"
+          type="warning"
+          @click="endMeetingEarly"
+        >
+          提前结束
+        </el-button>
+        <el-button v-if="detail?.canManage" @click="editDetailMeeting">编辑会议</el-button>
+        <el-button @click="detailVisible = false">关闭</el-button>
+      </template>
     </el-dialog>
   </div>
 </template>

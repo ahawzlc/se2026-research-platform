@@ -6,7 +6,12 @@ import {
   Matches,
   MaxLength,
 } from 'class-validator';
+import { Transform } from 'class-transformer';
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
+
+function normalizeHeldAt(value: unknown): unknown {
+  return value === '' ? null : value;
+}
 
 /** 会议时间格式：yyyy-MM-dd HH:mm:ss（北京时间） */
 export const MEETING_TIME_PATTERN = /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/;
@@ -67,12 +72,14 @@ export class UpdateMeetingDto {
 
   @ApiPropertyOptional({
     description: '召开时间 yyyy-MM-dd HH:mm:ss（北京时间）；传空字符串表示清空',
+    nullable: true,
   })
+  @Transform(({ value }) => normalizeHeldAt(value))
   @IsOptional()
   @Matches(MEETING_TIME_PATTERN, {
     message: 'heldAt 需为 yyyy-MM-dd HH:mm:ss 格式',
   })
-  heldAt?: string;
+  heldAt?: string | null;
 
   @ApiPropertyOptional({
     description: '地点；传空字符串表示清空',

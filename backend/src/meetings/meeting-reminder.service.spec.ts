@@ -31,6 +31,7 @@ describe('MeetingReminderService', () => {
     expect(prisma.meeting.findMany).toHaveBeenCalledWith({
       where: {
         deleted: 0,
+        endedAt: null,
         heldAt: {
           gte: now,
           lte: new Date(now.getTime() + 60 * 60_000),

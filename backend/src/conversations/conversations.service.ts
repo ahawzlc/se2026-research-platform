@@ -753,12 +753,12 @@ export class ConversationsService {
     }
     const meeting = await this.prisma.meeting.findFirst({
       where: { id: conversation.refId },
-      select: { heldAt: true, deleted: true },
+      select: { heldAt: true, endedAt: true, deleted: true },
     });
     if (!meeting || (meeting.deleted ?? 0) !== 0) {
       return { readOnly: true, reason: '会议已删除，讨论区只读' };
     }
-    if (isMeetingEnded(meeting.heldAt)) {
+    if (isMeetingEnded(meeting.heldAt, new Date(), meeting.endedAt)) {
       return { readOnly: true, reason: '会议已结束，讨论区只读' };
     }
     return { readOnly: false, reason: '' };
@@ -1112,7 +1112,7 @@ export class ConversationsService {
     if (conversation.type === 'meeting' && conversation.refId !== null) {
       const meeting = await this.prisma.meeting.findFirst({
         where: { id: conversation.refId },
-        select: { heldAt: true, deleted: true },
+        select: { heldAt: true, endedAt: true, deleted: true },
       });
       if (!meeting) {
         // 会议行已不存在（异常数据）：不放行，交由上层处理
@@ -1122,7 +1122,7 @@ export class ConversationsService {
       if ((meeting.deleted ?? 0) !== 0) {
         throw BizException.forbidden('会议已删除，讨论区只读，不能再发言');
       }
-      if (isMeetingEnded(meeting.heldAt)) {
+      if (isMeetingEnded(meeting.heldAt, new Date(), meeting.endedAt)) {
         throw BizException.forbidden('会议已结束，讨论区只读，不能再发言');
       }
     }

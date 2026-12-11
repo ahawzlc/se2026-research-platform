@@ -8,12 +8,14 @@ interface MeetingRow {
   projectId: bigint;
   title: string;
   heldAt: Date | null;
+  endedAt: Date | null;
+  creatorId: bigint | null;
   location: string | null;
   content: string | null;
   createdAt: Date;
   updatedAt: Date;
   deleted: number;
-  project: { name: string };
+  project: { name: string; teamId: bigint };
   attendees: Array<{
     userId: bigint;
     user: {
@@ -39,12 +41,14 @@ function buildMeeting(overrides: Partial<MeetingRow> = {}): MeetingRow {
     projectId: 3n,
     title: '周会',
     heldAt: new Date('2026-11-10T06:30:00Z'), // 北京时间 14:30
+    endedAt: null,
+    creatorId: 1n,
     location: '线上',
     content: '讨论进度',
     createdAt: new Date('2026-11-05T02:00:00Z'),
     updatedAt: new Date('2026-11-05T02:00:00Z'),
     deleted: 0,
-    project: { name: '智能感知实验平台' },
+    project: { name: '智能感知实验平台', teamId: 7n },
     attendees: [],
     ...overrides,
   };
@@ -74,6 +78,7 @@ function createService() {
       findMany: jest.fn<Promise<MeetingRow[]>, [unknown]>(),
       count: jest.fn<Promise<number>, [unknown]>(),
       update: jest.fn<Promise<MeetingRow>, [unknown]>(),
+      updateMany: jest.fn<Promise<{ count: number }>, [unknown]>(),
     },
     meetingAttendee: {
       createMany: jest.fn<Promise<{ count: number }>, [unknown]>(),
@@ -89,7 +94,10 @@ function createService() {
     },
     teamMember: {
       findFirst: jest.fn<Promise<unknown>, [unknown]>(),
-      findMany: jest.fn<Promise<Array<{ userId: bigint }>>, [unknown]>(),
+      findMany: jest.fn<
+        Promise<Array<{ userId: bigint; teamId?: bigint; role?: string }>>,
+        [unknown]
+      >(),
     },
     // 未读角标聚合（Issue #71 M-2）需要查讨论区会话与消息
     conversation: {
@@ -185,6 +193,7 @@ describe('MeetingsService.create', () => {
         projectId: 3n,
         title: '周会',
         heldAt: new Date('2026-11-10T06:30:00Z'),
+        creatorId: 1n,
         location: '线上',
         content: '讨论进度',
       },
@@ -253,9 +262,70 @@ describe('MeetingsService.create', () => {
     expect(createCalls).toHaveLength(1);
     expect(createCalls[0][0].data.heldAt).toBeNull();
   });
+
+  it('创建时把操作者写为 creatorId', async () => {
+    const { service, prisma, tx } = createService();
+    prisma.project.findFirst.mockResolvedValue({ id: 3n, teamId: 7n });
+    prisma.teamMember.findFirst.mockResolvedValue({
+      teamId: 7n,
+      userId: 2n,
+      role: 'member',
+    });
+    tx.meeting.create.mockResolvedValue(buildMeeting({ creatorId: 2n }));
+    prisma.meeting.findFirst.mockResolvedValue(buildMeeting({ creatorId: 2n }));
+
+    await service.create('2', { projectId: '3', title: '成员发起会议' });
+
+    const createCall = tx.meeting.create.mock.calls[0][0] as {
+      data: { creatorId: bigint };
+    };
+    expect(createCall.data.creatorId).toBe(2n);
+  });
 });
 
 describe('MeetingsService.update', () => {
+  it('创建人可编辑；普通组员不能编辑其他人的会议', async () => {
+    const { service, prisma } = createService();
+    prisma.meeting.findFirst.mockResolvedValue(buildMeeting({ creatorId: 2n }));
+    prisma.project.findFirst.mockResolvedValue({ id: 3n, teamId: 7n });
+    prisma.teamMember.findFirst.mockResolvedValue({
+      teamId: 7n,
+      userId: 1n,
+      role: 'member',
+    });
+
+    await expectBizError(
+      service.update('1', '5', { title: '被拒绝' }),
+      403,
+      '仅会议创建人或课题组组长/管理员可操作',
+    );
+    expect(prisma.$transaction).not.toHaveBeenCalled();
+  });
+
+  it('课题组管理员可编辑他人创建的会议', async () => {
+    const { service, prisma, tx } = createService();
+    prisma.meeting.findFirst.mockResolvedValue(buildMeeting({ creatorId: 2n }));
+    prisma.project.findFirst.mockResolvedValue({ id: 3n, teamId: 7n });
+    prisma.teamMember.findFirst.mockResolvedValue({
+      teamId: 7n,
+      userId: 1n,
+      role: 'admin',
+    });
+    tx.meeting.update.mockResolvedValue(
+      buildMeeting({ title: '管理员已编辑' }),
+    );
+    prisma.meeting.findFirst
+      .mockResolvedValueOnce(buildMeeting({ creatorId: 2n }))
+      .mockResolvedValueOnce(buildMeeting({ title: '管理员已编辑' }));
+
+    await service.update('1', '5', { title: '管理员已编辑' });
+
+    expect(tx.meeting.update).toHaveBeenCalledWith({
+      where: { id: 5n },
+      data: { title: '管理员已编辑' },
+    });
+  });
+
   it('参会人全量替换：移除的软删 + 撤销埋点，新增的写行 + 写埋点', async () => {
     const { service, prisma, tx, activity } = createService();
     prisma.meeting.findFirst.mockResolvedValue(buildMeeting());
@@ -360,6 +430,150 @@ describe('MeetingsService.remove', () => {
     });
     expect(activity.revoke).not.toHaveBeenCalled();
   });
+
+  it('普通组员不能删除其他人的会议', async () => {
+    const { service, prisma } = createService();
+    prisma.meeting.findFirst.mockResolvedValue(buildMeeting({ creatorId: 2n }));
+    prisma.project.findFirst.mockResolvedValue({ id: 3n, teamId: 7n });
+    prisma.teamMember.findFirst.mockResolvedValue({
+      teamId: 7n,
+      userId: 1n,
+      role: 'member',
+    });
+
+    await expectBizError(
+      service.remove('1', '5'),
+      403,
+      '仅会议创建人或课题组组长/管理员可操作',
+    );
+    expect(prisma.meeting.update).not.toHaveBeenCalled();
+  });
+});
+
+describe('MeetingsService.end', () => {
+  it('有权限的用户提前结束未开始会议并立即返回 ended', async () => {
+    const now = new Date('2026-11-24T00:00:00.000Z');
+    jest.useFakeTimers().setSystemTime(now);
+    const { service, prisma } = createService();
+    prisma.meeting.findFirst
+      .mockResolvedValueOnce(
+        buildMeeting({
+          heldAt: new Date(now.getTime() + 60 * 60_000),
+          creatorId: 2n,
+        }),
+      )
+      .mockResolvedValueOnce(
+        buildMeeting({
+          heldAt: new Date(now.getTime() + 60 * 60_000),
+          endedAt: now,
+          creatorId: 2n,
+        }),
+      )
+      .mockResolvedValueOnce(
+        buildMeeting({
+          heldAt: new Date(now.getTime() + 60 * 60_000),
+          endedAt: now,
+          creatorId: 2n,
+        }),
+      );
+    prisma.project.findFirst.mockResolvedValue({ id: 3n, teamId: 7n });
+    prisma.teamMember.findFirst.mockResolvedValue({
+      teamId: 7n,
+      userId: 1n,
+      role: 'admin',
+    });
+    prisma.meeting.updateMany.mockResolvedValue({ count: 1 });
+
+    try {
+      const result = await service.end('1', '5');
+      expect(result.status).toBe('ended');
+      expect(result.endedAt).toBe('2026-11-24 08:00:00');
+      expect(prisma.meeting.updateMany).toHaveBeenCalledWith({
+        where: { id: 5n, deleted: 0, endedAt: null },
+        data: { endedAt: now },
+      });
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  it('普通组员不能结束其他人的会议', async () => {
+    const { service, prisma } = createService();
+    prisma.meeting.findFirst.mockResolvedValue(buildMeeting({ creatorId: 2n }));
+    prisma.project.findFirst.mockResolvedValue({ id: 3n, teamId: 7n });
+    prisma.teamMember.findFirst.mockResolvedValue({
+      teamId: 7n,
+      userId: 1n,
+      role: 'member',
+    });
+
+    await expectBizError(
+      service.end('1', '5'),
+      403,
+      '仅会议创建人或课题组组长/管理员可操作',
+    );
+    expect(prisma.meeting.updateMany).not.toHaveBeenCalled();
+  });
+
+  it('重复结束幂等；自然结束的会议返回 409', async () => {
+    const { service, prisma } = createService();
+    prisma.meeting.findFirst.mockResolvedValue(
+      buildMeeting({ endedAt: new Date() }),
+    );
+    prisma.project.findFirst.mockResolvedValue({ id: 3n, teamId: 7n });
+    prisma.teamMember.findFirst.mockResolvedValue({
+      teamId: 7n,
+      userId: 1n,
+      role: 'member',
+    });
+    await service.end('1', '5');
+    expect(prisma.meeting.updateMany).not.toHaveBeenCalled();
+
+    const naturallyEnded = createService();
+    naturallyEnded.prisma.meeting.findFirst.mockResolvedValue(
+      buildMeeting({ heldAt: new Date(Date.now() - 3 * 60 * 60_000) }),
+    );
+    naturallyEnded.prisma.project.findFirst.mockResolvedValue({
+      id: 3n,
+      teamId: 7n,
+    });
+    naturallyEnded.prisma.teamMember.findFirst.mockResolvedValue({
+      teamId: 7n,
+      userId: 1n,
+      role: 'member',
+    });
+    await expectBizError(
+      naturallyEnded.service.end('1', '5'),
+      409,
+      '会议已结束',
+    );
+  });
+
+  it('已结束时间优先于 heldAt 时间窗口', async () => {
+    const now = new Date();
+    jest.useFakeTimers().setSystemTime(now);
+    const { service, prisma } = createService();
+    prisma.meeting.findFirst.mockResolvedValue(
+      buildMeeting({
+        heldAt: new Date(now.getTime() + 60 * 60_000),
+        endedAt: new Date(now.getTime() - 1),
+      }),
+    );
+    prisma.project.findFirst.mockResolvedValue({ id: 3n, teamId: 7n });
+    prisma.teamMember.findFirst.mockResolvedValue({
+      teamId: 7n,
+      userId: 1n,
+      role: 'member',
+    });
+
+    try {
+      await expect(service.detail('1', '5')).resolves.toMatchObject({
+        status: 'ended',
+      });
+    } finally {
+      jest.useRealTimers();
+    }
+  });
 });
 
 describe('MeetingsService.list', () => {
@@ -441,7 +655,7 @@ describe('MeetingsService.status（由时间推导，不入库）', () => {
   it('列表也返回状态与北京时间，不依赖运行机器的本地时区', async () => {
     const { service, prisma } = createService();
     prisma.teamMember.findMany.mockResolvedValue([
-      { userId: 1n, teamId: 7n } as { userId: bigint },
+      { userId: 1n, teamId: 7n, role: 'owner' },
     ]);
     prisma.meeting.count.mockResolvedValue(4);
     prisma.meeting.findMany.mockResolvedValue([
@@ -477,7 +691,7 @@ describe('MeetingsService 未读角标（Issue #71 M-2）', () => {
   it('按 last_read_at 统计讨论区未读数', async () => {
     const { service, prisma } = createService();
     prisma.teamMember.findMany.mockResolvedValue([
-      { userId: 1n, teamId: 7n } as { userId: bigint },
+      { userId: 1n, teamId: 7n, role: 'owner' },
     ]);
     prisma.meeting.count.mockResolvedValue(1);
     prisma.meeting.findMany.mockResolvedValue([buildMeeting({ id: 5n })]);
@@ -506,7 +720,7 @@ describe('MeetingsService 未读角标（Issue #71 M-2）', () => {
   it('多场会议并排计数准确（每场各自的讨论区）', async () => {
     const { service, prisma } = createService();
     prisma.teamMember.findMany.mockResolvedValue([
-      { userId: 1n, teamId: 7n } as { userId: bigint },
+      { userId: 1n, teamId: 7n, role: 'owner' },
     ]);
     prisma.meeting.count.mockResolvedValue(2);
     prisma.meeting.findMany.mockResolvedValue([
@@ -536,7 +750,7 @@ describe('MeetingsService 未读角标（Issue #71 M-2）', () => {
   it('无 N+1：查库次数与会议数无关（各只查一次）', async () => {
     const { service, prisma } = createService();
     prisma.teamMember.findMany.mockResolvedValue([
-      { userId: 1n, teamId: 7n } as { userId: bigint },
+      { userId: 1n, teamId: 7n, role: 'owner' },
     ]);
     prisma.meeting.count.mockResolvedValue(3);
     prisma.meeting.findMany.mockResolvedValue([
@@ -561,9 +775,7 @@ describe('MeetingsService 未读角标（Issue #71 M-2）', () => {
 
   it('没有讨论区的会议未读为 0（不报错）', async () => {
     const { service, prisma } = createService();
-    prisma.teamMember.findMany.mockResolvedValue([
-      { userId: 1n, teamId: 7n } as { userId: bigint },
-    ]);
+    prisma.teamMember.findMany.mockResolvedValue([{ userId: 1n, teamId: 7n }]);
     prisma.meeting.count.mockResolvedValue(1);
     prisma.meeting.findMany.mockResolvedValue([buildMeeting({ id: 5n })]);
     prisma.conversation.findMany.mockResolvedValue([]);
@@ -582,9 +794,7 @@ describe('MeetingsService 未读角标（Issue #71 M-2）', () => {
    */
   it('从未进过讨论区（members 为空）仍统计他人未读，并排除本人消息', async () => {
     const { service, prisma } = createService();
-    prisma.teamMember.findMany.mockResolvedValue([
-      { userId: 1n, teamId: 7n } as { userId: bigint },
-    ]);
+    prisma.teamMember.findMany.mockResolvedValue([{ userId: 1n, teamId: 7n }]);
     prisma.meeting.count.mockResolvedValue(1);
     prisma.meeting.findMany.mockResolvedValue([buildMeeting({ id: 5n })]);
 

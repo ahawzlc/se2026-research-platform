@@ -58,6 +58,26 @@ describe('deriveMeetingStatus', () => {
       'ended',
     );
   });
+
+  it('手动结束时间不晚于 now 时优先结束，哪怕会议尚未开始', () => {
+    expect(
+      deriveMeetingStatus(
+        new Date(base + 60 * 60_000),
+        now,
+        new Date(base - 1),
+      ),
+    ).toBe('ended');
+  });
+
+  it('手动结束时间晚于 now 时不提前结束', () => {
+    expect(
+      deriveMeetingStatus(
+        new Date(base + 60 * 60_000),
+        now,
+        new Date(base + 1),
+      ),
+    ).toBe('upcoming');
+  });
 });
 
 describe('isMeetingEnded', () => {
@@ -75,5 +95,15 @@ describe('isMeetingEnded', () => {
     expect(isMeetingEnded(new Date(now.getTime() - 3 * 60 * 60_000), now)).toBe(
       true,
     );
+  });
+
+  it('有 endedAt 时立即只读，无需等默认 120 分钟', () => {
+    expect(
+      isMeetingEnded(
+        new Date(now.getTime() + 60 * 60_000),
+        now,
+        new Date(now.getTime() - 1),
+      ),
+    ).toBe(true);
   });
 });

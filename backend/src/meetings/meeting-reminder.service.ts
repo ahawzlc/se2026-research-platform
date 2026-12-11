@@ -28,6 +28,7 @@ export class MeetingReminderService {
     const meetings = await this.prisma.meeting.findMany({
       where: {
         deleted: 0,
+        endedAt: null,
         heldAt: { gte: from, lte: to },
         project: { deleted: 0 },
       },
