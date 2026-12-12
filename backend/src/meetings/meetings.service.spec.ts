@@ -497,6 +497,39 @@ describe('MeetingsService.end', () => {
     }
   });
 
+  it('写入的 endedAt 截断到整秒：DATETIME(0) 会把亚秒进位，落库值不得晚于写入时刻（#115）', async () => {
+    const now = new Date('2026-11-24T00:00:00.700Z'); // 亚秒 700ms
+    jest.useFakeTimers().setSystemTime(now);
+    const { service, prisma } = createService();
+    const heldAt = new Date(now.getTime() + 60 * 60_000);
+    const stored = new Date(Math.floor(now.getTime() / 1000) * 1000);
+    prisma.meeting.findFirst
+      .mockResolvedValueOnce(buildMeeting({ heldAt, creatorId: 2n }))
+      .mockResolvedValue(
+        buildMeeting({ heldAt, endedAt: stored, creatorId: 2n }),
+      );
+    prisma.project.findFirst.mockResolvedValue({ id: 3n, teamId: 7n });
+    prisma.teamMember.findFirst.mockResolvedValue({
+      teamId: 7n,
+      userId: 1n,
+      role: 'admin',
+    });
+    prisma.meeting.updateMany.mockResolvedValue({ count: 1 });
+
+    try {
+      await service.end('1', '5');
+      const written = (
+        prisma.meeting.updateMany.mock.calls[0][0] as {
+          data: { endedAt: Date };
+        }
+      ).data.endedAt;
+      expect(written.getTime() % 1000).toBe(0);
+      expect(written.getTime()).toBeLessThanOrEqual(now.getTime());
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
   it('普通组员不能结束其他人的会议', async () => {
     const { service, prisma } = createService();
     prisma.meeting.findFirst.mockResolvedValue(buildMeeting({ creatorId: 2n }));

@@ -402,9 +402,13 @@ export class MeetingsService {
       throw BizException.conflict('会议已结束');
     }
 
+    // ended_at 是 DATETIME(0)：MySQL 对亚秒部分四舍五入进位（xx.700 存成下一秒整），
+    // 同请求内 detail() 复读时 endedAt 可能仍大于当前时刻、状态被误判回 upcoming；
+    // 截断到整秒，保证落库值恒不晚于写入时刻（#115）。
+    const endedAt = new Date(Math.floor(Date.now() / 1000) * 1000);
     const result = await this.prisma.meeting.updateMany({
       where: { id: meeting.id, deleted: 0, endedAt: null },
-      data: { endedAt: new Date() },
+      data: { endedAt },
     });
     if (result.count === 0) {
       const current = await this.prisma.meeting.findFirst({
