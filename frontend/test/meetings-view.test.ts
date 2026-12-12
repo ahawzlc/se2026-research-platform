@@ -15,7 +15,7 @@
 import { describe, expect, it, vi, beforeEach, afterEach } from 'vitest'
 import { mount, flushPromises, enableAutoUnmount } from '@vue/test-utils'
 import { createPinia } from 'pinia'
-import ElementPlus from 'element-plus'
+import ElementPlus, { ElMessageBox } from 'element-plus'
 import MeetingsView from '@/views/MeetingsView.vue'
 
 // 组件里起了 30 秒轮询定时器；不自动卸载的话，上一个用例的定时器会一直跑，
@@ -35,6 +35,7 @@ const mocks = vi.hoisted(() => {
     fetchMeeting: vi.fn(),
     createMeeting: vi.fn(),
     updateMeeting: vi.fn(),
+    endMeeting: vi.fn(),
     deleteMeeting: vi.fn()
   }
   const projectsApi = { fetchProjects: vi.fn(), fetchProject: vi.fn() }
@@ -55,7 +56,11 @@ vi.mock('@/api', () => ({
 
 vi.mock('vue-router', () => ({
   useRoute: () => ({ query: {} }),
-  useRouter: () => ({ currentRoute: { value: { fullPath: '/meetings' } }, push: vi.fn(), replace: vi.fn() })
+  useRouter: () => ({
+    currentRoute: { value: { fullPath: '/meetings' } },
+    push: vi.fn(),
+    replace: vi.fn()
+  })
 }))
 
 const MEETING = {
@@ -64,6 +69,8 @@ const MEETING = {
   projectName: '科研项目',
   title: '第三次讨论会',
   heldAt: '2026-11-27 10:00:00',
+  endedAt: '',
+  canManage: true,
   location: '会议室 A',
   content: '',
   status: 'ongoing',
@@ -80,6 +87,11 @@ beforeEach(() => {
   })
   meetingsApi.fetchMeetings.mockResolvedValue({ list: [MEETING], total: 1 })
   meetingsApi.fetchMeeting.mockResolvedValue(MEETING)
+  meetingsApi.endMeeting.mockResolvedValue({
+    ...MEETING,
+    status: 'ended',
+    endedAt: '2026-11-27 10:15:00'
+  })
   teamsApi.fetchMyTeams.mockResolvedValue([])
   teamsApi.fetchTeamMembers.mockResolvedValue({ list: [], total: 0 })
   projectsApi.fetchProject.mockResolvedValue({
@@ -130,6 +142,42 @@ async function openDetail(wrapper: Awaited<ReturnType<typeof mountView>>) {
 }
 
 describe('会议讨论区（T-2 / F-1）', () => {
+  it('会议创建人可提前结束；成功后详情状态和讨论区立即转只读', async () => {
+    vi.spyOn(ElMessageBox, 'confirm').mockResolvedValue('confirm')
+    const wrapper = await mountView()
+    await openDetail(wrapper)
+
+    const endButton = wrapper.findAll('button').find((button) => button.text().includes('提前结束'))
+    expect(endButton).toBeDefined()
+    await endButton!.trigger('click')
+    await flushPromises()
+
+    expect(meetingsApi.endMeeting).toHaveBeenCalledWith('7')
+    expect(wrapper.text()).toContain('已结束')
+    expect(wrapper.text()).toContain('会议已结束，讨论区只读')
+    expect(wrapper.find('.discussion-input textarea').attributes('disabled')).toBeDefined()
+  })
+
+  it('普通成员不显示会议编辑、结束和删除入口', async () => {
+    const ordinaryMeeting = { ...MEETING, canManage: false }
+    meetingsApi.fetchMeetings.mockResolvedValue({ list: [ordinaryMeeting], total: 1 })
+    meetingsApi.fetchMeeting.mockResolvedValue(ordinaryMeeting)
+    const wrapper = await mountView()
+
+    const rowButtons = wrapper.findAll('.el-table__row button').map((button) => button.text())
+    expect(rowButtons).toContain('详情')
+    expect(rowButtons).not.toContain('编辑')
+    expect(rowButtons).not.toContain('删除')
+
+    await openDetail(wrapper)
+    expect(wrapper.findAll('button').some((button) => button.text().includes('提前结束'))).toBe(
+      false
+    )
+    expect(wrapper.findAll('button').some((button) => button.text().includes('编辑会议'))).toBe(
+      false
+    )
+  })
+
   it('打开会议详情时自动加载讨论区', async () => {
     const wrapper = await mountView()
     await openDetail(wrapper)
@@ -238,9 +286,7 @@ describe('会议讨论区（T-2 / F-1）', () => {
 
       // 推进 30 秒 → 轮询再拉一次
       await vi.advanceTimersByTimeAsync(30_000)
-      expect(conversationsApi.fetchMessages.mock.calls.length).toBeGreaterThan(
-        callsAfterOpen
-      )
+      expect(conversationsApi.fetchMessages.mock.calls.length).toBeGreaterThan(callsAfterOpen)
 
       // 关闭弹窗 → 定时器清掉，不再拉数据。
       // el-dialog 的 @closed 在关闭动画结束后才触发，jsdom 里没有动画，
@@ -292,7 +338,8 @@ describe('会议讨论区（T-2 / F-1）', () => {
     }
   })
 
-  it('已结束的会议不轮询（只读存档不会再有新消息）', async () => {    vi.useFakeTimers()
+  it('已结束的会议不轮询（只读存档不会再有新消息）', async () => {
+    vi.useFakeTimers()
     try {
       conversationsApi.fetchMeetingDiscussionReadOnly.mockResolvedValue({
         readOnly: true,
@@ -354,11 +401,7 @@ describe('会议讨论区（T-2 / F-1）', () => {
     await flushPromises()
 
     // 发言必须发到 B 的会话，而不是 A 的
-    expect(conversationsApi.sendMessage).toHaveBeenCalledWith(
-      '21',
-      'B 会议发言',
-      undefined
-    )
+    expect(conversationsApi.sendMessage).toHaveBeenCalledWith('21', 'B 会议发言', undefined)
   })
 
   /**
@@ -460,17 +503,15 @@ describe('会议讨论区（T-2 / F-1）', () => {
    * 于是每次重试都重新上传，file 表多出没人引用的孤儿行。
    */
   it('讨论区发消息失败后重试：复用已上传的 fileId，不重复上传', async () => {
-    conversationsApi.sendMessage
-      .mockRejectedValueOnce(new Error('boom'))
-      .mockResolvedValueOnce({
-        id: '901',
-        conversationId: '20',
-        senderId: '1',
-        senderName: '我',
-        content: '带附件的讨论消息',
-        msgType: 'file',
-        createdAt: '2026-11-27 10:10:00'
-      })
+    conversationsApi.sendMessage.mockRejectedValueOnce(new Error('boom')).mockResolvedValueOnce({
+      id: '901',
+      conversationId: '20',
+      senderId: '1',
+      senderName: '我',
+      content: '带附件的讨论消息',
+      msgType: 'file',
+      createdAt: '2026-11-27 10:10:00'
+    })
 
     const wrapper = await mountView()
     await openDetail(wrapper)
@@ -480,8 +521,7 @@ describe('会议讨论区（T-2 / F-1）', () => {
     // 必须按 class 定位讨论区那个，否则会拿到纪要的上传控件（评审回归）。
     const upload = wrapper.findComponent('.discussion-upload')
     const onChange = (upload.props() as Record<string, unknown>)['onChange'] as
-      | ((f: unknown) => void)
-      | undefined
+      ((f: unknown) => void) | undefined
     expect(typeof onChange).toBe('function')
     onChange?.({ raw: new File(['内容'], '会议纪要.txt') })
     await flushPromises()
@@ -505,11 +545,7 @@ describe('会议讨论区（T-2 / F-1）', () => {
     expect(fileApi.uploadFile).toHaveBeenCalledTimes(1)
     expect(conversationsApi.sendMessage).toHaveBeenCalledTimes(2)
     // 重试时用的是第一次上传出来的 fileId
-    expect(conversationsApi.sendMessage).toHaveBeenLastCalledWith(
-      '20',
-      '带附件的讨论消息',
-      '88'
-    )
+    expect(conversationsApi.sendMessage).toHaveBeenLastCalledWith('20', '带附件的讨论消息', '88')
   })
 
   /**

@@ -23,6 +23,10 @@ export interface MeetingItem {
   title: string
   /** yyyy-MM-dd HH:mm:ss（北京时间），未设置为空字符串 */
   heldAt: string
+  /** 手动结束时间；未手动结束时为空字符串 */
+  endedAt: string
+  /** 当前用户是否可编辑、提前结束或删除 */
+  canManage: boolean
   status: 'upcoming' | 'ongoing' | 'ended' | 'unscheduled'
   location: string
   content: string
@@ -50,10 +54,10 @@ export interface MeetingPayload {
   attendeeIds?: string[]
 }
 
-/** 更新会议入参；location/content/attendeeIds 传空表示清空；heldAt 空值时不传（后端 DTO 不收空串） */
+/** 更新会议入参；location/content/attendeeIds/heldAt 可传空值清空 */
 export interface MeetingUpdatePayload {
   title?: string
-  heldAt?: string
+  heldAt?: string | null
   location?: string
   content?: string
   attendeeIds?: string[]
@@ -77,6 +81,11 @@ export function createMeeting(payload: MeetingPayload) {
 /** 更新会议（基本信息 + 参会人全量替换；后端同步调整 meeting_attend 埋点） */
 export function updateMeeting(id: string, payload: MeetingUpdatePayload) {
   return http.put<MeetingItem>(`/api/v1/meetings/${id}`, payload)
+}
+
+/** 提前结束会议（重复结束幂等） */
+export function endMeeting(id: string) {
+  return http.post<MeetingItem>(`/api/v1/meetings/${id}/end`)
 }
 
 /** 删除会议（逻辑删除；不撤销历史埋点） */

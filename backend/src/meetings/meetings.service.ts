@@ -6,11 +6,11 @@ import { ActivityType } from '../activity/activity.constants';
 import { BizException } from '../common/result';
 import { formatDateTime, toIdString } from '../common/datetime';
 import {
-  listUserTeamIds,
   parseId,
   requireId,
   requireTeamMembership,
 } from '../common/team-access';
+import type { TeamMembership } from '../common/team-access';
 import { deriveMeetingStatus } from '../common/meeting-status';
 import type { CreateMeetingDto, UpdateMeetingDto } from './dto/meeting.dto';
 import type { ListMeetingsQueryDto } from './dto/meeting-query.dto';
@@ -32,7 +32,11 @@ export interface MeetingItem {
   title: string;
   /** 北京时间 yyyy-MM-dd HH:mm:ss；未填时为空串 */
   heldAt: string;
-  /** 由开始时间和默认时长推导，不入库。 */
+  /** 实际结束时间；未手动结束时为空串。 */
+  endedAt: string;
+  /** 是否可由当前用户编辑、提前结束或删除。 */
+  canManage: boolean;
+  /** 手动结束优先，否则由开始时间和默认时长推导。 */
   status: 'upcoming' | 'ongoing' | 'ended' | 'unscheduled';
   location: string;
   content: string;
@@ -63,12 +67,11 @@ const MAX_ATTENDEES = 50;
  * 会议服务（任务卡 C-2）。
  *
  * 约定：
- *   - 会议挂在项目下，权限校验走「项目所属团队的成员」（红线 9）；
+ *   - 会议挂在项目下，读权限走「项目所属团队成员」，管理权限为创建人或组长/管理员；
  *   - 创建会议写 `meeting_create`（创建者，权重 1.5）；
  *   - 参会人各写一条 `meeting_attend`（权重 1.5），`recordOnce` 保证同一人同一会议只计一次；
  *   - 创建者若也在参会人列表里，两条埋点都写（创建 + 参会，语义不同）；
- *   - 删除会议**不撤销埋点**：会议表无 creator_id 无法定位创建者，且会议创建是真实发生过的，
- *     逻辑删除后保留历史埋点更合理。
+ *   - 删除会议**不撤销埋点**：会议创建是真实发生过的，逻辑删除后保留历史埋点更合理。
  */
 @Injectable()
 export class MeetingsService {
@@ -92,6 +95,7 @@ export class MeetingsService {
           projectId: project.id,
           title: dto.title,
           heldAt,
+          creatorId: BigInt(userId),
           location: dto.location || null,
           content: dto.content || null,
         },
@@ -137,7 +141,14 @@ export class MeetingsService {
     userId: string,
     query: ListMeetingsQueryDto,
   ): Promise<PageData<MeetingItem>> {
-    const teamIds = await listUserTeamIds(this.prisma, userId);
+    const memberships = await this.prisma.teamMember.findMany({
+      where: { userId: BigInt(userId), deleted: 0 },
+      select: { teamId: true, role: true },
+    });
+    const roleByTeam = new Map(
+      memberships.map((membership) => [membership.teamId, membership.role]),
+    );
+    const teamIds = [...roleByTeam.keys()];
     const page = query.page ?? 1;
     const size = query.size ?? 10;
     if (teamIds.length === 0) {
@@ -158,7 +169,7 @@ export class MeetingsService {
       this.prisma.meeting.findMany({
         where,
         include: {
-          project: { select: { name: true } },
+          project: { select: { name: true, teamId: true } },
           attendees: {
             where: { deleted: 0 },
             include: {
@@ -181,7 +192,16 @@ export class MeetingsService {
       }),
     ]);
 
-    const items = rows.map((row) => this.toItem(row));
+    const items = rows.map((row) =>
+      this.toItem(
+        row,
+        this.canManageMeeting(
+          row.creatorId,
+          userId,
+          roleByTeam.get(row.project.teamId),
+        ),
+      ),
+    );
     // 未读角标（Issue #71 M-2）：一次批量聚合，避免逐会议查（N+1）
     await this.fillUnreadCounts(userId, items);
 
@@ -283,7 +303,7 @@ export class MeetingsService {
   /** 会议详情 */
   /** 会议详情 */
   async detail(userId: string, idParam: string): Promise<MeetingItem> {
-    const { meeting } = await this.requireMeeting(idParam, userId);
+    const { meeting, membership } = await this.requireMeeting(idParam, userId);
     const row = await this.prisma.meeting.findFirst({
       where: { id: meeting.id, deleted: 0 },
       include: {
@@ -307,7 +327,10 @@ export class MeetingsService {
     if (!row) {
       throw BizException.notFound('会议不存在');
     }
-    return this.toItem(row);
+    return this.toItem(
+      row,
+      this.canManageMeeting(row.creatorId, userId, membership.role),
+    );
   }
 
   /** 更新会议：基本信息 + 参会人全量替换 */
@@ -316,7 +339,11 @@ export class MeetingsService {
     idParam: string,
     dto: UpdateMeetingDto,
   ): Promise<MeetingItem> {
-    const { meeting, project } = await this.requireMeeting(idParam, userId);
+    const { meeting, project, membership } = await this.requireMeeting(
+      idParam,
+      userId,
+    );
+    this.assertCanManageMeeting(meeting.creatorId, userId, membership);
 
     const heldAt =
       dto.heldAt !== undefined
@@ -355,11 +382,39 @@ export class MeetingsService {
 
   /** 逻辑删除会议；不撤销历史埋点（见类注释） */
   async remove(userId: string, idParam: string): Promise<void> {
-    const { meeting } = await this.requireMeeting(idParam, userId);
+    const { meeting, membership } = await this.requireMeeting(idParam, userId);
+    this.assertCanManageMeeting(meeting.creatorId, userId, membership);
     await this.prisma.meeting.update({
       where: { id: meeting.id },
       data: { deleted: 1 },
     });
+  }
+
+  /** 提前结束会议；重复结束幂等，已自然结束的会议返回 409。 */
+  async end(userId: string, idParam: string): Promise<MeetingItem> {
+    const { meeting, membership } = await this.requireMeeting(idParam, userId);
+    this.assertCanManageMeeting(meeting.creatorId, userId, membership);
+
+    if (meeting.endedAt) {
+      return this.detail(userId, idParam);
+    }
+    if (deriveMeetingStatus(meeting.heldAt) === 'ended') {
+      throw BizException.conflict('会议已结束');
+    }
+
+    const result = await this.prisma.meeting.updateMany({
+      where: { id: meeting.id, deleted: 0, endedAt: null },
+      data: { endedAt: new Date() },
+    });
+    if (result.count === 0) {
+      const current = await this.prisma.meeting.findFirst({
+        where: { id: meeting.id, deleted: 0 },
+        select: { endedAt: true },
+      });
+      if (!current) throw BizException.notFound('会议不存在');
+      if (!current.endedAt) throw BizException.conflict('会议已结束');
+    }
+    return this.detail(userId, idParam);
   }
 
   // ---------------------------------------------------------------- 内部
@@ -382,8 +437,36 @@ export class MeetingsService {
     if (!project) {
       throw BizException.notFound('会议不存在');
     }
-    await requireTeamMembership(this.prisma, project.teamId, userId);
-    return { meeting, project };
+    const membership = await requireTeamMembership(
+      this.prisma,
+      project.teamId,
+      userId,
+    );
+    return { meeting, project, membership };
+  }
+
+  private canManageMeeting(
+    creatorId: bigint | null,
+    userId: string,
+    role: string | undefined,
+  ): boolean {
+    // 历史埋点无法回填创建人的会议 creatorId 留空，按卡面由全组管理。
+    return (
+      creatorId === null ||
+      creatorId === BigInt(userId) ||
+      role === 'owner' ||
+      role === 'admin'
+    );
+  }
+
+  private assertCanManageMeeting(
+    creatorId: bigint | null,
+    userId: string,
+    membership: TeamMembership,
+  ): void {
+    if (!this.canManageMeeting(creatorId, userId, membership.role)) {
+      throw BizException.forbidden('仅会议创建人或课题组组长/管理员可操作');
+    }
   }
 
   /** 取项目并校验访问权限（会议创建时的入口） */
@@ -517,33 +600,40 @@ export class MeetingsService {
     }
   }
 
-  private toItem(row: {
-    id: bigint;
-    projectId: bigint;
-    title: string;
-    heldAt: Date | null;
-    location: string | null;
-    content: string | null;
-    createdAt: Date;
-    updatedAt: Date;
-    project: { name: string };
-    attendees: {
-      userId: bigint;
-      user: {
-        username: string;
-        nickname: string;
-        avatar: string;
-        email: string;
-      };
-    }[];
-  }): MeetingItem {
-    const status = deriveMeetingStatus(row.heldAt);
+  private toItem(
+    row: {
+      id: bigint;
+      projectId: bigint;
+      title: string;
+      heldAt: Date | null;
+      endedAt: Date | null;
+      creatorId: bigint | null;
+      location: string | null;
+      content: string | null;
+      createdAt: Date;
+      updatedAt: Date;
+      project: { name: string; teamId?: bigint };
+      attendees: {
+        userId: bigint;
+        user: {
+          username: string;
+          nickname: string;
+          avatar: string;
+          email: string;
+        };
+      }[];
+    },
+    canManage: boolean,
+  ): MeetingItem {
+    const status = deriveMeetingStatus(row.heldAt, new Date(), row.endedAt);
     return {
       id: toIdString(row.id),
       projectId: toIdString(row.projectId),
       projectName: row.project.name,
       title: row.title,
       heldAt: formatDateTime(row.heldAt),
+      endedAt: formatDateTime(row.endedAt),
+      canManage,
       status,
       location: row.location ?? '',
       content: row.content ?? '',

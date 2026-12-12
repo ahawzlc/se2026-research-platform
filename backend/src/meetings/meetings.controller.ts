@@ -72,6 +72,12 @@ export class MeetingsController {
     return this.meetings.update(user.userId, id, dto);
   }
 
+  @Post(':id/end')
+  @ApiOperation({ summary: '提前结束会议；重复请求幂等' })
+  end(@CurrentUser() user: CurrentUserPayload, @Param('id') id: string) {
+    return this.meetings.end(user.userId, id);
+  }
+
   @Delete(':id')
   @ApiOperation({ summary: '删除会议（逻辑删除；不撤销历史埋点）' })
   remove(@CurrentUser() user: CurrentUserPayload, @Param('id') id: string) {

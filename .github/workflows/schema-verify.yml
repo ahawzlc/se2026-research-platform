@@ -150,7 +150,13 @@ jobs:
           INSERT INTO `user` (`username`, `password_hash`, `nickname`) VALUES ('v2-migration-user', 'test-hash', 'V2测试');
           INSERT INTO `team` (`name`, `invite_code`, `owner_id`) VALUES ('V2迁移测试组', 'V2MIGRATION0001', 1);
           INSERT INTO `project` (`team_id`, `name`) VALUES (1, 'V2迁移测试项目');
-          INSERT INTO `task` (`project_id`, `title`, `assignee_id`) VALUES (1, 'V2迁移前单负责人任务', 1);
+          INSERT INTO `task` (`project_id`, `title`) VALUES (1, 'V-2 多负责人迁移基线任务');
+          INSERT INTO `task_assignee` (`task_id`, `user_id`) VALUES (1, 1);
+          INSERT INTO `meeting` (`project_id`, `title`, `held_at`) VALUES (1, 'V-3 creator 回填测试', NOW());
+          SET @v3_meeting_id = LAST_INSERT_ID();
+          INSERT INTO `activity_log` (`user_id`, `team_id`, `type`, `ref_type`, `ref_id`, `weight`)
+          VALUES (1, 1, 'meeting_create', 'meeting', @v3_meeting_id, 1.50);
+          INSERT INTO `meeting` (`project_id`, `title`, `held_at`) VALUES (1, 'V-3 无 creator 埋点测试', NOW());
           SQL
           echo "基线表数: $(mysql -h127.0.0.1 -uroot -N -e "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema='se2026'")"
           for f in deploy/mysql/migrations/*.sql; do
@@ -229,6 +235,8 @@ jobs:
           check 2  "$(q "SELECT COUNT(*) FROM information_schema.columns WHERE table_schema='se2026' AND table_name='meeting' AND column_name IN ('ended_at','creator_id') AND is_nullable='YES'")" "meeting.ended_at / creator_id 列（可空）"
           check 1  "$(q "SELECT COUNT(DISTINCT index_name) FROM information_schema.statistics WHERE table_schema='se2026' AND table_name='meeting' AND index_name='idx_meeting_creator'")" "idx_meeting_creator 索引存在"
           check 1  "$(q "SELECT COUNT(*) FROM information_schema.referential_constraints WHERE constraint_schema='se2026' AND constraint_name='meeting_creator_id_fkey'")" "meeting_creator_id_fkey 外键存在"
+          check 1  "$(q "SELECT COUNT(*) FROM se2026.meeting WHERE title='V-3 creator 回填测试' AND creator_id=1")" "V-3 按 meeting_create 埋点回填创建人"
+          check 1  "$(q "SELECT COUNT(*) FROM se2026.meeting WHERE title='V-3 无 creator 埋点测试' AND creator_id IS NULL")" "V-3 无埋点会议保留 NULL creatorId"
           check "held_at ended_at location" \
             "$(q "SELECT GROUP_CONCAT(column_name ORDER BY ordinal_position SEPARATOR ' ') FROM information_schema.columns WHERE table_schema='se2026' AND table_name='meeting' AND column_name IN ('held_at','ended_at','location')")" \
             "meeting 表列顺序（ended_at）"
@@ -259,6 +267,8 @@ jobs:
             || { echo "::error::迁移重复执行后外键数变化"; exit 1; }
           [ "$(q "SELECT COUNT(*) FROM se2026.task_assignee WHERE task_id=1 AND user_id=1 AND deleted=0")" = 1 ] \
             || { echo "::error::迁移重复执行后负责人关系丢失或重复"; exit 1; }
+          [ "$(q "SELECT COUNT(*) FROM se2026.meeting WHERE title='V-3 creator 回填测试' AND creator_id=1")" = 1 ] \
+            || { echo "::error::V-3 重放后会议 creatorId 丢失或变化"; exit 1; }
           [ "$(q "SELECT COUNT(*) FROM information_schema.columns WHERE table_schema='se2026' AND table_name='task' AND column_name='assignee_id'")" = 0 ] \
             || { echo "::error::迁移重复执行后旧负责人列重新出现"; exit 1; }
           [ "$(q "SELECT COUNT(*) FROM information_schema.columns WHERE table_schema='se2026' AND table_name='meeting'")" = 18 ] \
