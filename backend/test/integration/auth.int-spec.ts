@@ -14,6 +14,7 @@ import { INestApplication } from '@nestjs/common';
 import request from 'supertest';
 import { App } from 'supertest/types';
 import { PrismaService } from '../../src/prisma/prisma.service';
+import { MailService } from '../../src/mail/mail.service';
 import { createIntegrationApp, envelope, maybe, RUN } from './setup';
 
 const USERNAME = `t1a_${RUN}`;
@@ -30,6 +31,16 @@ maybe('认证链真库集成（卡 T-1a）', () => {
   afterAll(async () => {
     // 测试数据物理清理（仅测试代码允许物理删；业务代码一律逻辑删除——红线 5）
     if (prisma) {
+      // password_reset_code 外键指向 user（ON DELETE RESTRICT），必须先删子表
+      const users = await prisma.user.findMany({
+        where: { username: { startsWith: 't1a_' } },
+        select: { id: true },
+      });
+      if (users.length > 0) {
+        await prisma.passwordResetCode.deleteMany({
+          where: { userId: { in: users.map((user) => user.id) } },
+        });
+      }
       await prisma.user.deleteMany({
         where: { username: { startsWith: 't1a_' } },
       });
@@ -146,5 +157,91 @@ maybe('认证链真库集成（卡 T-1a）', () => {
     const body = envelope<null>(blocked);
     expect(body.code).toBe(400);
     expect(body.message).toContain('尝试过于频繁');
+  });
+
+  it('忘记密码完整链路：注册→发码→重置→新密码可登录、旧密码 401', async () => {
+    const username = `t1a_fp_${RUN}`;
+    const oldPassword = 'Passw0rd!2026';
+    const newPassword = 'ResetPassw0rd!2026';
+
+    const reg = await request(app.getHttpServer())
+      .post('/api/v1/auth/register')
+      .send({
+        username,
+        password: oldPassword,
+        nickname: '忘记密码链路',
+        email: `${username}@t.local`,
+      })
+      .expect(201);
+    expect(envelope<null>(reg).code).toBe(0);
+
+    // 邮件服务是真 provider（console 传输）；这里截获验证码，不真的发信
+    const mail = app.get(MailService);
+    const sendSpy = jest.spyOn(mail, 'sendCode').mockResolvedValue(undefined);
+
+    const forgot = await request(app.getHttpServer())
+      .post('/api/v1/auth/forgot-password')
+      .send({ username })
+      .expect(201);
+    const forgotBody = envelope<{ message: string }>(forgot);
+    expect(forgotBody.code).toBe(0);
+    expect(forgotBody.data?.message).toBe('验证码已发送至绑定邮箱');
+
+    expect(sendSpy).toHaveBeenCalledTimes(1);
+    const [sentEmail, code] = sendSpy.mock.calls[0];
+    expect(sentEmail).toBe(`${username}@t.local`);
+    expect(code).toMatch(/^\d{6}$/);
+
+    // 真库校验：落库的是哈希，不是明文验证码
+    const codeRow = await prisma.passwordResetCode.findFirst({
+      where: { user: { username } },
+      orderBy: { id: 'desc' },
+    });
+    expect(codeRow).toBeTruthy();
+    expect(codeRow?.codeHash).not.toBe(code);
+
+    const reset = await request(app.getHttpServer())
+      .post('/api/v1/auth/reset-password')
+      .send({ username, code, newPassword })
+      .expect(201);
+    const resetBody = envelope<{ token: string }>(reset);
+    expect(resetBody.code).toBe(0);
+    expect(resetBody.data?.token).toBeTruthy();
+
+    // 新密码可登录
+    const loginNew = await request(app.getHttpServer())
+      .post('/api/v1/auth/login')
+      .send({ username, password: newPassword })
+      .expect(201);
+    expect(envelope<{ token: string }>(loginNew).data?.token).toBeTruthy();
+
+    // 旧密码失效
+    const loginOld = await request(app.getHttpServer())
+      .post('/api/v1/auth/login')
+      .send({ username, password: oldPassword })
+      .expect(401);
+    expect(envelope<null>(loginOld).code).toBe(401);
+
+    sendSpy.mockRestore();
+  });
+
+  it('未绑定邮箱的账号请求忘记密码 → 400 统一文案', async () => {
+    const username = `t1a_fp2_${RUN}`;
+    await request(app.getHttpServer())
+      .post('/api/v1/auth/register')
+      .send({
+        username,
+        password: 'Passw0rd!2026',
+        nickname: '无邮箱找回',
+      })
+      .expect(201);
+
+    const res = await request(app.getHttpServer())
+      .post('/api/v1/auth/forgot-password')
+      .send({ username })
+      .expect(400);
+    const body = envelope<null>(res);
+    expect(body.code).toBe(400);
+    expect(body.message).toContain('用户不存在或未绑定邮箱');
   });
 });

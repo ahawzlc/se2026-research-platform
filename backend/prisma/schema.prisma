@@ -2,7 +2,7 @@
 // 校园科研项目协作与成果管理平台 —— Prisma 数据模型
 // ------------------------------------------------------------------------------
 // 口径来源：deploy/mysql/init/01-schema.sql 与 docs/02-数据字典.md
-// 表数量：25（账号 3 + 支撑 1 + 业务 10 + 沟通 3 + 统计 1 + 社区与通知 6 + 审批 1）
+// 表数量：27（账号 3 + 支撑 1 + 业务 11 + 沟通 3 + 统计 1 + 社区与通知 6 + 审批 1 + 密码重置 1）
 //
 // 【重要约定，组内必读】
 //   1. 建表以 deploy/mysql/init/01-schema.sql 为准；本文件只做映射，不改结构。
@@ -75,6 +75,8 @@ model User {
   minutesEdited      Meeting[]
   /// V-3（#93/#94）：我创建的会议
   createdMeetings    Meeting[]           @relation("MeetingCreator")
+  /// Issue #117：我的密码重置验证码
+  passwordResetCodes PasswordResetCode[] @relation("PasswordResetCodes")
 
   @@index([email], map: "idx_user_email")
   @@map("user")
@@ -633,4 +635,27 @@ model Approval {
   @@index([refType, refId], map: "idx_approval_ref")
   @@index([teamId], map: "idx_approval_team")
   @@map("approval")
+}
+
+// ==============================================================================
+// 八、密码重置（2026-12-13，Issue #117；存量库用 migrations/20261213-01 增量升级）
+// ==============================================================================
+
+/// 密码重置验证码（一次性；code_hash 为 HMAC-SHA256(JWT_SECRET, userId:code) hex）
+model PasswordResetCode {
+  id        BigInt    @id @default(autoincrement()) @db.UnsignedBigInt
+  userId    BigInt    @map("user_id") @db.UnsignedBigInt
+  /// HMAC-SHA256(JWT_SECRET, `${userId}:${code}`) 的 hex，绝不存明文
+  codeHash  String    @map("code_hash") @db.VarChar(100)
+  /// 过期时间；库内用 DATETIME(3)（避免 #115 的毫秒进位事故）
+  expiresAt DateTime  @map("expires_at") @db.DateTime(3)
+  /// 使用时间；NULL 表示未使用
+  usedAt    DateTime? @map("used_at") @db.DateTime(3)
+  createdAt DateTime  @default(now()) @map("created_at") @db.DateTime(3)
+
+  user User @relation("PasswordResetCodes", fields: [userId], references: [id])
+
+  @@index([userId], map: "idx_prc_user")
+  @@index([expiresAt], map: "idx_prc_expires")
+  @@map("password_reset_code")
 }

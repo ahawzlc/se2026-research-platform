@@ -49,6 +49,18 @@ export interface RegisterPayload {
   email?: string
 }
 
+/** 忘记密码第一步：向绑定邮箱发送验证码（Issue #117） */
+export interface ForgotPasswordPayload {
+  username: string
+}
+
+/** 忘记密码第二步：验证码 + 新密码，成功后返回登录态 */
+export interface ResetPasswordPayload {
+  username: string
+  code: string
+  newPassword: string
+}
+
 export interface FileItem {
   /** 后端为 BIGINT 主键，序列化后是字符串，勿当数字用 */
   id: string

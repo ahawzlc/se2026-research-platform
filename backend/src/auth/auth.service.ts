@@ -2,16 +2,21 @@ import { Injectable } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { JwtService } from '@nestjs/jwt';
 import * as bcrypt from 'bcryptjs';
+import * as crypto from 'crypto';
 import type { User } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 import { BizException } from '../common/result';
 import { formatDateTime, toIdString } from '../common/datetime';
 import { isUniqueViolation } from '../common/prisma-errors';
 import { UsersService } from '../users/users.service';
+import { MailService } from '../mail/mail.service';
+import { RateLimitService } from './rate-limit.service';
 import type { RegisterDto } from './dto/register.dto';
 import type { LoginDto } from './dto/login.dto';
 import type { UpdateProfileDto } from './dto/update-profile.dto';
 import type { UpdatePasswordDto } from './dto/update-password.dto';
+import type { ForgotPasswordDto } from './dto/forgot-password.dto';
+import type { ResetPasswordDto } from './dto/reset-password.dto';
 
 /** JWT 载荷：sub 为用户主键（字符串形式，避免超出 Number 精度） */
 export interface JwtPayload {
@@ -55,6 +60,23 @@ export interface UserProfile extends SafeUser {
 /** bcrypt 计算成本；课程项目取 10（约 100ms/次），兼顾安全与本地联调速度 */
 const BCRYPT_SALT_ROUNDS = 10;
 
+/** 忘记密码限流：同一用户名 3 次/分钟（防定向刷验证码） */
+const FORGOT_PER_USER_PER_MINUTE = 3;
+
+/** 重置密码限流：同一用户名 10 次/分钟（给输错留余量，仍能挡暴力枚举） */
+const RESET_PER_USER_PER_MINUTE = 10;
+
+const RATE_LIMIT_WINDOW_MS = 60_000;
+
+/** 验证码有效期 10 分钟（与邮件正文文案一致） */
+const RESET_CODE_TTL_MS = 10 * 60 * 1000;
+
+/** 验证码校验失败统一文案：不区分「无记录 / 过期 / 不匹配」，防枚举 */
+const INVALID_RESET_CODE = '验证码错误或已过期';
+
+/** 限流触发文案（与 AuthRateLimitGuard 的 400 风格一致：错误码集合无 429） */
+const RATE_LIMITED = '尝试过于频繁，请稍后再试';
+
 /**
  * 鉴权服务：令牌签发校验 + 注册 / 登录 / 当前用户（任务卡 A-1）。
  *
@@ -67,6 +89,8 @@ export class AuthService {
     private readonly config: ConfigService,
     private readonly prisma: PrismaService,
     private readonly users: UsersService,
+    private readonly rateLimit: RateLimitService,
+    private readonly mail: MailService,
   ) {}
 
   // ---------------------------------------------------------------- 令牌
@@ -198,7 +222,116 @@ export class AuthService {
     return this.issueAuthResult(updated);
   }
 
+  /**
+   * 忘记密码（Issue #117）：按用户名查绑定邮箱，作废旧码后发新验证码。
+   *
+   * 用户不存在与未绑定邮箱走同一文案，避免用用户名探测账号是否存在。
+   * 发信失败向上抛：此时码已落库但用户没收到，前端可再次请求（会先作废旧码）。
+   */
+  async forgotPassword(dto: ForgotPasswordDto): Promise<{ message: string }> {
+    if (
+      !this.rateLimit.hit(
+        `forgot:${dto.username.toLowerCase()}`,
+        FORGOT_PER_USER_PER_MINUTE,
+        RATE_LIMIT_WINDOW_MS,
+      )
+    ) {
+      throw BizException.param(RATE_LIMITED);
+    }
+
+    const user = await this.prisma.user.findFirst({
+      where: { username: dto.username, deleted: 0 },
+    });
+    if (!user || !user.email) {
+      throw BizException.param('用户不存在或未绑定邮箱，无法自助找回');
+    }
+
+    const now = new Date();
+    // 旧码全部作废：同一时间只允许最新一封邮件里的码可用
+    await this.prisma.passwordResetCode.updateMany({
+      where: { userId: user.id, usedAt: null },
+      data: { usedAt: now },
+    });
+
+    const code = crypto.randomInt(100000, 1000000).toString();
+    await this.prisma.passwordResetCode.create({
+      data: {
+        userId: user.id,
+        codeHash: this.hashResetCode(user.id, code),
+        expiresAt: new Date(now.getTime() + RESET_CODE_TTL_MS),
+      },
+    });
+
+    await this.mail.sendCode(user.email, code);
+    return { message: '验证码已发送至绑定邮箱' };
+  }
+
+  /**
+   * 重置密码（Issue #117）：验证码校验通过后改密，并直接返回登录态令牌。
+   *
+   * 所有校验失败（用户不存在 / 无未用码 / 过期 / hash 不匹配 / 并发抢占失败）
+   * 统一 400「验证码错误或已过期」，不泄露具体原因。
+   */
+  async resetPassword(dto: ResetPasswordDto): Promise<AuthResult> {
+    if (
+      !this.rateLimit.hit(
+        `reset:${dto.username.toLowerCase()}`,
+        RESET_PER_USER_PER_MINUTE,
+        RATE_LIMIT_WINDOW_MS,
+      )
+    ) {
+      throw BizException.param(RATE_LIMITED);
+    }
+
+    const user = await this.prisma.user.findFirst({
+      where: { username: dto.username, deleted: 0 },
+    });
+    if (!user) {
+      throw BizException.param(INVALID_RESET_CODE);
+    }
+
+    // 只认最新一条未使用的码（旧码在 forgot 时已作废，这里取 id 最大兜底）
+    const record = await this.prisma.passwordResetCode.findFirst({
+      where: { userId: user.id, usedAt: null },
+      orderBy: { id: 'desc' },
+    });
+    const now = new Date();
+    if (
+      !record ||
+      record.expiresAt.getTime() <= now.getTime() ||
+      record.codeHash !== this.hashResetCode(user.id, dto.code)
+    ) {
+      throw BizException.param(INVALID_RESET_CODE);
+    }
+
+    // 条件更新抢占：并发下两个请求只有一个能把 usedAt 从 NULL 改掉
+    const claimed = await this.prisma.passwordResetCode.updateMany({
+      where: { id: record.id, usedAt: null },
+      data: { usedAt: now },
+    });
+    if (claimed.count === 0) {
+      throw BizException.param(INVALID_RESET_CODE);
+    }
+
+    const passwordHash = await bcrypt.hash(dto.newPassword, BCRYPT_SALT_ROUNDS);
+    const updated = await this.prisma.user.update({
+      where: { id: user.id },
+      data: { passwordHash },
+    });
+    return this.issueAuthResult(updated);
+  }
+
   // ---------------------------------------------------------------- 内部
+
+  /** 验证码哈希：HMAC-SHA256(JWT_SECRET, `${userId}:${code}`) 的 hex */
+  private hashResetCode(userId: bigint, code: string): string {
+    const secret =
+      this.config.get<string>('JWT_SECRET') ?? 'dev-only-insecure-secret';
+    return crypto
+      .createHmac('sha256', secret)
+      .update(`${userId}:${code}`)
+      .digest('hex');
+  }
 
   /** 校验 id 形态并查找未删除用户 */
   private async findActiveUser(userId: string): Promise<User> {

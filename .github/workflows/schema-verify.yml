@@ -58,8 +58,8 @@ jobs:
           check() { # 期望值 实际值 说明
             [ "$2" = "$1" ] || { echo "::error::$3 期望 $1 实际 $2"; exit 1; }
           }
-          check 26 "$(q "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema='se2026'")" "全库表数"
-          check 46 "$(q "SELECT COUNT(*) FROM information_schema.referential_constraints WHERE constraint_schema='se2026'")" "V-2 切换后外键总数"
+          check 27 "$(q "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema='se2026'")" "全库表数"
+          check 47 "$(q "SELECT COUNT(*) FROM information_schema.referential_constraints WHERE constraint_schema='se2026'")" "全库外键总数"
           check 8  "$(q "SELECT COUNT(*) FROM se2026.community_tag WHERE deleted=0")" "标签字典种子"
           # 缺陷 2 回归（20261130-02）：标签名必须是预置中文。中文被按 cp1252 二次编码
           # 写库时（缺 SET NAMES utf8mb4），这条会直接失败
@@ -139,6 +139,11 @@ jobs:
             "message 表列顺序"
           # notification.type 的注释新增三类审批通知（迁移脚本用 MODIFY COLUMN 同步）
           check 1 "$(q "SELECT COUNT(*) FROM information_schema.columns WHERE table_schema='se2026' AND table_name='notification' AND column_name='type' AND column_comment LIKE '%approval_submitted%'")" "notification.type 注释含审批通知"
+          # Issue #117：password_reset_code——6 列、3 个索引（含主键）、1 个外键，时间列 DATETIME(3)
+          check 6  "$(q "SELECT COUNT(*) FROM information_schema.columns WHERE table_schema='se2026' AND table_name='password_reset_code'")" "password_reset_code 表总列数"
+          check 3  "$(q "SELECT COUNT(DISTINCT index_name) FROM information_schema.statistics WHERE table_schema='se2026' AND table_name='password_reset_code'")" "password_reset_code 表索引个数"
+          check 1  "$(q "SELECT COUNT(*) FROM information_schema.referential_constraints WHERE constraint_schema='se2026' AND constraint_name='password_reset_code_user_id_fkey'")" "password_reset_code_user_id_fkey 外键存在"
+          check 3  "$(q "SELECT COUNT(*) FROM information_schema.columns WHERE table_schema='se2026' AND table_name='password_reset_code' AND column_name IN ('expires_at','used_at','created_at') AND datetime_precision=3")" "password_reset_code 时间列 DATETIME(3)"
           echo "PATH_A_OK 全新安装路径通过"
 
       - name: 路径B 存量升级——基线 init SQL + 依序回放 migrations
@@ -169,8 +174,8 @@ jobs:
         run: |
           q() { mysql -h127.0.0.1 -uroot -N -e "$1"; }
           check() { [ "$2" = "$1" ] || { echo "::error::$3 期望 $1 实际 $2"; exit 1; }; }
-          check 26 "$(q "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema='se2026'")" "全库表数"
-          check 46 "$(q "SELECT COUNT(*) FROM information_schema.referential_constraints WHERE constraint_schema='se2026'")" "V-2 切换后外键总数"
+          check 27 "$(q "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema='se2026'")" "全库表数"
+          check 47 "$(q "SELECT COUNT(*) FROM information_schema.referential_constraints WHERE constraint_schema='se2026'")" "全库外键总数"
           check 8  "$(q "SELECT COUNT(*) FROM se2026.community_tag WHERE deleted=0")" "标签字典种子"
           # 缺陷 2 回归（20261130-02）：标签名必须是预置中文。中文被按 cp1252 二次编码
           # 写库时（缺 SET NAMES utf8mb4），这条会直接失败
@@ -252,6 +257,11 @@ jobs:
             "message 表列顺序"
           # notification.type 的注释新增三类审批通知（迁移脚本用 MODIFY COLUMN 同步）
           check 1 "$(q "SELECT COUNT(*) FROM information_schema.columns WHERE table_schema='se2026' AND table_name='notification' AND column_name='type' AND column_comment LIKE '%approval_submitted%'")" "notification.type 注释含审批通知"
+          # Issue #117：password_reset_code——6 列、3 个索引（含主键）、1 个外键，时间列 DATETIME(3)
+          check 6  "$(q "SELECT COUNT(*) FROM information_schema.columns WHERE table_schema='se2026' AND table_name='password_reset_code'")" "password_reset_code 表总列数"
+          check 3  "$(q "SELECT COUNT(DISTINCT index_name) FROM information_schema.statistics WHERE table_schema='se2026' AND table_name='password_reset_code'")" "password_reset_code 表索引个数"
+          check 1  "$(q "SELECT COUNT(*) FROM information_schema.referential_constraints WHERE constraint_schema='se2026' AND constraint_name='password_reset_code_user_id_fkey'")" "password_reset_code_user_id_fkey 外键存在"
+          check 3  "$(q "SELECT COUNT(*) FROM information_schema.columns WHERE table_schema='se2026' AND table_name='password_reset_code' AND column_name IN ('expires_at','used_at','created_at') AND datetime_precision=3")" "password_reset_code 时间列 DATETIME(3)"
           echo "PATH_B_OK 存量升级路径通过"
 
       - name: 断言C——迁移幂等（重复回放不炸、数据不翻倍）
@@ -261,9 +271,9 @@ jobs:
           [ "$(q "SELECT COUNT(*) FROM se2026.community_tag WHERE deleted=0")" = 8 ] \
             || { echo "::error::迁移重复执行后标签种子翻倍"; exit 1; }
           # 卡 A-1：重复回放后结构不变——ADD COLUMN / KEY / CONSTRAINT 已被 -f 跳过，没有多出列或外键
-          [ "$(q "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema='se2026'")" = 26 ] \
+          [ "$(q "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema='se2026'")" = 27 ] \
             || { echo "::error::迁移重复执行后表数变化"; exit 1; }
-          [ "$(q "SELECT COUNT(*) FROM information_schema.referential_constraints WHERE constraint_schema='se2026'")" = 46 ] \
+          [ "$(q "SELECT COUNT(*) FROM information_schema.referential_constraints WHERE constraint_schema='se2026'")" = 47 ] \
             || { echo "::error::迁移重复执行后外键数变化"; exit 1; }
           [ "$(q "SELECT COUNT(*) FROM se2026.task_assignee WHERE task_id=1 AND user_id=1 AND deleted=0")" = 1 ] \
             || { echo "::error::迁移重复执行后负责人关系丢失或重复"; exit 1; }

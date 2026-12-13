@@ -15,6 +15,8 @@ import { RegisterDto } from './dto/register.dto';
 import { LoginDto } from './dto/login.dto';
 import { UpdateProfileDto } from './dto/update-profile.dto';
 import { UpdatePasswordDto } from './dto/update-password.dto';
+import { ForgotPasswordDto } from './dto/forgot-password.dto';
+import { ResetPasswordDto } from './dto/reset-password.dto';
 import { Public } from '../common/decorators/public.decorator';
 import { AuthRateLimitGuard } from './auth-rate-limit.guard';
 import { CurrentUser } from '../common/decorators/current-user.decorator';
@@ -70,6 +72,22 @@ export class AuthController {
     @Body() dto: UpdatePasswordDto,
   ) {
     return this.auth.updatePassword(user.userId, dto);
+  }
+
+  @Public()
+  @UseGuards(AuthRateLimitGuard)
+  @Post('forgot-password')
+  @ApiOperation({ summary: '忘记密码：向已绑定邮箱发送 6 位验证码' })
+  async forgotPassword(@Body() dto: ForgotPasswordDto) {
+    return this.auth.forgotPassword(dto);
+  }
+
+  @Public()
+  @UseGuards(AuthRateLimitGuard)
+  @Post('reset-password')
+  @ApiOperation({ summary: '重置密码：校验验证码后改密，并直接返回令牌' })
+  async resetPassword(@Body() dto: ResetPasswordDto) {
+    return this.auth.resetPassword(dto);
   }
 
   @Public()

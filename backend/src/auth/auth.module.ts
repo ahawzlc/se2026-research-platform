@@ -5,6 +5,7 @@ import { AuthController } from './auth.controller';
 import { AuthService } from './auth.service';
 import { JwtStrategy } from './jwt.strategy';
 import { UsersModule } from '../users/users.module';
+import { MailModule } from '../mail/mail.module';
 
 @Module({
   imports: [
@@ -22,6 +23,8 @@ import { UsersModule } from '../users/users.module';
     }),
     // 注册时分配对外 UID（线③ 卡 E-3）
     UsersModule,
+    // 忘记密码发信（Issue #117）
+    MailModule,
   ],
   controllers: [AuthController],
   providers: [AuthService, JwtStrategy],
