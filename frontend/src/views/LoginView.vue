@@ -110,6 +110,12 @@ async function handleSubmit(): Promise<void> {
           {{ mode === 'login' ? '注册' : '登录' }}
         </el-link>
       </div>
+
+      <div v-if="mode === 'login'" class="login-switch login-switch-forgot">
+        <el-link type="primary" :underline="false" @click="router.push('/forgot-password')">
+          忘记密码？
+        </el-link>
+      </div>
     </div>
   </div>
 </template>
@@ -158,6 +164,10 @@ async function handleSubmit(): Promise<void> {
   font-size: 13px;
   color: var(--app-text-muted);
   text-align: center;
+}
+
+.login-switch-forgot {
+  margin-top: 8px;
 }
 
 @media (max-width: 480px) {

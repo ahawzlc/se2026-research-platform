@@ -1,5 +1,12 @@
 import { http } from './request'
-import type { LoginPayload, LoginResult, RegisterPayload, UserInfo } from './types'
+import type {
+  ForgotPasswordPayload,
+  LoginPayload,
+  LoginResult,
+  RegisterPayload,
+  ResetPasswordPayload,
+  UserInfo
+} from './types'
 
 /** 登录，返回令牌与用户信息 */
 export function login(payload: LoginPayload) {
@@ -34,4 +41,20 @@ export function updateProfile(payload: UpdateProfilePayload) {
  */
 export function changePassword(payload: { oldPassword: string; newPassword: string }) {
   return http.put<LoginResult>('/api/v1/auth/password', payload)
+}
+
+/**
+ * 忘记密码第一步（Issue #117）：向绑定邮箱发送 6 位验证码。
+ * 公开接口，账号不存在 / 未绑定邮箱与发送过于频繁都返回 400，文案由后端给出。
+ */
+export function forgotPassword(payload: ForgotPasswordPayload) {
+  return http.post<null>('/api/v1/auth/forgot-password', payload)
+}
+
+/**
+ * 忘记密码第二步（Issue #117）：验证码校验通过后重置密码，并直接返回登录态。
+ * 成功结构同登录接口（{ token, user }），调用方需就地写入本地令牌。
+ */
+export function resetPassword(payload: ResetPasswordPayload) {
+  return http.post<LoginResult>('/api/v1/auth/reset-password', payload)
 }

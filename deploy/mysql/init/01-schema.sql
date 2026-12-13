@@ -528,9 +528,29 @@ CREATE TABLE `approval` (
   CONSTRAINT `approval_approver_id_fkey` FOREIGN KEY (`approver_id`) REFERENCES `user` (`id`) ON DELETE RESTRICT ON UPDATE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='审批单（项目立项 / 成果上报）';
 
+-- ==============================================================================
+-- 八、密码重置（2026-12-13，Issue #117；存量库用 migrations/20261213-01 增量升级）
+-- 验证码只存 HMAC-SHA256(JWT_SECRET, userId:code) 哈希，不存明文；
+-- 时间列统一 DATETIME(3)：验证码 TTL 是 10 分钟，毫秒精度必须保留（#115 事故）。
+-- ==============================================================================
+
+DROP TABLE IF EXISTS `password_reset_code`;
+CREATE TABLE `password_reset_code` (
+  `id`         BIGINT UNSIGNED NOT NULL AUTO_INCREMENT COMMENT '主键',
+  `user_id`    BIGINT UNSIGNED NOT NULL                COMMENT '用户 user.id',
+  `code_hash`  VARCHAR(100)    NOT NULL                COMMENT 'HMAC-SHA256(JWT_SECRET, userId:code) hex',
+  `expires_at` DATETIME(3)     NOT NULL                COMMENT '过期时间（10 分钟 TTL）',
+  `used_at`    DATETIME(3)     NULL                    COMMENT '使用时间；NULL 表示未使用',
+  `created_at` DATETIME(3)     NOT NULL DEFAULT CURRENT_TIMESTAMP(3) COMMENT '创建时间',
+  PRIMARY KEY (`id`),
+  KEY `idx_prc_user` (`user_id`),
+  KEY `idx_prc_expires` (`expires_at`),
+  CONSTRAINT `password_reset_code_user_id_fkey` FOREIGN KEY (`user_id`) REFERENCES `user` (`id`) ON DELETE RESTRICT ON UPDATE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='密码重置验证码';
+
 SET FOREIGN_KEY_CHECKS = 1;
 
 -- ==============================================================================
--- 完成。共 25 张表：
---   账号 3 + 支撑 1 + 业务 10 + 沟通 3 + 统计 1 + 社区与通知 6 + 审批 1
+-- 完成。共 27 张表：
+--   账号 3 + 支撑 1 + 业务 11 + 沟通 3 + 统计 1 + 社区与通知 6 + 审批 1 + 密码重置 1
 -- ==============================================================================
