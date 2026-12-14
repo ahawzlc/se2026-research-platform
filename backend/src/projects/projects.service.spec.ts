@@ -250,6 +250,118 @@ describe('ProjectsService.create 的立项审批接缝（卡 A-2）', () => {
   });
 });
 
+describe('ProjectsService.update 的待审批状态保护（Issue #121）', () => {
+  /** 打通 requireProject（项目行 + 团队成员）与 toProjectItem 的聚合查询 */
+  function mockUpdateContext(
+    prisma: ReturnType<typeof createService>['prisma'],
+    approvalStatus: string,
+  ) {
+    const row = { ...CREATED_ROW, id: 9n, approvalStatus };
+    prisma.project.findFirst.mockResolvedValue(row);
+    prisma.teamMember.findFirst.mockResolvedValue({
+      teamId: 7n,
+      userId: 1n,
+      role: 'owner',
+    });
+    prisma.project.update.mockResolvedValue({ ...row });
+    prisma.projectMember.count.mockResolvedValue(1);
+    prisma.milestone.groupBy.mockResolvedValue([]);
+    prisma.task.groupBy.mockResolvedValue([]);
+    return row;
+  }
+
+  it('pending 项目变更 status → 403「项目审批中，暂不能变更状态」，不写库', async () => {
+    const { service, prisma } = createService();
+    mockUpdateContext(prisma, 'pending');
+
+    await expect(
+      service.update('1', '9', { status: 'active' }),
+    ).rejects.toMatchObject({
+      code: 403,
+      message: '项目审批中，暂不能变更状态',
+    });
+    expect(prisma.project.update).not.toHaveBeenCalled();
+  });
+
+  it('pending 项目仅编辑名称 / 简介 / 日期（不传 status）→ 正常更新', async () => {
+    const { service, prisma } = createService();
+    mockUpdateContext(prisma, 'pending');
+
+    const item = await service.update('1', '9', {
+      name: '新名称',
+      description: '待审批补充说明',
+      startDate: '2026-12-01',
+      endDate: '2027-01-31',
+    });
+
+    expect(item.name).toBe('校园二手书平台');
+    const updateCalls = prisma.project.update.mock.calls as unknown as Array<
+      [{ data: Record<string, unknown> }]
+    >;
+    expect(updateCalls).toHaveLength(1);
+    expect(updateCalls[0][0].data).toMatchObject({
+      name: '新名称',
+      description: '待审批补充说明',
+    });
+    expect(updateCalls[0][0].data).not.toHaveProperty('status');
+  });
+
+  it('pending 项目传相同 status 同时改名 → 放行并写入', async () => {
+    const { service, prisma } = createService();
+    mockUpdateContext(prisma, 'pending');
+
+    await service.update('1', '9', { name: '改名', status: 'planning' });
+
+    const updateCalls = prisma.project.update.mock.calls as unknown as Array<
+      [{ data: Record<string, unknown> }]
+    >;
+    expect(updateCalls).toHaveLength(1);
+    expect(updateCalls[0][0].data).toMatchObject({
+      name: '改名',
+      status: 'planning',
+    });
+  });
+
+  it('none 存量项目变更 status → 正常更新且写入新状态', async () => {
+    const { service, prisma } = createService();
+    mockUpdateContext(prisma, 'none');
+
+    await service.update('1', '9', { status: 'active' });
+
+    const updateCalls = prisma.project.update.mock.calls as unknown as Array<
+      [{ data: Record<string, unknown> }]
+    >;
+    expect(updateCalls).toHaveLength(1);
+    expect(updateCalls[0][0].data.status).toBe('active');
+  });
+
+  it('approved 项目变更 status → 正常更新', async () => {
+    const { service, prisma } = createService();
+    mockUpdateContext(prisma, 'approved');
+
+    await service.update('1', '9', { status: 'active' });
+
+    const updateCalls = prisma.project.update.mock.calls as unknown as Array<
+      [{ data: Record<string, unknown> }]
+    >;
+    expect(updateCalls).toHaveLength(1);
+    expect(updateCalls[0][0].data.status).toBe('active');
+  });
+
+  it('rejected 项目变更 status → 正常更新', async () => {
+    const { service, prisma } = createService();
+    mockUpdateContext(prisma, 'rejected');
+
+    await service.update('1', '9', { status: 'active' });
+
+    const updateCalls = prisma.project.update.mock.calls as unknown as Array<
+      [{ data: Record<string, unknown> }]
+    >;
+    expect(updateCalls).toHaveLength(1);
+    expect(updateCalls[0][0].data.status).toBe('active');
+  });
+});
+
 describe('ProjectsService.remove 的在途审批拦截（卡 A-2）', () => {
   it('待审批中的项目不能删 → 409，逻辑删除不执行', async () => {
     const { service, prisma } = createService();

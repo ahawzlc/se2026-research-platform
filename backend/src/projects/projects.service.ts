@@ -180,6 +180,14 @@ export class ProjectsService {
     dto: UpdateProjectDto,
   ): Promise<ProjectItem> {
     const project = await this.requireProject(projectIdParam, userId);
+    // 待审批（pending）项目不可变更 status，防止绕过立项审批或驳回后陷入 active+rejected 断裂态（Issue #121）
+    if (
+      project.approvalStatus === 'pending' &&
+      dto.status !== undefined &&
+      dto.status !== project.status
+    ) {
+      throw BizException.forbidden('项目审批中，暂不能变更状态');
+    }
     await this.prisma.project.update({
       where: { id: project.id },
       data: {
