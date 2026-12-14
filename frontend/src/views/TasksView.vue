@@ -116,6 +116,20 @@ async function loadMembers(): Promise<void> {
   teamMembers.value = team.list
 }
 
+/** 弹窗保存与拖拽共用：重读任务分列及项目统计，避免顶部完成数滞后。 */
+async function refreshBoard(): Promise<void> {
+  const projectId = currentProjectId.value
+  await Promise.all([
+    loadTasks(),
+    projectId
+      ? projectsApi.fetchProject(projectId).then((project) => {
+          const index = projects.value.findIndex((item) => item.id === projectId)
+          if (index >= 0) projects.value[index] = project
+        })
+      : Promise.resolve()
+  ])
+}
+
 function handleProjectChange(): void {
   void loadTasks()
   void loadMembers()
@@ -173,6 +187,7 @@ async function handleColumnChange(status: TaskStatus, event: DragChangeEvent): P
       const updated = await tasksApi.updateTaskStatus(moved.id, status)
       Object.assign(moved, updated)
       await persistColumnOrder(status, moved)
+      await refreshBoard()
       ElMessage.success(
         updated.status === 'done'
           ? '任务已完成'
@@ -223,7 +238,7 @@ async function persistColumnOrder(status: TaskStatus, moved: TaskItem): Promise<
 async function rollback(): Promise<void> {
   tasks.value = snapshot.value.map((t) => ({ ...t }))
   columns.value = groupTasks(tasks.value)
-  await loadTasks()
+  await refreshBoard()
 }
 
 // ---------------------------------------------------------------- 任务表单
@@ -232,6 +247,7 @@ const formVisible = ref(false)
 const formLoading = ref(false)
 const formRef = ref<FormInstance>()
 const editingId = ref('')
+const editingStatus = ref<TaskStatus>('todo')
 
 const form = reactive({
   title: '',
@@ -267,6 +283,7 @@ function openCreate(status: TaskStatus = 'todo'): void {
 
 function openEdit(task: TaskItem): void {
   editingId.value = task.id
+  editingStatus.value = task.status
   form.title = task.title
   form.description = task.description
   form.assigneeIds = task.assignees.map((assignee) => assignee.userId)
@@ -277,7 +294,7 @@ function openEdit(task: TaskItem): void {
 }
 
 async function handleSubmit(): Promise<void> {
-  if (!formRef.value) return
+  if (!formRef.value || formLoading.value) return
   const valid = await formRef.value.validate().catch(() => false)
   if (!valid) return
 
@@ -292,19 +309,28 @@ async function handleSubmit(): Promise<void> {
     }
     if (editingId.value) {
       await tasksApi.updateTask(editingId.value, payload)
-      ElMessage.success('任务已更新')
+      if (form.status !== editingStatus.value) {
+        const updated = await tasksApi.updateTaskStatus(editingId.value, form.status)
+        // 状态已落库后立即更新基准；后续刷新失败重试时不重复提交流转。
+        editingStatus.value = updated.status
+      }
     } else {
       await tasksApi.createTask({
         ...payload,
         projectId: currentProjectId.value,
         status: form.status
       })
+      // 创建已成功就关闭弹窗，避免刷新失败后再次保存生成重复任务。
+      formVisible.value = false
       ElMessage.success('任务已创建')
     }
+    await refreshBoard()
     formVisible.value = false
-    await loadTasks()
+    if (editingId.value) ElMessage.success('任务已更新')
   } catch {
-    // 提示由拦截器统一处理
+    // 两个写接口不具备原子性；保留弹窗输入，同时尽量同步已落库的基本信息。
+    // 原始错误及刷新失败均由请求拦截器提示。
+    await refreshBoard().catch(() => {})
   } finally {
     formLoading.value = false
   }
@@ -323,7 +349,7 @@ async function handleDelete(task: TaskItem): Promise<void> {
   try {
     await tasksApi.deleteTask(task.id)
     ElMessage.success('任务已删除')
-    await loadTasks()
+    await refreshBoard()
   } catch {
     // 提示由拦截器统一处理
   }
@@ -531,7 +557,8 @@ onMounted(async () => {
             />
           </el-select>
         </el-form-item>
-        <el-form-item label="优先级">
+        <!-- 单选组使用 aria-labelledby 关联组名，不把 label.for 指向非原生控件。 -->
+        <el-form-item label="优先级" for="">
           <el-radio-group v-model="form.priority">
             <el-radio value="high">高</el-radio>
             <el-radio value="medium">中</el-radio>
@@ -547,10 +574,15 @@ onMounted(async () => {
             class="full-width"
           />
         </el-form-item>
-        <el-form-item v-if="!editingId" label="初始状态">
+        <el-form-item :label="editingId ? '状态' : '初始状态'" for="">
           <el-radio-group v-model="form.status">
-            <el-radio value="todo">待办</el-radio>
-            <el-radio value="doing">进行中</el-radio>
+            <el-radio
+              v-for="column in editingId ? COLUMNS : COLUMNS.filter((item) => item.key !== 'done')"
+              :key="column.key"
+              :value="column.key"
+            >
+              {{ column.label }}
+            </el-radio>
           </el-radio-group>
         </el-form-item>
         <el-form-item label="描述">
