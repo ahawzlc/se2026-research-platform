@@ -280,6 +280,25 @@ maybe('项目立项审批真库集成（线②）', () => {
       '项目正在审批中，暂不能删除',
     );
 
+    // 待审批：不能通过 PUT 变更 status（403），真库状态保持 planning（Issue #121）
+    const statusBlocked = await api(member.token)
+      .put(`/projects/${created.id}`, { status: 'active' })
+      .expect(403);
+    expect(envelope<null>(statusBlocked).message).toBe(
+      '项目审批中，暂不能变更状态',
+    );
+    expect(
+      await prisma.project.findUniqueOrThrow({ where: { id: pid } }),
+    ).toMatchObject({ status: 'planning' });
+
+    // 待审批：名称 / 简介 / 日期仍可编辑，真库 description 更新且 status 不变
+    await api(member.token)
+      .put(`/projects/${created.id}`, { description: '待审批补充说明' })
+      .expect(200);
+    expect(
+      await prisma.project.findUniqueOrThrow({ where: { id: pid } }),
+    ).toMatchObject({ description: '待审批补充说明', status: 'planning' });
+
     // 审批中不能重提：POST /approvals 409
     const resubmitEarly = await api(member.token)
       .post('/approvals', {
@@ -300,6 +319,29 @@ maybe('项目立项审批真库集成（线②）', () => {
     expect(
       await prisma.project.findUniqueOrThrow({ where: { id: pid } }),
     ).toMatchObject({ approvalStatus: 'rejected' });
+
+    // 已驳回：确实允许变更 status（先改 archived 证明不是「同值放行」）
+    await api(member.token)
+      .put(`/projects/${created.id}`, { status: 'archived' })
+      .expect(200);
+    expect(
+      await prisma.project.findUniqueOrThrow({ where: { id: pid } }),
+    ).toMatchObject({ status: 'archived', approvalStatus: 'rejected' });
+
+    // 已驳回：再改回 planning 并补简介后重提（Issue #121）
+    await api(member.token)
+      .put(`/projects/${created.id}`, {
+        status: 'planning',
+        description: '按意见修改',
+      })
+      .expect(200);
+    expect(
+      await prisma.project.findUniqueOrThrow({ where: { id: pid } }),
+    ).toMatchObject({
+      status: 'planning',
+      description: '按意见修改',
+      approvalStatus: 'rejected',
+    });
 
     // 已驳回：建任务仍 403；申请人能在详情里看到驳回理由
     const afterReject = await api(member.token)
@@ -333,6 +375,14 @@ maybe('项目立项审批真库集成（线②）', () => {
     expect(
       await prisma.project.findUniqueOrThrow({ where: { id: pid } }),
     ).toMatchObject({ approvalStatus: 'approved' });
+
+    // 已通过：PUT 变更 status 放行，真库写入 active（Issue #121）
+    await api(member.token)
+      .put(`/projects/${created.id}`, { status: 'active' })
+      .expect(200);
+    expect(
+      await prisma.project.findUniqueOrThrow({ where: { id: pid } }),
+    ).toMatchObject({ status: 'active', approvalStatus: 'approved' });
     const task = envelope<{ id: string }>(
       await api(member.token)
         .post('/tasks', { projectId: created.id, title: `IT任务_${RUN}` })
@@ -373,6 +423,15 @@ maybe('项目立项审批真库集成（线②）', () => {
         where: { refType: 'project', refId: BigInt(created.id) },
       }),
     ).toBe(0);
+    // none 存量项目：PUT 变更 status 放行，真库写入 active（Issue #121）
+    await api(member.token)
+      .put(`/projects/${created.id}`, { status: 'active' })
+      .expect(200);
+    expect(
+      await prisma.project.findUniqueOrThrow({
+        where: { id: BigInt(created.id) },
+      }),
+    ).toMatchObject({ status: 'active' });
     // 列表与详情都带出 approvalStatus
     const list = envelope<{ list: ProjectItem[] }>(
       await api(member.token).get('/projects?size=100').expect(200),

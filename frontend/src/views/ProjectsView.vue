@@ -118,6 +118,10 @@ const formVisible = ref(false)
 const formLoading = ref(false)
 const formRef = ref<FormInstance>()
 const editingId = ref('')
+const editingApprovalStatus = ref<ProjectApprovalStatus>('none')
+const isEditingPendingProject = computed(
+  () => Boolean(editingId.value) && editingApprovalStatus.value === 'pending'
+)
 const teams = ref<MyTeamItem[]>([])
 
 const form = reactive({
@@ -178,6 +182,7 @@ const rules: FormRules = {
 
 function openCreate(): void {
   editingId.value = ''
+  editingApprovalStatus.value = 'none'
   form.name = ''
   form.description = ''
   form.teamId = teams.value[0]?.id ?? ''
@@ -192,6 +197,7 @@ function openCreate(): void {
 
 function openEdit(row: ProjectItem): void {
   editingId.value = row.id
+  editingApprovalStatus.value = row.approvalStatus
   form.name = row.name
   form.description = row.description
   form.teamId = row.teamId
@@ -209,7 +215,7 @@ async function handleSubmit(): Promise<void> {
   const payload = {
     name: form.name,
     description: form.description || undefined,
-    status: form.status,
+    ...(isEditingPendingProject.value ? {} : { status: form.status }),
     startDate: form.startDate || undefined,
     endDate: form.endDate || undefined
   }
@@ -722,9 +728,12 @@ onMounted(async () => {
           </el-select>
         </el-form-item>
         <el-form-item label="状态">
-          <el-select v-model="form.status" class="full-width">
+          <el-select v-model="form.status" class="full-width" :disabled="isEditingPendingProject">
             <el-option v-for="(meta, key) in STATUS_META" :key="key" :label="meta.label" :value="key" />
           </el-select>
+          <p v-if="isEditingPendingProject" class="dialog-hint status-lock-hint">
+            项目审批中，暂不能变更状态
+          </p>
         </el-form-item>
         <el-form-item label="开始日期">
           <el-date-picker v-model="form.startDate" type="date" value-format="YYYY-MM-DD" placeholder="选择日期" class="full-width" />
@@ -1069,6 +1078,11 @@ onMounted(async () => {
   margin: 0 0 10px;
   font-size: 13px;
   color: #909399;
+}
+
+.status-lock-hint {
+  margin: 4px 0 0;
+  line-height: 1.4;
 }
 
 .approval-tag {

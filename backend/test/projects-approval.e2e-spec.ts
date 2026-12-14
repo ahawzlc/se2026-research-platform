@@ -486,6 +486,47 @@ describe('项目立项审批 (e2e)', () => {
     expect(prisma.project.update).toHaveBeenCalledTimes(1);
   });
 
+  it('待审批项目不能通过 PUT 变更 status（403），改名称放行（Issue #121）', async () => {
+    const owner = { teamId: 7n, userId: 9n, role: 'owner' };
+    prisma.teamMember.findFirst.mockResolvedValue(owner);
+
+    // pending：换状态 403，且不写库
+    prisma.project.findFirst.mockResolvedValue(
+      projectRow({ approvalStatus: 'pending' }),
+    );
+    const blocked = await api(creatorToken)
+      .putProject('/5', { status: 'active' })
+      .expect(403);
+    expect(envelope<null>(blocked).message).toBe('项目审批中，暂不能变更状态');
+    expect(prisma.project.update).not.toHaveBeenCalled();
+
+    // pending：只改名称 200，写入 update
+    mockAggregates(projectRow({ approvalStatus: 'pending' }));
+    await api(creatorToken).putProject('/5', { name: '新名称' }).expect(200);
+    const updateCalls = prisma.project.update.mock.calls as unknown as Array<
+      [{ data: Record<string, unknown> }]
+    >;
+    expect(updateCalls).toHaveLength(1);
+    expect(updateCalls[0][0].data).toEqual({ name: '新名称' });
+  });
+
+  it('none 项目可通过 PUT 变更 status（Issue #121）', async () => {
+    prisma.teamMember.findFirst.mockResolvedValue({
+      teamId: 7n,
+      userId: 9n,
+      role: 'owner',
+    });
+    mockAggregates(projectRow());
+
+    await api(creatorToken).putProject('/5', { status: 'active' }).expect(200);
+
+    const updateCalls = prisma.project.update.mock.calls as unknown as Array<
+      [{ data: Record<string, unknown> }]
+    >;
+    expect(updateCalls).toHaveLength(1);
+    expect(updateCalls[0][0].data.status).toBe('active');
+  });
+
   it('Swagger：创建项目契约进文档，submitApproval / approverId 已声明', () => {
     const document = SwaggerModule.createDocument(
       app as never,
