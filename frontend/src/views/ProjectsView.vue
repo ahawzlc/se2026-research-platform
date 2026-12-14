@@ -747,7 +747,7 @@ onMounted(async () => {
         <template v-if="!editingId">
           <el-form-item label="立项审批">
             <el-checkbox v-model="form.submitApproval" @change="handleApprovalToggle">
-              提交导师 / 组长审批（通过后才能推进任务与里程碑）
+              提交组长 / 管理员审批（通过后才能推进任务与里程碑）
             </el-checkbox>
           </el-form-item>
           <el-form-item v-if="form.submitApproval" label="审批人" prop="approverId" :rules="{ required: true, message: '请选择审批人', trigger: 'change' }">
