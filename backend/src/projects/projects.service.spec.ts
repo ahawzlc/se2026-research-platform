@@ -362,6 +362,66 @@ describe('ProjectsService.update 的待审批状态保护（Issue #121）', () =
   });
 });
 
+describe('ProjectsService.removeMember（Issue #119：最后一名成员不可移除）', () => {
+  /** 打通 requireProject（项目行 + 团队成员）、目标成员行与软删写入 */
+  function mockRemoveMemberContext(
+    prisma: ReturnType<typeof createService>['prisma'],
+  ) {
+    prisma.project.findFirst.mockResolvedValue({ id: 9n, teamId: 7n });
+    mockCallerIsMember(prisma);
+    prisma.projectMember.findFirst.mockResolvedValue({ id: 11n });
+    prisma.projectMember.update.mockResolvedValue({});
+  }
+
+  it('只剩 1 名有效成员时移除该成员 → 409「最后一名」，不软删', async () => {
+    const { service, prisma } = createService();
+    mockRemoveMemberContext(prisma);
+    prisma.projectMember.count.mockResolvedValue(1);
+
+    await expect(service.removeMember('1', '9', '2')).rejects.toMatchObject({
+      code: 409,
+      message: expect.stringContaining('最后一名') as unknown,
+    });
+    expect(prisma.projectMember.update).not.toHaveBeenCalled();
+    const countCalls = prisma.projectMember.count.mock
+      .calls as unknown as Array<
+      [{ where: { projectId: bigint; deleted: number } }]
+    >;
+    expect(countCalls).toHaveLength(1);
+    expect(countCalls[0][0].where).toEqual({ projectId: 9n, deleted: 0 });
+  });
+
+  it('有 2 名有效成员时移除其中 1 名 → 正常软删', async () => {
+    const { service, prisma } = createService();
+    mockRemoveMemberContext(prisma);
+    prisma.projectMember.count.mockResolvedValue(2);
+
+    await service.removeMember('1', '9', '2');
+
+    const updateCalls = prisma.projectMember.update.mock
+      .calls as unknown as Array<
+      [{ where: { id: bigint }; data: { deleted: number } }]
+    >;
+    expect(updateCalls).toHaveLength(1);
+    expect(updateCalls[0][0]).toEqual({
+      where: { id: 11n },
+      data: { deleted: 1 },
+    });
+  });
+
+  it('目标成员不在项目中 → 404「该成员不在项目中」，不软删', async () => {
+    const { service, prisma } = createService();
+    mockRemoveMemberContext(prisma);
+    prisma.projectMember.findFirst.mockResolvedValue(null);
+
+    await expect(service.removeMember('1', '9', '2')).rejects.toMatchObject({
+      code: 404,
+      message: '该成员不在项目中',
+    });
+    expect(prisma.projectMember.update).not.toHaveBeenCalled();
+  });
+});
+
 describe('ProjectsService.remove 的在途审批拦截（卡 A-2）', () => {
   it('待审批中的项目不能删 → 409，逻辑删除不执行', async () => {
     const { service, prisma } = createService();
