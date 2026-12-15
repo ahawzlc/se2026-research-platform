@@ -575,7 +575,7 @@ onMounted(async () => {
         </el-form-item>
         <el-form-item label="上报审批">
           <el-checkbox v-model="createForm.submitApproval" @change="handleApprovalToggle">
-            提交导师 / 组长审核（通过后才计入参与度「成果沉淀」）
+            提交组长 / 管理员审核（通过后才计入参与度「成果沉淀」）
           </el-checkbox>
         </el-form-item>
         <el-form-item
