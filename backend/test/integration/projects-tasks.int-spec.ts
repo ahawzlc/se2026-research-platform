@@ -540,6 +540,32 @@ maybe('项目与任务链真库集成（线④ T-1b）', () => {
     expect(await f.prisma.projectMember.count({ where })).toBe(1);
   });
 
+  it('移除最后一名项目成员返回 409 且行未软删；多成员时移除非最后一名仍成功', async () => {
+    const path = `/projects/${project.id}/members`;
+    const aliceWhere = {
+      projectId: BigInt(project.id),
+      userId: BigInt(alice().userId),
+    };
+    await http('delete', `${path}/${alice().userId}`, {}, alice().token, 409);
+    const aliceRow = await f.prisma.projectMember.findFirstOrThrow({
+      where: aliceWhere,
+    });
+    expect(aliceRow).toMatchObject({ deleted: 0 });
+    await http('post', path, { userId: member().userId }, alice().token, 201);
+    await http('delete', `${path}/${member().userId}`);
+    expect(
+      await f.prisma.projectMember.findFirstOrThrow({
+        where: {
+          projectId: BigInt(project.id),
+          userId: BigInt(member().userId),
+        },
+      }),
+    ).toMatchObject({ deleted: 1 });
+    expect(
+      await f.prisma.projectMember.findUnique({ where: { id: aliceRow.id } }),
+    ).toMatchObject({ deleted: 0 });
+  });
+
   it('项目名称无唯一约束：同组同名创建成功且id不同，不虚构409要求', async () => {
     const second = await http<ProjectItem>(
       'post',

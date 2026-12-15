@@ -915,7 +915,14 @@ onMounted(async () => {
         <el-table-column label="加入时间" prop="joinedAt" width="180" />
         <el-table-column label="操作" width="90">
           <template #default="{ row }">
-            <el-button link type="danger" @click="handleRemoveMember(row)">移除</el-button>
+            <el-button
+              link
+              type="danger"
+              :disabled="projectMembers.length === 1"
+              :title="projectMembers.length === 1 ? '最后一名成员不可移除' : undefined"
+              @click="handleRemoveMember(row)"
+              >移除</el-button
+            >
           </template>
         </el-table-column>
       </el-table>

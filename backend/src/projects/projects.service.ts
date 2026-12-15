@@ -313,6 +313,13 @@ export class ProjectsService {
     if (!existing) {
       throw BizException.notFound('该成员不在项目中');
     }
+    // 最后一名成员不可移除：项目不能被清空成无人参与（Issue #119）
+    const activeCount = await this.prisma.projectMember.count({
+      where: { projectId: project.id, deleted: 0 },
+    });
+    if (activeCount <= 1) {
+      throw BizException.conflict('不能移除最后一名项目成员');
+    }
     await this.prisma.projectMember.update({
       where: { id: existing.id },
       data: { deleted: 1 },
