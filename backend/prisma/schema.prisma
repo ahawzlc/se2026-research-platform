@@ -46,6 +46,10 @@ model User {
   bio          String   @default("") @db.VarChar(500)
   /// 主页可见范围：public / friends / private
   profileVisibility String @default("public") @map("profile_visibility") @db.VarChar(20)
+  /// 个人主页板块展示开关：1 展示 / 0 仅本人可见（Issue #132）
+  profileShowTeams Int @default(1) @map("profile_show_teams") @db.UnsignedTinyInt
+  profileShowAchievements Int @default(1) @map("profile_show_achievements") @db.UnsignedTinyInt
+  profileShowStats Int @default(1) @map("profile_show_stats") @db.UnsignedTinyInt
   createdAt    DateTime @default(now()) @map("created_at") @db.DateTime(0)
   updatedAt    DateTime @default(now()) @updatedAt @map("updated_at") @db.DateTime(0)
   deleted      Int      @default(0) @db.UnsignedTinyInt

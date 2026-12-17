@@ -1,15 +1,19 @@
 import { Injectable } from '@nestjs/common';
-import type { User } from '@prisma/client';
+import type { Prisma, User } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 import { BizException } from '../common/result';
 import { formatDateTime, toIdString } from '../common/datetime';
 import { parseId } from '../common/team-access';
 import { areFriends } from '../common/friendship-access';
 import { isUniqueViolation } from '../common/prisma-errors';
+import { DIMENSIONS } from '../activity/analysis/participation';
 import {
   generatePublicUid,
   isAllowedAvatarUrl,
+  PROFILE_SECTION_KEYS,
+  PROFILE_SECTION_TOGGLE_VALUES,
   PROFILE_VISIBILITIES,
+  type ProfileSectionToggle,
   type ProfileVisibility,
 } from './user.constants';
 import type { UpdateUserProfileDto } from './dto/update-user-profile.dto';
@@ -43,10 +47,75 @@ export interface UserProfileView {
   bio?: string;
   profileVisibility?: ProfileVisibility;
   createdAt?: string;
+  /** 个人主页板块展示开关（**仅本人视角返回**）：1 展示 / 0 仅本人可见 */
+  profileShowTeams?: ProfileSectionToggle;
+  profileShowAchievements?: ProfileSectionToggle;
+  profileShowStats?: ProfileSectionToggle;
   /** 我与该用户的关系 */
   relation: UserRelation;
   /** 是否为当前登录用户本人 */
   isSelf: boolean;
+}
+
+/** 个人主页板块开关设置（仅本人视角返回） */
+export interface ProfileShowSettings {
+  teams: boolean;
+  achievements: boolean;
+  stats: boolean;
+}
+
+/** 个人主页「加入的课题组」板块条目 */
+export interface ProfileSectionTeam {
+  id: string;
+  name: string;
+  role: string;
+  joinedAt: string;
+}
+
+/** 个人主页「取得的成果」板块条目 */
+export interface ProfileSectionAchievement {
+  id: string;
+  title: string;
+  type: string;
+  projectName: string;
+  approvalStatus: string;
+  createdAt: string;
+}
+
+/** 个人主页「取得的成果」板块（最近 10 条 + 总数） */
+export interface ProfileSectionAchievements {
+  total: number;
+  list: ProfileSectionAchievement[];
+}
+
+/** 参与足迹六维计数条目（与 docs/03 维度划分一致） */
+export interface ProfileSectionDimension {
+  key: string;
+  label: string;
+  count: number;
+}
+
+/** 参与足迹按课题组计数条目 */
+export interface ProfileSectionTeamStat {
+  name: string;
+  count: number;
+}
+
+/** 个人主页「参与足迹」板块（轻量版，仅原始计数，不打分不归一化） */
+export interface ProfileSectionStats {
+  totalEvents: number;
+  activeDays: number;
+  dimensions: ProfileSectionDimension[];
+  teams: ProfileSectionTeamStat[];
+}
+
+/** `GET /users/:id/profile-sections` 返回体 */
+export interface ProfileSectionsView {
+  /** 板块展示开关（仅本人视角返回） */
+  showSettings?: ProfileShowSettings;
+  teams?: ProfileSectionTeam[];
+  achievements?: ProfileSectionAchievements;
+  stats?: ProfileSectionStats;
 }
 
 /**
@@ -80,7 +149,7 @@ export class UsersService {
   /**
    * 更新我的主页资料。
    *
-   * 只允许改 nickname / avatar / bio / profileVisibility 四项；
+   * 只允许改 nickname / avatar / bio / profileVisibility / 三个板块开关；
    * publicUid 与 username 均不可改（UID 创建后不可变是本卡的明确决策）。
    */
   async updateMyProfile(
@@ -91,12 +160,33 @@ export class UsersService {
       dto.nickname !== undefined ||
       dto.avatar !== undefined ||
       dto.bio !== undefined ||
-      dto.profileVisibility !== undefined;
+      dto.profileVisibility !== undefined ||
+      dto.profileShowTeams !== undefined ||
+      dto.profileShowAchievements !== undefined ||
+      dto.profileShowStats !== undefined;
     if (!hasAny) {
       throw BizException.param('请至少提供要修改的字段');
     }
 
     const user = await this.findActiveUser(userId);
+
+    // 板块开关只接受 0 / 1（DTO 已校验；直接调用 service 时也兜底）
+    const toggleValues: Partial<
+      Record<(typeof PROFILE_SECTION_KEYS)[number], unknown>
+    > = {
+      profileShowTeams: dto.profileShowTeams,
+      profileShowAchievements: dto.profileShowAchievements,
+      profileShowStats: dto.profileShowStats,
+    };
+    for (const key of PROFILE_SECTION_KEYS) {
+      const value = toggleValues[key];
+      if (
+        value !== undefined &&
+        !PROFILE_SECTION_TOGGLE_VALUES.includes(value as ProfileSectionToggle)
+      ) {
+        throw BizException.param(`${key} 只能是 0 或 1`);
+      }
+    }
 
     // 昵称：trim 后不能是空串（评审意见 D1）
     // 注册与 PUT /auth/profile 都要求 1-50 字符，这里保持一致。
@@ -120,6 +210,15 @@ export class UsersService {
         ...(dto.bio !== undefined ? { bio: dto.bio.trim() } : {}),
         ...(dto.profileVisibility !== undefined
           ? { profileVisibility: dto.profileVisibility }
+          : {}),
+        ...(dto.profileShowTeams !== undefined
+          ? { profileShowTeams: dto.profileShowTeams }
+          : {}),
+        ...(dto.profileShowAchievements !== undefined
+          ? { profileShowAchievements: dto.profileShowAchievements }
+          : {}),
+        ...(dto.profileShowStats !== undefined
+          ? { profileShowStats: dto.profileShowStats }
           : {}),
       },
     });
@@ -158,7 +257,85 @@ export class UsersService {
     return this.buildViewForViewer(viewerId, user);
   }
 
+  // ================================================================ 主页板块
+
+  /**
+   * 个人主页内容板块（Issue #132）。
+   *
+   * 可见性规则：先做与主页相同的档位判定，通过后再按板块开关裁剪：
+   *   - 本人：返回 showSettings + 三板块全量（开关 off 的板块本人照样可见）；
+   *   - 他人：不返回 showSettings，只返回开关为 1 的板块；
+   *     开关 on 时陌生人 / limited 视角同样可见（#133 场景前提）。
+   */
+  async getProfileSections(
+    viewerId: string,
+    idParam: string,
+  ): Promise<ProfileSectionsView> {
+    const id = parseId(idParam);
+    if (id === null) {
+      throw BizException.notFound('用户不存在');
+    }
+    const user = await this.prisma.user.findFirst({
+      where: { id, deleted: 0 },
+    });
+    if (!user) {
+      throw BizException.notFound('用户不存在');
+    }
+
+    await this.assertProfileVisible(viewerId, user);
+    const isSelf = BigInt(viewerId) === user.id;
+    const settings: ProfileShowSettings = {
+      teams: user.profileShowTeams !== 0,
+      achievements: user.profileShowAchievements !== 0,
+      stats: user.profileShowStats !== 0,
+    };
+
+    const result: ProfileSectionsView = {};
+    if (isSelf) {
+      result.showSettings = settings;
+    }
+    if (isSelf || settings.teams) {
+      result.teams = await this.buildProfileTeams(user.id);
+    }
+    if (isSelf || settings.achievements) {
+      result.achievements = await this.buildProfileAchievements(user.id);
+    }
+    if (isSelf || settings.stats) {
+      result.stats = await this.buildProfileStats(user.id);
+    }
+    return result;
+  }
+
   // ================================================================ 内部
+
+  /**
+   * 主页可见范围档位判定（线③ E-3；主页与板块共用）。
+   *
+   * private / 脏数据 → 403「该用户的主页不可见」；
+   * friends 且非好友 → 403「该用户的主页仅好友可见」。
+   */
+  private async assertProfileVisible(
+    viewerId: string,
+    user: User,
+  ): Promise<void> {
+    const viewer = BigInt(viewerId);
+    if (viewer === user.id) return;
+
+    const visibility = user.profileVisibility as ProfileVisibility;
+    // 脏数据兜底：不在取值域内时按最严格口径处理
+    if (!PROFILE_VISIBILITIES.includes(visibility)) {
+      throw BizException.forbidden('该用户的主页不可见');
+    }
+    if (visibility === 'private') {
+      throw BizException.forbidden('该用户的主页不可见');
+    }
+    if (visibility === 'friends') {
+      const friends = await areFriends(this.prisma, viewer, user.id);
+      if (!friends) {
+        throw BizException.forbidden('该用户的主页仅好友可见');
+      }
+    }
+  }
 
   /** 组装"给查看者看的"主页：先判可见范围，再算关系 */
   private async buildViewForViewer(
@@ -168,22 +345,7 @@ export class UsersService {
     const viewer = BigInt(viewerId);
     const isSelf = viewer === user.id;
 
-    if (!isSelf) {
-      const visibility = user.profileVisibility as ProfileVisibility;
-      // 脏数据兜底：不在取值域内时按最严格口径处理
-      if (!PROFILE_VISIBILITIES.includes(visibility)) {
-        throw BizException.forbidden('该用户的主页不可见');
-      }
-      if (visibility === 'private') {
-        throw BizException.forbidden('该用户的主页不可见');
-      }
-      if (visibility === 'friends') {
-        const friends = await areFriends(this.prisma, viewer, user.id);
-        if (!friends) {
-          throw BizException.forbidden('该用户的主页仅好友可见');
-        }
-      }
-    }
+    await this.assertProfileVisible(viewerId, user);
 
     const relation = await this.relationBetween(viewer, user.id);
     // Issue #79：无关用户字段收敛——仅本人/好友/同有效课题组拿完整资料，
@@ -269,8 +431,15 @@ export class UsersService {
   ): UserProfileView {
     return {
       id: toIdString(user.id),
-      // 登录名只在「看自己」时返回（评审意见 C2②）
-      ...(extra.isSelf ? { username: user.username } : {}),
+      // 登录名与板块开关只在「看自己」时返回（评审意见 C2② / Issue #132）
+      ...(extra.isSelf
+        ? {
+            username: user.username,
+            profileShowTeams: user.profileShowTeams === 0 ? 0 : 1,
+            profileShowAchievements: user.profileShowAchievements === 0 ? 0 : 1,
+            profileShowStats: user.profileShowStats === 0 ? 0 : 1,
+          }
+        : {}),
       nickname: user.nickname,
       avatar: user.avatar,
       publicUid: user.publicUid ?? '',
@@ -284,6 +453,161 @@ export class UsersService {
         : {}),
       relation: extra.relation,
       isSelf: extra.isSelf,
+    };
+  }
+
+  /** 板块：加入的课题组（未解散组，沿用 myTeams 口径） */
+  private async buildProfileTeams(
+    userId: bigint,
+  ): Promise<ProfileSectionTeam[]> {
+    const memberships = await this.prisma.teamMember.findMany({
+      where: { userId, deleted: 0, team: { deleted: 0 } },
+      include: { team: { select: { id: true, name: true } } },
+      orderBy: { createdAt: 'asc' },
+    });
+    return memberships.map((row) => ({
+      id: toIdString(row.team.id),
+      name: row.team.name,
+      role: row.role,
+      joinedAt: formatDateTime(row.createdAt),
+    }));
+  }
+
+  /**
+   * 板块：取得的成果（按 achievement_member 参与人归属）。
+   *
+   * 过滤：achievement.deleted=0、project.deleted=0、project.team.deleted=0、
+   * approvalStatus 仅 none/approved（与 docs/03 计分口径一致）；
+   * 取 createdAt desc 最近 10 条 + 总数；不返回 contributionNote。
+   */
+  private async buildProfileAchievements(
+    userId: bigint,
+  ): Promise<ProfileSectionAchievements> {
+    const where: Prisma.AchievementWhereInput = {
+      deleted: 0,
+      approvalStatus: { in: ['none', 'approved'] },
+      project: { deleted: 0, team: { deleted: 0 } },
+      members: { some: { userId, deleted: 0 } },
+    };
+    const [total, rows] = await Promise.all([
+      this.prisma.achievement.count({ where }),
+      this.prisma.achievement.findMany({
+        where,
+        select: {
+          id: true,
+          title: true,
+          type: true,
+          approvalStatus: true,
+          createdAt: true,
+          project: { select: { name: true } },
+        },
+        orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+        take: 10,
+      }),
+    ]);
+    return {
+      total,
+      list: rows.map((row) => ({
+        id: toIdString(row.id),
+        title: row.title,
+        type: row.type,
+        projectName: row.project.name,
+        approvalStatus: row.approvalStatus,
+        createdAt: formatDateTime(row.createdAt),
+      })),
+    };
+  }
+
+  /**
+   * 板块：参与足迹（轻量版，Issue #132）。
+   *
+   * 口径：activity_log 按用户跨组聚合的原始计数——总事件数、总活跃天数、
+   * 六维分类计数（docs/03）、按课题组计数（仅未解散组）；只呈现过程，
+   * 不打分不归一化。完整热力图 / 时间线由 #131 交付后在本板块内升级。
+   */
+  private async buildProfileStats(
+    userId: bigint,
+  ): Promise<ProfileSectionStats> {
+    const activeTeams = await this.prisma.team.findMany({
+      where: { deleted: 0 },
+      select: { id: true, name: true },
+    });
+    const teamIds = activeTeams.map((team) => team.id);
+    if (teamIds.length === 0) {
+      return {
+        totalEvents: 0,
+        activeDays: 0,
+        dimensions: DIMENSIONS.map((dimension) => ({
+          key: dimension.key,
+          label: dimension.label,
+          count: 0,
+        })),
+        teams: [],
+      };
+    }
+
+    const where = { userId, teamId: { in: teamIds } };
+    const [grouped, logs] = await Promise.all([
+      this.prisma.activityLog.groupBy({
+        by: ['teamId', 'type'],
+        where,
+        _count: { _all: true },
+      }),
+      this.prisma.activityLog.findMany({
+        where,
+        select: { createdAt: true },
+        orderBy: { createdAt: 'desc' },
+        take: 20000,
+      }),
+    ]);
+
+    let totalEvents = 0;
+    const dimensionCounts = new Map<string, number>();
+    const teamCounts = new Map<string, number>();
+    for (const row of grouped) {
+      const count = row._count._all;
+      totalEvents += count;
+      const teamKey = row.teamId.toString();
+      teamCounts.set(teamKey, (teamCounts.get(teamKey) ?? 0) + count);
+      const dimension = DIMENSIONS.find((item) =>
+        item.types.includes(row.type),
+      );
+      if (dimension) {
+        dimensionCounts.set(
+          dimension.key,
+          (dimensionCounts.get(dimension.key) ?? 0) + count,
+        );
+      }
+    }
+
+    // 活跃天数：按北京时间自然日去重（数据量小，内存去重即可）
+    const activeDaySet = new Set<string>();
+    for (const row of logs) {
+      const day = formatDateTime(row.createdAt).slice(0, 10);
+      if (day) {
+        activeDaySet.add(day);
+      }
+    }
+
+    const teamNameById = new Map(
+      activeTeams.map((team) => [team.id.toString(), team.name]),
+    );
+    const teams = Array.from(teamCounts.entries())
+      .map(([teamId, count]) => ({
+        name: teamNameById.get(teamId) ?? '',
+        count,
+      }))
+      .filter((item) => item.name !== '');
+
+    return {
+      totalEvents,
+      activeDays: activeDaySet.size,
+      dimensions: DIMENSIONS.map((dimension) => ({
+        key: dimension.key,
+        label: dimension.label,
+        count: dimensionCounts.get(dimension.key) ?? 0,
+      })),
+      teams,
     };
   }
 

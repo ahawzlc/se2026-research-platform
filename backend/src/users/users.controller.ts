@@ -49,4 +49,16 @@ export class UsersController {
   detail(@CurrentUser() user: CurrentUserPayload, @Param('id') id: string) {
     return this.users.profileById(user.userId, id);
   }
+
+  @Get(':id/profile-sections')
+  @ApiOperation({
+    summary:
+      '个人主页内容板块（课题组/成果/参与足迹；本人全量+开关设置，他人按开关裁剪）',
+  })
+  profileSections(
+    @CurrentUser() user: CurrentUserPayload,
+    @Param('id') id: string,
+  ) {
+    return this.users.getProfileSections(user.userId, id);
+  }
 }
