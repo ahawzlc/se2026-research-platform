@@ -286,11 +286,93 @@ describe('LiteraturesService.updateReadStatus', () => {
 });
 
 describe('LiteraturesService.list', () => {
+  it('按项目与其它筛选组合，列表和计数均保留课题组/软删条件', async () => {
+    const { service, prisma } = createService();
+    prisma.literature.count.mockResolvedValue(12);
+    prisma.literature.findMany.mockResolvedValue([
+      buildLiterature({ projectId: 8n }),
+    ]);
+    const result = await service.list('1', {
+      projectId: '8',
+      page: 2,
+      size: 10,
+      tag: '综述',
+      keyword: '模型',
+      readStatus: 'read',
+    });
+    const where = {
+      teamId: { in: [7n] },
+      deleted: 0,
+      projectId: 8n,
+      tags: { some: { tag: '综述', deleted: 0 } },
+      title: { contains: '模型' },
+      readStatus: 'read',
+    };
+    expect(prisma.literature.count).toHaveBeenCalledWith({ where });
+    expect(prisma.literature.findMany).toHaveBeenCalledWith(
+      expect.objectContaining({ where, skip: 10, take: 10 }),
+    );
+    expect(result).toMatchObject({
+      total: 12,
+      page: 2,
+      size: 10,
+      list: [{ projectId: '8' }],
+    });
+  });
+
+  it('非法项目过滤不会退化成不带项目条件的全量查询', async () => {
+    const { service, prisma } = createService();
+    prisma.literature.count.mockResolvedValue(0);
+    prisma.literature.findMany.mockResolvedValue([]);
+    await service.list('1', { projectId: 'invalid' });
+    expect(prisma.literature.count).toHaveBeenCalledWith({
+      where: { projectId: -1n, teamId: { in: [7n] }, deleted: 0 },
+    });
+  });
+
+  it('指定非本组 teamId 不查询文献，返回空页', async () => {
+    const { service, prisma } = createService();
+    expect(
+      await service.list('1', { teamId: '99', projectId: '8' }),
+    ).toMatchObject({ total: 0, list: [] });
+    expect(prisma.literature.findMany).not.toHaveBeenCalled();
+  });
+
   it('无课题组返回空列表', async () => {
     const { service, prisma } = createService();
     prisma.teamMember.findMany.mockResolvedValue([]);
     const result = await service.list('1', { page: 1, size: 10 });
     expect(result).toEqual({ list: [], total: 0, page: 1, size: 10 });
+  });
+});
+
+describe('LiteraturesService 项目关联边界（#128）', () => {
+  it('详情沿用团队权限，跨组不可读', async () => {
+    const { service, prisma } = createService();
+    prisma.literature.findFirst.mockResolvedValue(
+      buildLiterature({ projectId: 8n }),
+    );
+    prisma.teamMember.findFirst.mockResolvedValue(null);
+    await expect(service.detail('99', '5')).rejects.toMatchObject({
+      code: 403,
+    });
+  });
+
+  it('编辑拒绝其它课题组或已删除项目，保留原关联', async () => {
+    const { service, prisma, tx } = createService();
+    prisma.literature.findFirst.mockResolvedValue(
+      buildLiterature({ projectId: 8n }),
+    );
+    prisma.teamMember.findFirst.mockResolvedValue({
+      teamId: 7n,
+      userId: 1n,
+      role: 'member',
+    });
+    prisma.project.findFirst.mockResolvedValue(null);
+    await expect(
+      service.update('1', '5', { projectId: '99' }),
+    ).rejects.toMatchObject({ code: 400 });
+    expect(tx.literature.update).not.toHaveBeenCalled();
   });
 });
 

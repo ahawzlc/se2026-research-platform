@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onMounted, nextTick, reactive, ref } from 'vue'
+import { onMounted, onBeforeUnmount, nextTick, reactive, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import type { UploadRequestOptions } from 'element-plus'
@@ -30,39 +30,123 @@ const page = ref(1)
 const size = ref(10)
 const loading = ref(false)
 
-/** 筛选条件（tag/keyword 为模糊匹配，readStatus 精确；均选填） */
-const filters = reactive({ keyword: '', readStatus: '' as '' | ReadStatus, tag: '' })
+/** 标题模糊匹配；普通标签、项目与阅读状态精确匹配，均可组合。 */
+const filters = reactive({ keyword: '', readStatus: '' as '' | ReadStatus, tag: '', projectId: '' })
 
 /** 项目选择器数据源：编辑/新建时关联项目用（文献可不挂项目） */
 const projects = ref<ProjectItem[]>([])
+const projectsLoading = ref(false)
+const projectsFailed = ref(false)
+const listFailed = ref(false)
+let listRequest = 0
+
+function projectName(id: string): string {
+  return (
+    projects.value.find((project) => project.id === id)?.name ??
+    (projectsLoading.value ? '项目加载中…' : '项目已删除或不可用')
+  )
+}
+
+async function loadProjectOptions(): Promise<void> {
+  projectsLoading.value = true
+  projectsFailed.value = false
+  try {
+    const all: ProjectItem[] = []
+    for (let nextPage = 1; ; nextPage++) {
+      const result = await projectsApi.fetchProjects({ page: nextPage, size: 100 })
+      all.push(...result.list)
+      if (result.list.length < 100 || all.length >= result.total) break
+    }
+    projects.value = all
+  } catch {
+    projectsFailed.value = true
+  } finally {
+    projectsLoading.value = false
+  }
+}
 /** 我的课题组：不选项目时创建文献需要有明确归属组（后端默认取第一个组，前端显式传更稳） */
 const myTeams = ref<MyTeamItem[]>([])
 
 async function loadList(): Promise<void> {
+  const request = ++listRequest
+  const targetId = linkedId.value
+  const projectId = filters.projectId
+  list.value = []
+  total.value = 0
+  listFailed.value = false
   loading.value = true
   try {
-    const result = await literaturesApi.fetchLiteratures({
-      page: page.value,
+    let target: LiteratureItem | undefined
+    if (targetId) {
+      try {
+        target = await literaturesApi.fetchLiterature(targetId)
+        if (request !== listRequest) return
+        // #128 / #109：文献实际归属优先于上次筛选或过期的链接项目参数。
+        filters.projectId = target.projectId
+      } catch {
+        if (request !== listRequest) return
+        linkedId.value = ''
+      }
+    }
+    const query = {
       size: size.value,
       keyword: filters.keyword.trim() || undefined,
       readStatus: filters.readStatus || undefined,
-      tag: filters.tag.trim() || undefined
-    })
+      tag: filters.tag.trim() || undefined,
+      projectId: target ? target.projectId || undefined : projectId || undefined
+    }
+    let targetPage = target ? 1 : page.value
+    let result = await literaturesApi.fetchLiteratures({ ...query, page: targetPage })
+    if (request !== listRequest) return
+    // 读真实分页直到目标所在页，不能额外塞入一行而破坏分页条数和总计数。
+    while (
+      target &&
+      !result.list.some((row) => row.id === targetId) &&
+      result.list.length > 0 &&
+      targetPage * size.value < result.total
+    ) {
+      targetPage += 1
+      result = await literaturesApi.fetchLiteratures({ ...query, page: targetPage })
+      if (request !== listRequest) return
+    }
+    page.value = targetPage
     list.value = result.list
     total.value = result.total
+    if (target) {
+      if (!result.list.some((row) => row.id === targetId)) {
+        linkedId.value = ''
+        ElMessage.warning('文献列表已变化，请刷新后重试')
+        return
+      }
+      await nextTick()
+      if (request !== listRequest) return
+      const targetElement = [...document.querySelectorAll<HTMLElement>('[data-lit-id]')].find(
+        (element) => element.dataset.litId === targetId
+      )
+      targetElement?.scrollIntoView({ behavior: 'smooth', block: 'center' })
+    }
+  } catch {
+    if (request === listRequest) listFailed.value = true
   } finally {
-    loading.value = false
+    if (request === listRequest) loading.value = false
   }
 }
 
 function applyFilters(): void {
+  linkedId.value = ''
   page.value = 1
   void loadList()
 }
 
 function handlePageChange(next: number): void {
+  linkedId.value = ''
   page.value = next
   void loadList()
+}
+
+function filterProject(id: string): void {
+  filters.projectId = id
+  applyFilters()
 }
 
 // ---------------------------------------------------------------- 阅读状态
@@ -120,7 +204,7 @@ function openCreate(): void {
   dialogMode.value = 'create'
   editingId.value = ''
   form.title = ''
-  form.projectId = ''
+  form.projectId = filters.projectId
   form.sourceUrl = ''
   form.fileId = ''
   form.fileName = ''
@@ -166,9 +250,11 @@ async function handleSubmit(): Promise<void> {
   try {
     if (dialogMode.value === 'create') {
       await literaturesApi.createLiterature({
-        // 选了项目则由后端从项目归属解析课题组；否则显式落到我的第一个组
+        // 后端先校验 teamId；选择跨课题组项目时须提交该项目的实际归属组。
         projectId: form.projectId || undefined,
-        teamId: form.projectId ? undefined : myTeams.value[0]?.id,
+        teamId:
+          projects.value.find((project) => project.id === form.projectId)?.teamId ??
+          myTeams.value[0]?.id,
         title: form.title.trim(),
         sourceUrl: form.sourceUrl.trim() || undefined,
         fileId: form.fileId || undefined,
@@ -214,32 +300,27 @@ async function handleRemove(row: LiteratureItem): Promise<void> {
   await loadList()
 }
 
-onMounted(async () => {
-  const id = route?.query?.id
-  if (typeof id === 'string' && id) linkedId.value = id
+watch(
+  () => [route?.query?.projectId, route?.query?.id] as const,
+  ([projectId, id]) => {
+    filters.projectId = typeof projectId === 'string' ? projectId : ''
+    linkedId.value = typeof id === 'string' ? id : ''
+    filters.keyword = ''
+    filters.readStatus = ''
+    filters.tag = ''
+    page.value = 1
+    void loadList()
+  },
+  { immediate: true }
+)
 
-  await loadList()
-  void projectsApi.fetchProjects({ page: 1, size: 100 }).then((r) => (projects.value = r.list))
-  void teamsApi.fetchMyTeams().then((r) => (myTeams.value = r))
-  // 深链（Issue #70 C-2）：引用卡片在新标签页打开 /literatures?id=<id>，
-  // 等首屏列表加载后定位；若目标不在当前页，再按 id 加载后追加到当前视图。
-  // 文献没有详情弹窗，列表定位即可。
-  if (typeof id === 'string' && id) {
-    if (!list.value.some((row) => row.id === id)) {
-      try {
-        const linked = await literaturesApi.fetchLiterature(id)
-        list.value = [...list.value, linked]
-      } catch {
-        // 不可见或已删除的目标保留正常文献列表，由请求拦截器显示错误。
-        return
-      }
-    }
-    await nextTick()
-    const target = [...document.querySelectorAll<HTMLElement>('[data-lit-id]')].find(
-      (element) => element.dataset.litId === id
-    )
-    target?.scrollIntoView({ behavior: 'smooth', block: 'center' })
-  }
+onBeforeUnmount(() => ++listRequest)
+onMounted(() => {
+  void loadProjectOptions()
+  void teamsApi
+    .fetchMyTeams()
+    .then((r) => (myTeams.value = r))
+    .catch(() => {})
 })
 </script>
 
@@ -277,12 +358,37 @@ onMounted(async () => {
           @keyup.enter="applyFilters"
           @clear="applyFilters"
         />
+        <el-select
+          v-model="filters.projectId"
+          class="filter-project"
+          placeholder="按关联项目筛选"
+          aria-label="按关联项目筛选"
+          clearable
+          filterable
+          :loading="projectsLoading"
+          @change="applyFilters"
+        >
+          <el-option v-for="p in projects" :key="p.id" :value="p.id" :label="p.name">
+            <span>{{ p.name }}</span>
+            <small class="project-option-id">#{{ p.id }}</small>
+          </el-option>
+        </el-select>
+        <el-button v-if="projectsFailed" link type="warning" @click="loadProjectOptions">
+          重新加载项目
+        </el-button>
         <div class="toolbar-actions">
           <el-button type="primary" @click="openCreate">登记文献</el-button>
         </div>
       </div>
     </template>
 
+    <div v-if="filters.projectId" class="active-project-filter">
+      <span>关联项目：</span>
+      <el-tag closable @close="filterProject('')">{{ projectName(filters.projectId) }}</el-tag>
+    </div>
+    <el-alert v-if="listFailed" title="文献加载失败，请重试" type="error" :closable="false">
+      <el-button link type="primary" @click="loadList">重试</el-button>
+    </el-alert>
     <el-table
       v-loading="loading"
       :data="list"
@@ -296,6 +402,20 @@ onMounted(async () => {
           <div v-if="row.tags.length > 0" class="lit-tags">
             <span v-for="tag in row.tags" :key="tag" class="tag-chip">{{ tag }}</span>
           </div>
+        </template>
+      </el-table-column>
+      <el-table-column label="关联项目" min-width="180">
+        <template #default="{ row }">
+          <a
+            v-if="row.projectId && projects.some((project) => project.id === row.projectId)"
+            class="project-link"
+            :href="`/projects?id=${row.projectId}`"
+            :aria-label="`查看项目：${projectName(row.projectId)}`"
+          >
+            <el-tag :title="projectName(row.projectId)">{{ projectName(row.projectId) }}</el-tag>
+          </a>
+          <span v-else-if="row.projectId" class="muted">{{ projectName(row.projectId) }}</span>
+          <span v-else class="muted">未关联项目</span>
         </template>
       </el-table-column>
       <el-table-column label="来源" min-width="220">
@@ -461,6 +581,29 @@ onMounted(async () => {
 
 .filter-tag {
   width: 140px;
+}
+
+.filter-project {
+  width: 220px;
+}
+.active-project-filter {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+.project-option-id {
+  color: var(--app-text-muted);
+}
+.project-link {
+  max-width: 100%;
+  white-space: normal;
+}
+.project-link .el-tag {
+  height: auto;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  text-align: left;
 }
 
 .toolbar-actions {
