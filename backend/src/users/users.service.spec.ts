@@ -13,6 +13,9 @@ function buildUser(overrides: Record<string, unknown> = {}) {
     publicUid: 'U0000000001',
     bio: '你好',
     profileVisibility: 'public',
+    profileShowTeams: 1,
+    profileShowAchievements: 1,
+    profileShowStats: 1,
     createdAt: new Date('2026-11-23T02:00:00Z'),
     updatedAt: new Date('2026-11-23T02:00:00Z'),
     deleted: 0,
@@ -34,6 +37,17 @@ function createService() {
     // Issue #79：无关用户字段收敛需要查同组关系；默认「无同组」
     teamMember: {
       findFirst: jest.fn().mockResolvedValue(null),
+      findMany: jest.fn().mockResolvedValue([]),
+    },
+    team: {
+      findMany: jest.fn().mockResolvedValue([]),
+    },
+    achievement: {
+      count: jest.fn().mockResolvedValue(0),
+      findMany: jest.fn().mockResolvedValue([]),
+    },
+    activityLog: {
+      groupBy: jest.fn().mockResolvedValue([]),
       findMany: jest.fn().mockResolvedValue([]),
     },
   };
@@ -95,6 +109,47 @@ describe('UsersService.updateMyProfile', () => {
       data: { profileVisibility: 'private' },
     });
     expect(result.profileVisibility).toBe('private');
+  });
+
+  it('三个板块展示开关被透传（Issue #132）', async () => {
+    const { service, prisma } = createService();
+    prisma.user.findFirst.mockResolvedValue(buildUser());
+    prisma.user.update.mockResolvedValue(
+      buildUser({
+        profileShowTeams: 0,
+        profileShowAchievements: 1,
+        profileShowStats: 0,
+      }),
+    );
+
+    const result = await service.updateMyProfile('1', {
+      profileShowTeams: 0,
+      profileShowAchievements: 1,
+      profileShowStats: 0,
+    });
+
+    expect(prisma.user.update).toHaveBeenCalledWith({
+      where: { id: 1n },
+      data: {
+        profileShowTeams: 0,
+        profileShowAchievements: 1,
+        profileShowStats: 0,
+      },
+    });
+    expect(result.profileShowTeams).toBe(0);
+    expect(result.profileShowAchievements).toBe(1);
+    expect(result.profileShowStats).toBe(0);
+  });
+
+  it('板块开关非 0/1 → 400 且不写库', async () => {
+    const { service, prisma } = createService();
+    prisma.user.findFirst.mockResolvedValue(buildUser());
+    await expectBizError(
+      service.updateMyProfile('1', { profileShowTeams: 2 } as never),
+      400,
+      'profileShowTeams 只能是 0 或 1',
+    );
+    expect(prisma.user.update).not.toHaveBeenCalled();
   });
 });
 
@@ -332,5 +387,145 @@ describe('UsersService 无关用户字段收敛（Issue #79）', () => {
     expect(result.id).toBe('2');
     expect('bio' in result).toBe(false);
     expect('createdAt' in result).toBe(false);
+  });
+
+  it('他人视角不返回板块展示开关', async () => {
+    const { service, prisma } = createService();
+    prisma.user.findFirst.mockResolvedValue(buildUser({ id: 2n }));
+    prisma.friendship.findMany.mockResolvedValue([]);
+
+    const result = await service.profileById('1', '2');
+    expect('profileShowTeams' in result).toBe(false);
+    expect('profileShowAchievements' in result).toBe(false);
+    expect('profileShowStats' in result).toBe(false);
+  });
+});
+
+describe('UsersService.getProfileSections（Issue #132）', () => {
+  it('本人视角：返回三板块全量与开关设置', async () => {
+    const { service, prisma } = createService();
+    prisma.user.findFirst.mockResolvedValue(
+      buildUser({
+        id: 1n,
+        profileShowTeams: 1,
+        profileShowAchievements: 0,
+        profileShowStats: 1,
+      }),
+    );
+    prisma.teamMember.findMany.mockResolvedValue([
+      {
+        role: 'owner',
+        createdAt: new Date('2026-11-01T02:00:00Z'),
+        team: { id: 7n, name: '智能感知组' },
+      },
+    ]);
+    prisma.achievement.count.mockResolvedValue(2);
+    prisma.achievement.findMany.mockResolvedValue([
+      {
+        id: 9n,
+        title: '论文A',
+        type: 'paper',
+        approvalStatus: 'approved',
+        createdAt: new Date('2026-12-01T00:00:00Z'),
+        project: { name: '项目A' },
+      },
+    ]);
+    prisma.team.findMany.mockResolvedValue([{ id: 7n, name: '智能感知组' }]);
+    prisma.activityLog.groupBy.mockResolvedValue([
+      { teamId: 7n, type: 'task_done', _count: { _all: 2 } },
+      { teamId: 7n, type: 'comment_create', _count: { _all: 1 } },
+    ]);
+    prisma.activityLog.findMany.mockResolvedValue([
+      { createdAt: new Date('2026-12-01T00:00:00Z') },
+      { createdAt: new Date('2026-12-01T03:00:00Z') },
+      { createdAt: new Date('2026-12-02T00:00:00Z') },
+    ]);
+
+    const result = await service.getProfileSections('1', '1');
+
+    expect(result.showSettings).toEqual({
+      teams: true,
+      achievements: false,
+      stats: true,
+    });
+    expect(result.teams).toEqual([
+      {
+        id: '7',
+        name: '智能感知组',
+        role: 'owner',
+        joinedAt: '2026-11-01 10:00:00',
+      },
+    ]);
+    expect(result.achievements).toEqual({
+      total: 2,
+      list: [
+        {
+          id: '9',
+          title: '论文A',
+          type: 'paper',
+          projectName: '项目A',
+          approvalStatus: 'approved',
+          createdAt: '2026-12-01 08:00:00',
+        },
+      ],
+    });
+    expect(result.stats?.totalEvents).toBe(3);
+    expect(result.stats?.activeDays).toBe(2);
+    expect(result.stats?.dimensions).toHaveLength(6);
+    expect(
+      result.stats?.dimensions.find((item) => item.key === 'task')?.count,
+    ).toBe(2);
+    expect(
+      result.stats?.dimensions.find((item) => item.key === 'discussion')?.count,
+    ).toBe(1);
+    expect(result.stats?.teams).toEqual([{ name: '智能感知组', count: 3 }]);
+  });
+
+  it('他人视角：开关为 0 的板块不返回（也不查该板块数据）', async () => {
+    const { service, prisma } = createService();
+    prisma.user.findFirst.mockResolvedValue(
+      buildUser({
+        id: 2n,
+        profileVisibility: 'public',
+        profileShowTeams: 1,
+        profileShowAchievements: 0,
+        profileShowStats: 1,
+      }),
+    );
+    prisma.friendship.findMany.mockResolvedValue([]);
+
+    const result = await service.getProfileSections('1', '2');
+
+    expect(result.showSettings).toBeUndefined();
+    expect('teams' in result).toBe(true);
+    expect('achievements' in result).toBe(false);
+    expect('stats' in result).toBe(true);
+    expect(prisma.achievement.findMany).not.toHaveBeenCalled();
+    expect(prisma.achievement.count).not.toHaveBeenCalled();
+  });
+
+  it('private：他人访问 403', async () => {
+    const { service, prisma } = createService();
+    prisma.user.findFirst.mockResolvedValue(
+      buildUser({ id: 2n, profileVisibility: 'private' }),
+    );
+    await expectBizError(
+      service.getProfileSections('1', '2'),
+      403,
+      '该用户的主页不可见',
+    );
+  });
+
+  it('friends：非好友访问 403', async () => {
+    const { service, prisma } = createService();
+    prisma.user.findFirst.mockResolvedValue(
+      buildUser({ id: 2n, profileVisibility: 'friends' }),
+    );
+    prisma.friendship.findFirst.mockResolvedValue(null);
+    await expectBizError(
+      service.getProfileSections('1', '2'),
+      403,
+      '该用户的主页仅好友可见',
+    );
   });
 });

@@ -4,7 +4,12 @@ import { useRoute, useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import type { FormInstance, FormRules, UploadRequestOptions } from 'element-plus'
 import { conversationsApi, fileApi, friendsApi } from '@/api'
-import type { ProfileVisibility, UserProfile } from '@/api/friends'
+import type {
+  ProfileSections,
+  ProfileSectionToggle,
+  ProfileVisibility,
+  UserProfile
+} from '@/api/friends'
 import UserAvatar from '@/components/UserAvatar.vue'
 import { useUserStore } from '@/store/user'
 
@@ -30,6 +35,7 @@ const routeUserId = computed(() => {
 const isSelfView = computed(() => routeUserId.value === '')
 
 const profile = ref<UserProfile | null>(null)
+const sections = ref<ProfileSections | null>(null)
 const loading = ref(false)
 const notFound = ref(false)
 
@@ -42,7 +48,10 @@ const editForm = reactive({
   nickname: '',
   bio: '',
   avatar: '',
-  profileVisibility: 'public' as ProfileVisibility
+  profileVisibility: 'public' as ProfileVisibility,
+  profileShowTeams: 1 as ProfileSectionToggle,
+  profileShowAchievements: 1 as ProfileSectionToggle,
+  profileShowStats: 1 as ProfileSectionToggle
 })
 
 const VISIBILITY_OPTIONS: Array<{ value: ProfileVisibility; label: string; hint: string }> = [
@@ -136,14 +145,25 @@ async function handleAvatarUpload(options: UploadRequestOptions): Promise<void> 
 async function loadProfile(): Promise<void> {
   loading.value = true
   notFound.value = false
+  sections.value = null
+  const profileTask = isSelfView.value
+    ? friendsApi.fetchMyProfile()
+    : friendsApi.fetchUserProfile(routeUserId.value)
+  // 本人视角的 id 要等资料返回；用 then 链让板块请求与资料请求并行
+  const sectionsTask = (
+    isSelfView.value
+      ? profileTask.then((p) => friendsApi.fetchProfileSections(p.id))
+      : friendsApi.fetchProfileSections(routeUserId.value)
+  ).catch(() => null)
   try {
-    profile.value = isSelfView.value
-      ? await friendsApi.fetchMyProfile()
-      : await friendsApi.fetchUserProfile(routeUserId.value)
+    const [loadedProfile, loadedSections] = await Promise.all([profileTask, sectionsTask])
+    profile.value = loadedProfile
+    sections.value = loadedSections
   } catch {
     // 可见范围不足或用户不存在 → 标记为不可见
     notFound.value = true
     profile.value = null
+    sections.value = null
   } finally {
     loading.value = false
   }
@@ -168,6 +188,9 @@ function openEditor(): void {
   editForm.bio = profile.value.bio ?? ''
   editForm.avatar = profile.value.avatar
   editForm.profileVisibility = profile.value.profileVisibility ?? 'public'
+  editForm.profileShowTeams = profile.value.profileShowTeams ?? 1
+  editForm.profileShowAchievements = profile.value.profileShowAchievements ?? 1
+  editForm.profileShowStats = profile.value.profileShowStats ?? 1
   editVisible.value = true
 }
 
@@ -181,9 +204,22 @@ async function handleSave(): Promise<void> {
       nickname: editForm.nickname.trim(),
       bio: editForm.bio.trim(),
       avatar: editForm.avatar,
-      profileVisibility: editForm.profileVisibility
+      profileVisibility: editForm.profileVisibility,
+      profileShowTeams: editForm.profileShowTeams,
+      profileShowAchievements: editForm.profileShowAchievements,
+      profileShowStats: editForm.profileShowStats
     })
     profile.value = updated
+    if (sections.value) {
+      sections.value = {
+        ...sections.value,
+        showSettings: {
+          teams: updated.profileShowTeams !== 0,
+          achievements: updated.profileShowAchievements !== 0,
+          stats: updated.profileShowStats !== 0
+        }
+      }
+    }
     // 同步顶栏展示（昵称/头像变了，顶栏要跟着变）
     userStore.setUserInfo({
       ...userStore.userInfo,
@@ -250,6 +286,60 @@ async function handleSendMessage(): Promise<void> {
     friendLoading.value = false
   }
 }
+
+// ---------------------------------------------------------------- 主页板块
+
+const ROLE_LABELS: Record<string, string> = {
+  owner: '组长',
+  admin: '管理员',
+  member: '成员'
+}
+
+function roleLabel(role: string): string {
+  return ROLE_LABELS[role] ?? role
+}
+
+const ACHIEVEMENT_TYPE_LABELS: Record<string, string> = {
+  paper: '论文',
+  patent: '专利',
+  software: '软件著作权',
+  award: '获奖',
+  other: '其他'
+}
+
+function achievementTypeLabel(type: string): string {
+  return ACHIEVEMENT_TYPE_LABELS[type] ?? type
+}
+
+/** 成果类型标签配色（与 AchievementsView TYPE_META 对齐，不得自造） */
+const ACHIEVEMENT_TYPE_TAGS: Record<string, '' | 'success' | 'warning' | 'danger' | 'info'> = {
+  paper: '',
+  patent: 'warning',
+  software: 'success',
+  award: 'danger',
+  other: 'info'
+}
+
+function achievementTypeTag(type: string): '' | 'success' | 'warning' | 'danger' | 'info' {
+  return ACHIEVEMENT_TYPE_TAGS[type] ?? 'info'
+}
+
+/**
+ * 各板块对他人是否展示（本人视角用于「已对他人隐藏」标记）。
+ * 优先取本人主页返回的开关值，其次取板块接口的 showSettings，最后默认展示。
+ */
+const sectionVisibility = computed(() => {
+  const p = profile.value
+  const s = sections.value?.showSettings
+  return {
+    teams: p?.profileShowTeams !== undefined ? p.profileShowTeams === 1 : (s?.teams ?? true),
+    achievements:
+      p?.profileShowAchievements !== undefined
+        ? p.profileShowAchievements === 1
+        : (s?.achievements ?? true),
+    stats: p?.profileShowStats !== undefined ? p.profileShowStats === 1 : (s?.stats ?? true)
+  }
+})
 
 // ---------------------------------------------------------------- 关系文案
 
@@ -398,9 +488,122 @@ async function copyUid(): Promise<void> {
         />
       </el-card>
 
+      <!-- 内容板块（Issue #132）：接口返回了该板块才渲染 -->
+      <template v-if="sections">
+        <el-card v-if="sections.teams" class="profile-section" shadow="never">
+          <template #header>
+            <div class="profile-section__header">
+              <span class="profile-section__title">加入的课题组</span>
+              <el-tag
+                v-if="profile.isSelf && !sectionVisibility.teams"
+                size="small"
+                type="info"
+              >
+                已对他人隐藏
+              </el-tag>
+            </div>
+          </template>
+          <div v-if="sections.teams.length === 0" class="profile-section__empty">
+            还没有加入任何课题组
+          </div>
+          <ul v-else class="profile-section__list">
+            <li v-for="team in sections.teams" :key="team.id" class="profile-section__row">
+              <span class="profile-section__main">{{ team.name }}</span>
+              <el-tag size="small">{{ roleLabel(team.role) }}</el-tag>
+              <span class="profile-section__meta">{{ team.joinedAt }} 加入</span>
+            </li>
+          </ul>
+        </el-card>
+
+        <el-card v-if="sections.achievements" class="profile-section" shadow="never">
+          <template #header>
+            <div class="profile-section__header">
+              <span class="profile-section__title">取得的成果</span>
+              <span class="profile-section__count">共 {{ sections.achievements.total }} 项</span>
+              <el-tag
+                v-if="profile.isSelf && !sectionVisibility.achievements"
+                size="small"
+                type="info"
+              >
+                已对他人隐藏
+              </el-tag>
+            </div>
+          </template>
+          <div
+            v-if="sections.achievements.list.length === 0"
+            class="profile-section__empty"
+          >
+            还没有登记的成果
+          </div>
+          <ul v-else class="profile-section__list">
+            <li
+              v-for="item in sections.achievements.list"
+              :key="item.id"
+              class="profile-section__row"
+            >
+              <span class="profile-section__main">{{ item.title }}</span>
+              <el-tag size="small" :type="achievementTypeTag(item.type)">{{ achievementTypeLabel(item.type) }}</el-tag>
+              <span class="profile-section__meta">{{ item.projectName }}</span>
+              <span class="profile-section__meta">{{ item.createdAt }}</span>
+            </li>
+          </ul>
+        </el-card>
+
+        <el-card v-if="sections.stats" class="profile-section" shadow="never">
+          <template #header>
+            <div class="profile-section__header">
+              <span class="profile-section__title">参与足迹</span>
+              <el-tag
+                v-if="profile.isSelf && !sectionVisibility.stats"
+                size="small"
+                type="info"
+              >
+                已对他人隐藏
+              </el-tag>
+            </div>
+          </template>
+          <div class="profile-stats__overview">
+            <span>总活跃天数：{{ sections.stats.activeDays }} 天</span>
+            <span>总事件数：{{ sections.stats.totalEvents }}</span>
+          </div>
+          <div v-if="sections.stats.totalEvents === 0" class="profile-section__empty">
+            还没有参与记录
+          </div>
+          <template v-else>
+            <div class="profile-stats__group">
+              <div class="profile-stats__group-title">六维分类</div>
+              <div class="profile-stats__grid">
+                <div
+                  v-for="dim in sections.stats.dimensions"
+                  :key="dim.key"
+                  class="profile-stats__item"
+                >
+                  <span class="profile-stats__label">{{ dim.label }}</span>
+                  <span class="profile-stats__value">{{ dim.count }}</span>
+                </div>
+              </div>
+            </div>
+            <div v-if="sections.stats.teams.length" class="profile-stats__group">
+              <div class="profile-stats__group-title">按课题组</div>
+              <div class="profile-stats__grid">
+                <div
+                  v-for="team in sections.stats.teams"
+                  :key="team.name"
+                  class="profile-stats__item"
+                >
+                  <span class="profile-stats__label">{{ team.name }}</span>
+                  <span class="profile-stats__value">{{ team.count }}</span>
+                </div>
+              </div>
+            </div>
+          </template>
+          <p class="profile-section__disclaimer">数据仅呈现协作过程，不用于评价贡献</p>
+        </el-card>
+      </template>
+
       <!-- 编辑资料弹窗 -->
       <el-dialog v-model="editVisible" title="编辑资料" width="520px">
-        <el-form ref="editFormRef" :model="editForm" :rules="editRules" label-width="80px">
+        <el-form ref="editFormRef" :model="editForm" :rules="editRules" label-width="100px">
           <el-form-item label="头像">
             <div class="avatar-editor">
               <UserAvatar
@@ -448,6 +651,36 @@ async function copyUid(): Promise<void> {
             <div class="visibility-hint">
               {{ VISIBILITY_OPTIONS.find((o) => o.value === editForm.profileVisibility)?.hint }}
             </div>
+          </el-form-item>
+
+          <el-form-item label="主页板块展示">
+            <div class="section-toggles">
+              <div class="section-toggles__row">
+                <span>加入的课题组</span>
+                <el-switch
+                  v-model="editForm.profileShowTeams"
+                  :active-value="1"
+                  :inactive-value="0"
+                />
+              </div>
+              <div class="section-toggles__row">
+                <span>取得的成果</span>
+                <el-switch
+                  v-model="editForm.profileShowAchievements"
+                  :active-value="1"
+                  :inactive-value="0"
+                />
+              </div>
+              <div class="section-toggles__row">
+                <span>参与足迹</span>
+                <el-switch
+                  v-model="editForm.profileShowStats"
+                  :active-value="1"
+                  :inactive-value="0"
+                />
+              </div>
+            </div>
+            <div class="visibility-hint">关闭后该板块仅你自己可见，他人查看主页时不展示</div>
           </el-form-item>
 
           <el-form-item label="UID">
@@ -573,5 +806,124 @@ async function copyUid(): Promise<void> {
 
 .fixed-value {
   color: #909399;
+}
+
+.profile-section {
+  margin-top: 16px;
+}
+
+.profile-section__header {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.profile-section__title {
+  font-size: 15px;
+  font-weight: 600;
+  color: #303133;
+}
+
+.profile-section__count {
+  font-size: 12px;
+  color: #909399;
+}
+
+.profile-section__empty {
+  font-size: 13px;
+  color: #c0c4cc;
+  font-style: italic;
+}
+
+.profile-section__list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.profile-section__row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding: 8px 0;
+  border-bottom: 1px solid #f0f2f5;
+}
+
+.profile-section__row:last-child {
+  border-bottom: none;
+}
+
+.profile-section__main {
+  font-size: 14px;
+  color: #303133;
+}
+
+.profile-section__meta {
+  font-size: 12px;
+  color: #909399;
+}
+
+.profile-stats__overview {
+  display: flex;
+  gap: 24px;
+  font-size: 14px;
+  color: #303133;
+  margin-bottom: 12px;
+}
+
+.profile-stats__group {
+  margin-top: 12px;
+}
+
+.profile-stats__group-title {
+  font-size: 12px;
+  color: #909399;
+  margin-bottom: 6px;
+}
+
+.profile-stats__grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(130px, 1fr));
+  gap: 8px;
+}
+
+.profile-stats__item {
+  display: flex;
+  justify-content: space-between;
+  padding: 6px 10px;
+  background: #f5f7fa;
+  border-radius: 4px;
+  font-size: 13px;
+}
+
+.profile-stats__label {
+  color: #606266;
+}
+
+.profile-stats__value {
+  color: #303133;
+  font-weight: 600;
+}
+
+.profile-section__disclaimer {
+  margin: 12px 0 0;
+  font-size: 12px;
+  color: #909399;
+}
+
+.section-toggles {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  width: 100%;
+}
+
+.section-toggles__row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 14px;
+  color: #606266;
 }
 </style>

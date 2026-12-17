@@ -20,6 +20,26 @@ export const PROFILE_VISIBILITY_LABELS: Record<ProfileVisibility, string> = {
 export const BIO_MAX_LENGTH = 500;
 
 /**
+ * 个人主页板块展示开关（Issue #132）。
+ *
+ * 取值 0/1 与 user.profile_show_* 列一致；开关叠加在 profile_visibility 档位之上，
+ * 仅控制是否对他人展示，本人始终可见。
+ */
+export const PROFILE_SECTION_TOGGLE_VALUES = [0, 1] as const;
+
+export type ProfileSectionToggle =
+  (typeof PROFILE_SECTION_TOGGLE_VALUES)[number];
+
+/** User 模型上的三个板块开关字段名 */
+export const PROFILE_SECTION_KEYS = [
+  'profileShowTeams',
+  'profileShowAchievements',
+  'profileShowStats',
+] as const;
+
+export type ProfileSectionKey = (typeof PROFILE_SECTION_KEYS)[number];
+
+/**
  * 对外 UID 的字符集：U 前缀 + 10 位数字。
  *
  * 选数字段而非纯随机串的原因：便于人工口述与核对（形如 U0000000123），

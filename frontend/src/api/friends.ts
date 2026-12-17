@@ -11,6 +11,9 @@ import { http } from './request'
 /** 主页可见范围 */
 export type ProfileVisibility = 'public' | 'friends' | 'private'
 
+/** 个人主页板块展示开关取值：1 展示 / 0 仅本人可见（Issue #132） */
+export type ProfileSectionToggle = 0 | 1
+
 /** 我与某用户的关系 */
 export type UserRelation = 'none' | 'pending_sent' | 'pending_received' | 'friends'
 
@@ -36,6 +39,10 @@ export interface UserProfile {
   bio?: string
   profileVisibility?: ProfileVisibility
   createdAt?: string
+  /** 个人主页板块展示开关（仅本人视角返回）：1 展示 / 0 仅本人可见 */
+  profileShowTeams?: ProfileSectionToggle
+  profileShowAchievements?: ProfileSectionToggle
+  profileShowStats?: ProfileSectionToggle
   relation: UserRelation
   isSelf: boolean
 }
@@ -45,6 +52,65 @@ export interface UpdateProfilePayload {
   avatar?: string
   bio?: string
   profileVisibility?: ProfileVisibility
+  profileShowTeams?: ProfileSectionToggle
+  profileShowAchievements?: ProfileSectionToggle
+  profileShowStats?: ProfileSectionToggle
+}
+
+/** 主页「加入的课题组」板块条目 */
+export interface ProfileSectionTeam {
+  id: string
+  name: string
+  role: string
+  joinedAt: string
+}
+
+/** 主页「取得的成果」板块条目 */
+export interface ProfileSectionAchievement {
+  id: string
+  title: string
+  type: string
+  projectName: string
+  approvalStatus: string
+  createdAt: string
+}
+
+export interface ProfileSectionAchievements {
+  total: number
+  list: ProfileSectionAchievement[]
+}
+
+export interface ProfileSectionDimension {
+  key: string
+  label: string
+  count: number
+}
+
+export interface ProfileSectionTeamStat {
+  name: string
+  count: number
+}
+
+export interface ProfileSectionStats {
+  totalEvents: number
+  activeDays: number
+  dimensions: ProfileSectionDimension[]
+  teams: ProfileSectionTeamStat[]
+}
+
+export interface ProfileShowSettings {
+  teams: boolean
+  achievements: boolean
+  stats: boolean
+}
+
+/** GET /users/:id/profile-sections 返回体 */
+export interface ProfileSections {
+  /** 仅本人视角返回 */
+  showSettings?: ProfileShowSettings
+  teams?: ProfileSectionTeam[]
+  achievements?: ProfileSectionAchievements
+  stats?: ProfileSectionStats
 }
 
 export interface FriendItem {
@@ -82,6 +148,11 @@ export function fetchUserByUid(uid: string) {
 /** 查看他人主页（可见范围由对方设置决定） */
 export function fetchUserProfile(id: string) {
   return http.get<UserProfile>(`/api/v1/users/${id}`)
+}
+
+/** 个人主页内容板块（课题组/成果/参与足迹；Issue #132） */
+export function fetchProfileSections(userId: string) {
+  return http.get<ProfileSections>(`/api/v1/users/${userId}/profile-sections`)
 }
 
 /** 我的好友列表 */
