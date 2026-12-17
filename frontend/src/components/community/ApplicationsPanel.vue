@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { onMounted, ref, watch } from 'vue'
+import { useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { communityApi } from '@/api'
 import type { ApplicationItem, ApplicationStatus, CommunityPostItem } from '@/api/community'
@@ -10,6 +11,7 @@ import { displayNickname } from '@/utils/display'
  * 通过 / 拒绝都不可逆，操作前二次确认；首次通过时后端会自动建组并返回邀请码（组长之后可在成员管理页重看）。
  */
 const props = defineProps<{ post: CommunityPostItem }>()
+const router = useRouter()
 /** 帖子的进度 / 状态 / 待处理数可能变化，请父级重新拉取详情 */
 const emit = defineEmits<{ changed: [] }>()
 
@@ -117,6 +119,14 @@ async function handleReject(row: ApplicationItem): Promise<void> {
   }
 }
 
+// ---------------------------------------------------------------- 查看申请人主页
+
+/** 点击申请人头像 / 昵称进入个人主页（可见性由个人主页既有后端守卫决定） */
+function openProfile(applicant: { id?: string }): void {
+  if (!applicant?.id) return
+  void router.push({ path: `/profile/${applicant.id}` })
+}
+
 async function copyInviteCode(): Promise<void> {
   await navigator.clipboard.writeText(inviteCode.value)
   ElMessage.success('邀请码已复制')
@@ -151,7 +161,14 @@ onMounted(() => {
     <el-table v-else v-loading="loading" :data="list">
       <el-table-column label="申请人" min-width="170">
         <template #default="{ row }">
-          <div class="applicant">
+          <div
+            class="applicant"
+            role="link"
+            tabindex="0"
+            :title="`查看 ${displayNickname(row.applicant.nickname)} 的个人主页`"
+            @click="openProfile(row.applicant)"
+            @keydown.enter="openProfile(row.applicant)"
+          >
             <el-avatar :size="30" :src="row.applicant.avatar">
               {{ displayNickname(row.applicant.nickname).charAt(0) }}
             </el-avatar>
@@ -239,11 +256,19 @@ onMounted(() => {
   display: flex;
   align-items: center;
   gap: 8px;
+  cursor: pointer;
 }
 
 .applicant-name {
   font-weight: 500;
   color: #303133;
+  transition: color 0.15s;
+}
+
+.applicant:hover .applicant-name,
+.applicant:focus-visible .applicant-name {
+  color: var(--el-color-primary);
+  text-decoration: underline;
 }
 
 .muted {
