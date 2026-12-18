@@ -5,6 +5,7 @@ import { ElMessage, ElMessageBox } from 'element-plus'
 import type { FormInstance, FormRules } from 'element-plus'
 import { approvalsApi, projectsApi, teamsApi } from '@/api'
 import { useUserStore } from '@/store/user'
+import ProjectLiteraturesDialog from '@/components/ProjectLiteraturesDialog.vue'
 import type {
   MilestoneItem,
   MilestoneStatus,
@@ -63,6 +64,13 @@ const size = ref(10)
 const loading = ref(false)
 const keyword = ref('')
 const statusFilter = ref<ProjectStatus | ''>('')
+const literatureProject = ref<Pick<ProjectItem, 'id' | 'name'> | null>(null)
+const literatureVisible = ref(false)
+
+function openLiteratures(project: Pick<ProjectItem, 'id' | 'name'>): void {
+  literatureProject.value = project
+  literatureVisible.value = true
+}
 
 /**
  * 窄屏（≤1440px）下取消操作列的固定定位：
@@ -716,6 +724,14 @@ onMounted(async () => {
       </template>
     </el-card>
 
+    <!-- 项目关联文献 -->
+    <ProjectLiteraturesDialog
+      v-if="literatureProject"
+      v-model="literatureVisible"
+      :project-id="literatureProject.id"
+      :project-name="literatureProject.name"
+    />
+
     <!-- 新建 / 编辑项目 -->
     <el-dialog v-model="formVisible" :title="editingId ? '编辑项目' : '新建项目'" width="520px">
       <el-form ref="formRef" :model="form" :rules="rules" label-width="90px">
@@ -806,6 +822,9 @@ onMounted(async () => {
           <el-descriptions-item label="简介">{{ detail.description || '暂无' }}</el-descriptions-item>
           <el-descriptions-item label="创建时间">{{ detail.createdAt }}</el-descriptions-item>
         </el-descriptions>
+        <el-button link type="primary" class="drawer-title" @click="openLiteratures(detail)">
+          相关文献
+        </el-button>
         <el-button link type="primary" class="drawer-title"
           @click="$router.push({ name: 'contribution', query: { teamId: detail.teamId } })">
           查看课题组参与度
