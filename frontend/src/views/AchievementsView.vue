@@ -1,18 +1,28 @@
 <script setup lang="ts">
-import { computed, onMounted, reactive, ref } from 'vue'
+import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import type { UploadRequestOptions } from 'element-plus'
 import type { FormInstance, FormRules } from 'element-plus'
+import { Search, Trophy } from '@lucide/vue'
 import { achievementsApi, approvalsApi, fileApi, projectsApi, teamsApi } from '@/api'
 import { useUserStore } from '@/store/user'
-import type { AchievementApprovalStatus, AchievementItem, AchievementType } from '@/api/achievements'
+import type {
+  AchievementApprovalStatus,
+  AchievementItem,
+  AchievementType
+} from '@/api/achievements'
 import type { ApprovalItem } from '@/api/approvals'
 import type { ProjectItem } from '@/api/projects'
 import type { TeamMemberItem } from '@/api/teams'
+import EmptyState from '@/shell/EmptyState.vue'
+import UserLink from '@/components/glass/UserLink.vue'
 
 /** 成果类型中文名与标签配色（类型枚举与后端 ACHIEVEMENT_TYPES 对齐，不得自造） */
-const TYPE_META: Record<AchievementType, { label: string; tag: '' | 'success' | 'warning' | 'danger' | 'info' }> = {
+const TYPE_META: Record<
+  AchievementType,
+  { label: string; tag: '' | 'success' | 'warning' | 'danger' | 'info' }
+> = {
   paper: { label: '论文', tag: '' },
   patent: { label: '专利', tag: 'warning' },
   software: { label: '软件著作权', tag: 'success' },
@@ -50,9 +60,9 @@ const router = useRouter()
 
 const projects = ref<ProjectItem[]>([])
 const currentProjectId = ref('')
-const currentProject = computed(() =>
-  projects.value.find((p) => p.id === currentProjectId.value)
-)
+const currentProject = computed(() => projects.value.find((p) => p.id === currentProjectId.value))
+/** 进页面第一次加载未完成前先出骨架，避免「还没有项目」闪一下 */
+const booting = ref(true)
 
 const list = ref<AchievementItem[]>([])
 const total = ref(0)
@@ -63,20 +73,34 @@ const loading = ref(false)
 const approvalFilter = ref<AchievementApprovalStatus | ''>('')
 /** 深链定位的成果行高亮（卡 A-4：/achievements?id=<成果 id>） */
 const highlightId = ref('')
+/**
+ * 成果名称搜索。后端成果列表暂无 keyword 参数（见报告），搜索在已加载范围内做：
+ * 开搜时一次拉满 100 条，之后逐字在本地过滤；清掉搜索框回到服务端分页。
+ */
+const keyword = ref('')
+const searchActive = computed(() => keyword.value.trim() !== '')
+const displayList = computed(() => {
+  const q = keyword.value.trim().toLowerCase()
+  if (!q) return list.value
+  return list.value.filter((row) => row.title.toLowerCase().includes(q))
+})
 
 /** 参与人选择器的数据源：当前项目所属课题组的成员（与任务负责人同源） */
 const teamMembers = ref<TeamMemberItem[]>([])
 
-async function loadProjects(): Promise<void> {
+async function loadProjects(preferredProjectId?: string): Promise<void> {
   const result = await projectsApi.fetchProjects({ page: 1, size: 100 })
   projects.value = result.list
-  if (!projects.value.some((p) => p.id === currentProjectId.value)) {
+  if (preferredProjectId) {
+    if (!projects.value.some((p) => p.id === preferredProjectId)) {
+      projects.value.push(await projectsApi.fetchProject(preferredProjectId))
+    }
+    currentProjectId.value = preferredProjectId
+  } else if (!projects.value.some((p) => p.id === currentProjectId.value)) {
     currentProjectId.value = projects.value[0]?.id ?? ''
     page.value = 1
   }
-  if (currentProjectId.value) {
-    await Promise.all([loadList(), loadMembers()])
-  } else {
+  if (!currentProjectId.value) {
     list.value = []
     total.value = 0
   }
@@ -89,8 +113,8 @@ async function loadList(): Promise<void> {
     const result = await achievementsApi.fetchAchievements({
       projectId: currentProjectId.value,
       approvalStatus: approvalFilter.value || undefined,
-      page: page.value,
-      size: size.value
+      page: searchActive.value ? 1 : page.value,
+      size: searchActive.value ? 100 : size.value
     })
     list.value = result.list
     total.value = result.total
@@ -106,13 +130,6 @@ async function loadMembers(): Promise<void> {
   teamMembers.value = team.list
 }
 
-function handleProjectChange(): void {
-  page.value = 1
-  approvalFilter.value = ''
-  void loadList()
-  void loadMembers()
-}
-
 function handleFilterChange(): void {
   page.value = 1
   void loadList()
@@ -122,6 +139,47 @@ function handlePageChange(next: number): void {
   page.value = next
   void loadList()
 }
+
+// ---------------------------------------------------------------- 作用域
+
+/**
+ * 作用域只认地址栏 ?projectId=：侧栏入口与本页头胶囊都指向它。
+ * 页面头胶囊（.scope-select）改的就是这个值；地址栏换了项目 → 换当前项目并重拉；
+ * 页面自己换了项目（深链定位）→ 写回地址栏。没有作用域保持原行为（默认第一个项目）。
+ */
+const urlProjectId = computed(() =>
+  typeof route.query.projectId === 'string' && route.query.projectId ? route.query.projectId : ''
+)
+
+/** 写回地址栏：保留普通参数，清掉已消费的深链 id（用后即清） */
+function writeProjectParam(id: string): void {
+  const query: Record<string, string> = {}
+  for (const [key, value] of Object.entries(route.query ?? {})) {
+    if (typeof value === 'string' && key !== 'id') query[key] = value
+  }
+  if (id) query.projectId = id
+  void router.replace({ query })
+}
+
+/** 地址栏换了项目（侧栏入口 / 深链）→ 换当前项目，重拉由 currentProjectId 的 watch 承接 */
+watch(urlProjectId, (id) => {
+  if (id && id !== currentProjectId.value) currentProjectId.value = id
+})
+
+watch(currentProjectId, (id) => {
+  // 换项目（胶囊切换、深链定位、默认选中第一个）→ 重拉列表与成员；外部换的不再回写
+  approvalFilter.value = ''
+  page.value = 1
+  void loadList()
+  void loadMembers()
+  if (id !== urlProjectId.value) writeProjectParam(id)
+})
+
+/** 搜索开关切换（第一次输入 / 清空）→ 重按新口径拉列表；逐字过滤走 displayList */
+watch(searchActive, () => {
+  page.value = 1
+  void loadList()
+})
 
 // ---------------------------------------------------------------- 登记
 
@@ -151,9 +209,7 @@ const createRules: FormRules = {
 /** 审批人候选：当前项目所属课题组的组长 / 管理员，排除本人（后端仍会资格校验兜底） */
 const eligibleApprovers = computed(() =>
   teamMembers.value.filter(
-    (m) =>
-      (m.role === 'owner' || m.role === 'admin') &&
-      m.userId !== userStore.userInfo?.id
+    (m) => (m.role === 'owner' || m.role === 'admin') && m.userId !== userStore.userInfo?.id
   )
 )
 
@@ -221,14 +277,10 @@ async function handleCreate(): Promise<void> {
       })),
       // 勾选审批则同事务提交上报审批（卡 A-3）；不勾与历史行为完全一致
       submitApproval: createForm.submitApproval || undefined,
-      approverId: createForm.submitApproval
-        ? createForm.approverId || undefined
-        : undefined
+      approverId: createForm.submitApproval ? createForm.approverId || undefined : undefined
     })
     createVisible.value = false
-    ElMessage.success(
-      createForm.submitApproval ? '成果已登记，上报审批已提交' : '成果已登记'
-    )
+    ElMessage.success(createForm.submitApproval ? '成果已登记，上报审批已提交' : '成果已登记')
     page.value = 1
     await loadList()
   } catch {
@@ -299,9 +351,8 @@ async function openResubmit(row: AchievementItem): Promise<void> {
       size: 100
     })
     rejectedApproval.value =
-      pageResult.list.find(
-        (item) => item.ref.type === 'achievement' && item.ref.id === row.id
-      ) ?? null
+      pageResult.list.find((item) => item.ref.type === 'achievement' && item.ref.id === row.id) ??
+      null
   } catch {
     // 查不到历史审批单不阻塞重提
   }
@@ -355,8 +406,14 @@ function rowClassName({ row }: { row: AchievementItem }): string {
   return row.id === highlightId.value ? 'row-highlight' : ''
 }
 
+function goProjects(): void {
+  void router.push('/projects')
+}
+
 onMounted(async () => {
-  await loadProjects()
+  // 侧栏入口 / 页面头胶囊带的作用域：?projectId=<id> 直接打开该项目
+  await loadProjects(urlProjectId.value || undefined)
+  booting.value = false
   // 沟通引用深链（卡 A-4）：/achievements?id=<成果 id> 自动弹出对应详情并高亮该行
   //
   // ⚠️ 这里保留的是 **#104（卡 A-4）的实现**（带行高亮 + id 用后即清），
@@ -368,11 +425,9 @@ onMounted(async () => {
     // openDetail 内部按 id 重新拉详情；不存在时由拦截器提示 404
     await openDetail({ id: deepLinkId } as AchievementItem)
     // 成果不属于当前项目时（默认项目 / 上次停留的项目），列表里根本没有
-    // 这一行——切到成果所属项目并重拉，高亮才有落点（#109 D5）
+    // 这一行——切到成果所属项目，重拉由 currentProjectId 的 watch 承接，高亮才有落点（#109 D5）
     if (detail.value?.projectId && detail.value.projectId !== currentProjectId.value) {
       currentProjectId.value = detail.value.projectId
-      page.value = 1
-      await Promise.all([loadList(), loadMembers()])
     }
     const { id: _ignored, ...rest } = route.query
     void _ignored
@@ -382,125 +437,160 @@ onMounted(async () => {
 </script>
 
 <template>
-  <el-card shadow="never">
-    <template #header>
-      <div class="toolbar">
-        <el-select
-          v-model="currentProjectId"
-          placeholder="选择项目"
-          class="project-select"
-          :disabled="projects.length === 0"
-          @change="handleProjectChange"
+  <div class="pg">
+    <!-- 页面头：与壳的 PageHead / ScopeChip 同一套全局样式类（.pg-head / .scope-select） -->
+    <header class="pg-head">
+      <span class="gx-tile gx-tile--peach" style="width: 36px; height: 36px" aria-hidden="true">
+        <svg
+          viewBox="0 0 24 24"
+          width="18"
+          height="18"
+          fill="none"
+          stroke="currentColor"
+          stroke-width="2"
+          stroke-linecap="round"
+          stroke-linejoin="round"
         >
-          <el-option v-for="p in projects" :key="p.id" :label="p.name" :value="p.id" />
-        </el-select>
-        <span v-if="currentProject" class="project-meta">{{ currentProject.name }}</span>
-        <el-select
-          v-model="approvalFilter"
-          placeholder="全部审批状态"
-          clearable
-          class="approval-filter"
-          @change="handleFilterChange"
+          <circle cx="12" cy="8" r="6" />
+          <path d="M15.477 12.89 17 22l-5-3-5 3 1.523-9.11" />
+        </svg>
+      </span>
+      <h1 class="pg-title">成果</h1>
+      <div class="pg-actions">
+        <el-button type="primary" :disabled="!currentProjectId" @click="openCreate()">
+          登记成果
+        </el-button>
+      </div>
+    </header>
+
+    <div v-if="!booting && projects.length > 0" class="pg-toolbar">
+      <el-select
+        v-model="approvalFilter"
+        placeholder="全部审批状态"
+        clearable
+        class="approval-filter"
+        @change="handleFilterChange"
+      >
+        <el-option label="待审核" value="pending" />
+        <el-option label="已通过" value="approved" />
+        <el-option label="已驳回" value="rejected" />
+        <el-option label="未提交审批" value="none" />
+      </el-select>
+      <span class="pg-spacer"></span>
+      <el-input v-model="keyword" class="pg-search" placeholder="搜索成果名称" clearable />
+    </div>
+
+    <section v-if="booting" class="panel gx-panel">
+      <div class="pg-skeleton" aria-label="正在加载成果"><i v-for="n in 5" :key="n"></i></div>
+    </section>
+
+    <section v-else-if="projects.length === 0" class="panel gx-panel">
+      <EmptyState
+        :icon="Trophy"
+        tint="peach"
+        title="还没有项目"
+        hint="成果必须挂在项目下，请先到「项目管理」创建项目"
+      >
+        <el-button @click="goProjects">去项目管理</el-button>
+      </EmptyState>
+    </section>
+
+    <section v-else class="panel gx-panel">
+      <div v-if="loading && list.length === 0" class="pg-skeleton" aria-label="正在加载成果">
+        <i v-for="n in 5" :key="n"></i>
+      </div>
+      <template v-else>
+        <el-table
+          v-if="displayList.length > 0"
+          v-loading="loading"
+          :data="displayList"
+          :row-class-name="rowClassName"
         >
-          <el-option label="待审核" value="pending" />
-          <el-option label="已通过" value="approved" />
-          <el-option label="已驳回" value="rejected" />
-          <el-option label="未提交审批" value="none" />
-        </el-select>
-        <div class="toolbar-actions">
-          <el-button
-            type="primary"
-            :disabled="!currentProjectId"
-            @click="openCreate()"
-          >
+          <el-table-column label="成果名称" min-width="220">
+            <template #default="{ row }">
+              <el-tag size="small" :type="TYPE_META[row.type as AchievementType].tag">
+                {{ TYPE_META[row.type as AchievementType].label }}
+              </el-tag>
+              <span class="ach-title">{{ row.title }}</span>
+              <el-tag
+                v-if="approvalMeta(row.approvalStatus)"
+                :type="approvalMeta(row.approvalStatus)?.tag"
+                size="small"
+                class="approval-tag"
+              >
+                {{ approvalMeta(row.approvalStatus)?.label }}
+              </el-tag>
+            </template>
+          </el-table-column>
+          <el-table-column prop="projectName" label="所属项目" min-width="140" />
+          <el-table-column label="参与人" min-width="180">
+            <template #default="{ row }">
+              <template v-if="row.members.length > 0">
+                <span v-for="m in row.members" :key="m.userId" class="gx-chip gx-chip--neutral">
+                  <UserLink :id="m.userId" :name="m.nickname || m.username">
+                    <span>{{ m.nickname || m.username }}</span>
+                  </UserLink>
+                </span>
+              </template>
+              <span v-else class="muted">未关联</span>
+            </template>
+          </el-table-column>
+          <el-table-column label="附件" min-width="140">
+            <template #default="{ row }">
+              <a v-if="row.fileUrl" :href="row.fileUrl" target="_blank" class="file-link">
+                {{ row.fileName }}
+              </a>
+              <span v-else class="muted">—</span>
+            </template>
+          </el-table-column>
+          <el-table-column prop="createdAt" label="登记时间" width="170" />
+          <el-table-column label="操作" width="190" fixed="right">
+            <template #default="{ row }">
+              <el-button link type="primary" @click="openDetail(row)">详情</el-button>
+              <el-button
+                v-if="row.approvalStatus === 'rejected'"
+                link
+                type="warning"
+                @click="openResubmit(row)"
+              >
+                重提审批
+              </el-button>
+              <el-button
+                link
+                type="danger"
+                :disabled="row.approvalStatus === 'pending'"
+                @click="handleRemove(row)"
+              >
+                删除
+              </el-button>
+            </template>
+          </el-table-column>
+        </el-table>
+
+        <EmptyState
+          v-else-if="searchActive"
+          :icon="Search"
+          tint="sky"
+          title="没有匹配的成果"
+          hint="换个关键词，或清掉搜索框回到全部"
+        />
+        <EmptyState v-else :icon="Trophy" tint="peach" title="还没有成果">
+          <el-button type="primary" :disabled="!currentProjectId" @click="openCreate()">
             登记成果
           </el-button>
+        </EmptyState>
+
+        <div v-if="!searchActive && total > size" class="pager">
+          <el-pagination
+            layout="total, prev, pager, next"
+            :total="total"
+            :page-size="size"
+            :current-page="page"
+            @current-change="handlePageChange"
+          />
         </div>
-      </div>
-    </template>
-
-    <el-empty
-      v-if="projects.length === 0"
-      description="还没有项目"
-    >
-      <p class="empty-hint">成果必须挂在项目下，请先到「项目管理」创建项目</p>
-    </el-empty>
-
-    <template v-else>
-      <el-table v-loading="loading" :data="list" :row-class-name="rowClassName">
-        <el-table-column label="成果名称" min-width="220">
-          <template #default="{ row }">
-            <el-tag size="small" :type="TYPE_META[row.type as AchievementType].tag">
-              {{ TYPE_META[row.type as AchievementType].label }}
-            </el-tag>
-            <span class="ach-title">{{ row.title }}</span>
-            <el-tag
-              v-if="approvalMeta(row.approvalStatus)"
-              :type="approvalMeta(row.approvalStatus)?.tag"
-              size="small"
-              class="approval-tag"
-            >
-              {{ approvalMeta(row.approvalStatus)?.label }}
-            </el-tag>
-          </template>
-        </el-table-column>
-        <el-table-column prop="projectName" label="所属项目" min-width="140" />
-        <el-table-column label="参与人" min-width="180">
-          <template #default="{ row }">
-            <template v-if="row.members.length > 0">
-              <span
-                v-for="m in row.members"
-                :key="m.userId"
-                class="member-chip"
-              >
-                {{ m.nickname || m.username }}
-              </span>
-            </template>
-            <span v-else class="muted">未关联</span>
-          </template>
-        </el-table-column>
-        <el-table-column label="附件" min-width="140">
-          <template #default="{ row }">
-            <a v-if="row.fileUrl" :href="row.fileUrl" target="_blank" class="file-link">
-              {{ row.fileName }}
-            </a>
-            <span v-else class="muted">—</span>
-          </template>
-        </el-table-column>
-        <el-table-column prop="createdAt" label="登记时间" width="170" />
-        <el-table-column label="操作" width="190" fixed="right">
-          <template #default="{ row }">
-            <el-button link type="primary" @click="openDetail(row)">详情</el-button>
-            <el-button
-              v-if="row.approvalStatus === 'rejected'"
-              link
-              type="warning"
-              @click="openResubmit(row)"
-            >
-              重提审批
-            </el-button>
-            <el-button
-              link
-              type="danger"
-              :disabled="row.approvalStatus === 'pending'"
-              @click="handleRemove(row)"
-            >
-              删除
-            </el-button>
-          </template>
-        </el-table-column>
-      </el-table>
-
-      <div class="pager">
-        <el-pagination
-          layout="total, prev, pager, next"
-          :total="total"
-          :page-size="size"
-          :current-page="page"
-          @current-change="handlePageChange"
-        />
-      </div>
-    </template>
+      </template>
+    </section>
 
     <!-- 登记成果 -->
     <el-dialog v-model="createVisible" title="登记成果" width="560px">
@@ -519,7 +609,11 @@ onMounted(async () => {
           </el-select>
         </el-form-item>
         <el-form-item label="成果名称" prop="title">
-          <el-input v-model="createForm.title" maxlength="300" placeholder="如：一篇已录用论文的题目" />
+          <el-input
+            v-model="createForm.title"
+            maxlength="300"
+            placeholder="如：一篇已录用论文的题目"
+          />
         </el-form-item>
         <el-form-item label="说明" prop="description">
           <el-input
@@ -532,11 +626,7 @@ onMounted(async () => {
         </el-form-item>
         <el-form-item label="附件">
           <div class="upload-area">
-            <el-upload
-              :accept="UPLOAD_ACCEPT"
-              :show-file-list="false"
-              :http-request="handleUpload"
-            >
+            <el-upload :accept="UPLOAD_ACCEPT" :show-file-list="false" :http-request="handleUpload">
               <el-button>选择文件</el-button>
             </el-upload>
             <span v-if="createForm.fileName" class="upload-file">
@@ -584,7 +674,11 @@ onMounted(async () => {
           prop="approverId"
           :rules="{ required: true, message: '请选择审批人', trigger: 'change' }"
         >
-          <el-select v-model="createForm.approverId" placeholder="选择组长或管理员" class="full-width">
+          <el-select
+            v-model="createForm.approverId"
+            placeholder="选择组长或管理员"
+            class="full-width"
+          >
             <el-option
               v-for="m in eligibleApprovers"
               :key="m.userId"
@@ -592,7 +686,9 @@ onMounted(async () => {
               :value="m.userId"
             />
           </el-select>
-          <p v-if="eligibleApprovers.length === 0" class="upload-hint">该课题组暂无可选的组长 / 管理员</p>
+          <p v-if="eligibleApprovers.length === 0" class="upload-hint">
+            该课题组暂无可选的组长 / 管理员
+          </p>
         </el-form-item>
       </el-form>
       <template #footer>
@@ -629,15 +725,20 @@ onMounted(async () => {
             </a>
             <span v-else>—</span>
           </el-descriptions-item>
-          <el-descriptions-item label="登记时间" :span="2">{{ detail.createdAt }}</el-descriptions-item>
+          <el-descriptions-item label="登记时间" :span="2">
+            {{ detail.createdAt }}
+          </el-descriptions-item>
         </el-descriptions>
 
         <template v-if="detail && detail.members.length > 0">
-          <p class="members-title">参与人（贡献说明仅展示，不参与任何计算）</p>
+          <p class="members-title">参与人</p>
           <el-table :data="detail.members" size="small">
             <el-table-column label="成员" min-width="140">
               <template #default="{ row }">
-                {{ row.nickname || row.username }}
+                <UserLink :id="row.userId" :name="row.nickname || row.username">
+                  <span>{{ row.nickname || row.username }}</span>
+                </UserLink>
+                {{ ' ' }}
                 <span class="muted">@{{ row.username }}</span>
               </template>
             </el-table-column>
@@ -661,12 +762,21 @@ onMounted(async () => {
         :closable="false"
         class="resubmit-alert"
       />
-      <el-form ref="resubmitFormRef" :model="resubmitForm" :rules="resubmitRules" label-width="80px">
+      <el-form
+        ref="resubmitFormRef"
+        :model="resubmitForm"
+        :rules="resubmitRules"
+        label-width="80px"
+      >
         <el-form-item label="成果">
           <span>{{ resubmitRow?.title }}</span>
         </el-form-item>
         <el-form-item label="审批人" prop="approverId">
-          <el-select v-model="resubmitForm.approverId" placeholder="选择组长或管理员" class="full-width">
+          <el-select
+            v-model="resubmitForm.approverId"
+            placeholder="选择组长或管理员"
+            class="full-width"
+          >
             <el-option
               v-for="m in eligibleApprovers"
               :key="m.userId"
@@ -687,48 +797,24 @@ onMounted(async () => {
       </el-form>
       <template #footer>
         <el-button @click="resubmitVisible = false">取消</el-button>
-        <el-button type="primary" :loading="resubmitLoading" @click="handleResubmit">提交审批</el-button>
+        <el-button type="primary" :loading="resubmitLoading" @click="handleResubmit">
+          提交审批
+        </el-button>
       </template>
     </el-dialog>
-  </el-card>
+  </div>
 </template>
 
 <style scoped>
-.toolbar {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-}
-
-.project-select {
-  width: 260px;
-}
-
-.project-meta {
-  font-size: 13px;
-  color: #909399;
-}
-
-.toolbar-actions {
-  margin-left: auto;
-  display: flex;
-  gap: 8px;
-}
-
-.empty-hint {
-  margin: 4px 0 0;
-  font-size: 13px;
-  color: #909399;
-}
-
 .ach-title {
   margin-left: 8px;
   font-weight: 500;
-  color: #303133;
+  color: var(--gx-ink);
 }
 
+/* 深链定位的行：一块浅钴蓝底 */
 :deep(.row-highlight) {
-  --el-table-tr-bg-color: var(--el-color-primary-light-9);
+  --el-table-tr-bg-color: rgb(37 99 235 / 8%);
 }
 
 .approval-tag {
@@ -743,18 +829,8 @@ onMounted(async () => {
   margin-bottom: 12px;
 }
 
-.member-chip {
-  display: inline-block;
-  margin: 0 6px 4px 0;
-  padding: 1px 8px;
-  font-size: 12px;
-  color: #606266;
-  background: #f4f4f5;
-  border-radius: 9px;
-}
-
 .file-link {
-  color: var(--el-color-primary);
+  color: var(--gx-indigo);
   text-decoration: none;
 }
 
@@ -763,8 +839,8 @@ onMounted(async () => {
 }
 
 .muted {
-  color: #909399;
   font-size: 12px;
+  color: var(--gx-ink-3);
 }
 
 .full-width {
@@ -779,23 +855,25 @@ onMounted(async () => {
 
 .upload-hint {
   font-size: 12px;
-  color: #909399;
+  color: var(--gx-ink-3);
 }
 
 .upload-file {
   font-size: 13px;
-  color: #303133;
+  color: var(--gx-ink);
 }
 
 .pager {
-  margin-top: 14px;
   display: flex;
   justify-content: flex-end;
+  margin-top: 12px;
+  padding-top: 10px;
+  border-top: 1px solid rgb(95 106 142 / 16%);
 }
 
 .members-title {
   margin: 16px 0 8px;
   font-size: 13px;
-  color: #606266;
+  color: var(--gx-ink-2);
 }
 </style>

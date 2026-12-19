@@ -268,3 +268,23 @@ describe('任务弹窗状态编辑（Issue #120）', () => {
     expectBoard(wrapper, 'done')
   })
 })
+
+describe('立项审批状态标签', () => {
+  async function mountWith(approvalStatus: string) {
+    const item = { ...project(), approvalStatus }
+    mocks.projectsApi.fetchProjects.mockImplementation(async () => ({ list: [item], total: 1 }))
+    mocks.projectsApi.fetchProject.mockImplementation(async () => item)
+    return mountView()
+  }
+
+  it('已通过的项目不挂审批标签，更不会显示「已驳回」', async () => {
+    const wrapper = await mountWith('approved')
+    expect(wrapper.find('.pg-toolbar .el-tag').exists()).toBe(false)
+    expect(wrapper.text()).not.toContain('已驳回')
+  })
+
+  it('待审批的项目挂「待审批」', async () => {
+    const wrapper = await mountWith('pending')
+    expect(wrapper.find('.pg-toolbar .el-tag').text()).toBe('待审批')
+  })
+})

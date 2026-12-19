@@ -1,14 +1,14 @@
 <script setup lang="ts">
 /**
- * 消息气泡里的引用卡片（Issue #70 C-2）。
+ * 消息行里的引用区（Issue #70 C-2）。
  *
  * 三种形态：
- *   1. 目标还在 → 可点击的卡片，**在新标签页**打开对应模块（target="_blank"）；
+ *   1. 目标还在 → 可点击的浅色区，**在新标签页**打开对应模块（target="_blank"）；
  *   2. 目标已删除 → 灰色提示「引用内容已删除」，不给死链；
  *   3. 没有引用 → 不渲染。
  *
  * 一条消息可以引用多个对象（`message.refs` JSON 列，卡 A-1 冻结版），
- * 所以本组件渲染**一组**卡片，而不是单个。
+ * 所以本组件渲染**一组**，而不是单个。
  *
  * 为什么用 `target="_blank"`：
  * 引用是从讨论区跳到项目 / 成果 / 文献页，若同标签页打开，
@@ -16,6 +16,7 @@
  * 新标签页打开、原页面不动，是聊天工具的通行做法。
  */
 import { computed } from 'vue'
+import { ArrowUpRight } from '@lucide/vue'
 import type { MessageItem, MessageRef } from '@/api/conversations'
 
 const props = defineProps<{
@@ -54,10 +55,10 @@ function targetPath(ref: MessageRef): string {
 </script>
 
 <template>
-  <!-- 多个引用 → 每个一张卡片 -->
+  <!-- 多个引用 → 每个一条 -->
   <template v-for="ref in refs" :key="`${ref.type}-${ref.id}`">
     <!-- 目标已删除：给提示，不给死链 -->
-    <div v-if="ref.deleted" class="ref-card is-deleted">
+    <div v-if="ref.deleted" class="ref-zone is-deleted">
       <span class="ref-type">{{ typeLabel(ref.type) }}</span>
       <span class="ref-title">引用内容已删除</span>
     </div>
@@ -65,85 +66,83 @@ function targetPath(ref: MessageRef): string {
     <!-- 目标还在：可点击，新标签页打开 -->
     <a
       v-else-if="targetPath(ref)"
-      class="ref-card"
+      class="ref-zone"
       :href="targetPath(ref)"
       target="_blank"
       rel="noopener noreferrer"
     >
       <span class="ref-type">{{ typeLabel(ref.type) }}</span>
       <span class="ref-title">{{ ref.title }}</span>
-      <span v-if="ref.projectName" class="ref-project">
-        {{ ref.projectName }}
+      <span v-if="ref.projectName" class="ref-project">{{ ref.projectName }}</span>
+      <span class="ref-open">
+        在新标签页打开
+        <ArrowUpRight :size="12" aria-hidden="true" />
       </span>
-      <span class="ref-open">在新标签页打开 ↗</span>
     </a>
   </template>
 </template>
 
 <style scoped>
-.ref-card {
+/* 引用是消息行里的一块带发丝边的浅色区，不是卡里再套卡 */
+.ref-zone {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: 6px;
+  max-width: 100%;
   margin-top: 6px;
-  padding: 8px 10px;
-  border: 1px solid #dcdfe6;
-  border-left: 3px solid #409eff;
-  border-radius: 6px;
-  background: #fafcff;
-  text-decoration: none;
+  padding: 7px 10px;
+  border-radius: var(--gx-r-sm);
+  background: rgb(37 99 235 / 8%);
   color: inherit;
+  text-decoration: none;
+  transition: background-color 160ms ease;
 }
-
-.ref-card:hover {
-  border-color: #409eff;
-  background: #f2f7fd;
+a.ref-zone:hover {
+  background: rgb(37 99 235 / 13%);
 }
-
-.ref-card.is-deleted {
-  border-left-color: #c0c4cc;
-  background: #f5f5f5;
-  color: #909399;
+.ref-zone.is-deleted {
+  background: rgb(255 255 255 / 55%);
+  box-shadow: inset 0 0 0 1px rgb(95 106 142 / 14%);
+  color: var(--gx-ink-3);
   cursor: default;
 }
-
 .ref-type {
+  flex: none;
+  padding: 1px 8px;
+  border-radius: 999px;
   font-size: 12px;
-  color: #409eff;
-  border: 1px solid #d9ecff;
-  background: #ecf5ff;
-  border-radius: 4px;
-  padding: 0 6px;
+  font-weight: 600;
+  color: var(--gx-cobalt-deep);
+  background: rgb(37 99 235 / 12%);
 }
-
 .is-deleted .ref-type {
-  color: #909399;
-  border-color: #e4e7ed;
-  background: #f5f5f5;
+  color: var(--gx-ink-3);
+  background: rgb(95 106 142 / 12%);
 }
-
 .ref-title {
-  font-size: 14px;
-  color: #303133;
-  max-width: 300px;
   overflow: hidden;
+  max-width: 300px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--gx-ink);
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-
 .is-deleted .ref-title {
-  color: #909399;
+  font-weight: 500;
+  color: var(--gx-ink-3);
 }
-
 .ref-project {
   font-size: 12px;
-  color: #909399;
+  color: var(--gx-ink-3);
 }
-
 .ref-open {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
   margin-left: auto;
   font-size: 12px;
-  color: #409eff;
+  color: var(--gx-indigo);
 }
 </style>
