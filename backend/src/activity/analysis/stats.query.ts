@@ -38,3 +38,16 @@ export class DetailsQuery extends StatsQuery {
   @Max(100)
   size: number = 10;
 }
+
+/** 个人协作足迹查询参数（docs/01 §七「个人协作足迹」，禁止额外参数） */
+export class FootprintQuery {
+  @ApiPropertyOptional({
+    description: '统计天数（含今天），7–731',
+    default: 371,
+  })
+  @Type(() => Number)
+  @IsInt()
+  @Min(7)
+  @Max(731)
+  days: number = 371;
+}

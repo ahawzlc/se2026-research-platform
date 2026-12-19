@@ -466,3 +466,67 @@ describe('ProjectsService.remove 的在途审批拦截（卡 A-2）', () => {
     expect(updateCalls[0][0].data.deleted).toBe(1);
   });
 });
+
+describe('ProjectsService.list 的 teamId 限定（docs/01 项目列表口径）', () => {
+  /** 打通列表主查询：count 与 findMany 的入参原样回传，便于断言 where */
+  function mockListQuery(prisma: ReturnType<typeof createService>['prisma']) {
+    prisma.project.count.mockResolvedValue(1);
+    prisma.project.findMany.mockResolvedValue([CREATED_ROW]);
+    // toProjectItem 的聚合查询
+    prisma.project.findFirst.mockResolvedValue(CREATED_ROW);
+    prisma.projectMember.count.mockResolvedValue(1);
+    prisma.milestone.groupBy.mockResolvedValue([]);
+    prisma.task.groupBy.mockResolvedValue([]);
+  }
+
+  it('teamId 是本人所在组：where 限定到该组并正常返回', async () => {
+    const { service, prisma } = createService();
+    prisma.teamMember.findMany.mockResolvedValue([
+      { teamId: 7n },
+      { teamId: 9n },
+    ]);
+    mockListQuery(prisma);
+
+    const result = await service.list('1', { teamId: '7' });
+
+    expect(result.total).toBe(1);
+    expect(result.list[0].teamId).toBe('7');
+    const where = (
+      prisma.project.count.mock.calls[0][0] as { where: { teamId: unknown } }
+    ).where;
+    expect(where.teamId).toBe(7n);
+  });
+
+  it.each(['8', 'abc'])(
+    'teamId=%s 不是本人所在组或非法：空页且不查项目表',
+    async (teamId) => {
+      const { service, prisma } = createService();
+      prisma.teamMember.findMany.mockResolvedValue([
+        { teamId: 7n },
+        { teamId: 9n },
+      ]);
+
+      const result = await service.list('1', { teamId, page: 2, size: 5 });
+
+      expect(result).toEqual({ list: [], total: 0, page: 2, size: 5 });
+      expect(prisma.project.count).not.toHaveBeenCalled();
+      expect(prisma.project.findMany).not.toHaveBeenCalled();
+    },
+  );
+
+  it('不传 teamId 时保持原口径：全部所在组 in 过滤', async () => {
+    const { service, prisma } = createService();
+    prisma.teamMember.findMany.mockResolvedValue([
+      { teamId: 7n },
+      { teamId: 9n },
+    ]);
+    mockListQuery(prisma);
+
+    await service.list('1', {});
+
+    const where = (
+      prisma.project.count.mock.calls[0][0] as { where: { teamId: unknown } }
+    ).where;
+    expect(where.teamId).toEqual({ in: [7n, 9n] });
+  });
+});

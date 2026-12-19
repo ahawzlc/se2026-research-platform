@@ -1,4 +1,40 @@
-import { formatDate, formatDateTime, toIdString } from './datetime';
+import {
+  beijingDayRange,
+  beijingToday,
+  formatDate,
+  formatDateTime,
+  toIdString,
+} from './datetime';
+
+describe('北京时间自然日区间（会议列表 from/to 与统计足迹共用）', () => {
+  it('自然日 D = [D-1 16:00 UTC, D 16:00 UTC)，两端口径与 docs/01 一致', () => {
+    const range = beijingDayRange('2026-11-10');
+    expect(range).not.toBeNull();
+    // 北京时间 2026-11-10 00:00:00 = UTC 2026-11-09 16:00:00
+    expect(range!.start.toISOString()).toBe('2026-11-09T16:00:00.000Z');
+    expect(range!.end.toISOString()).toBe('2026-11-10T16:00:00.000Z');
+  });
+
+  it('不存在的日期与格式错误返回 null', () => {
+    expect(beijingDayRange('2026-02-30')).toBeNull();
+    expect(beijingDayRange('2026-13-01')).toBeNull();
+    expect(beijingDayRange('2026-00-10')).toBeNull();
+    expect(beijingDayRange('2026-11-00')).toBeNull();
+    expect(beijingDayRange('2026-2-3')).toBeNull();
+    expect(beijingDayRange('abc')).toBeNull();
+  });
+
+  it('闰年 2 月 29 日合法，平年非法', () => {
+    expect(beijingDayRange('2028-02-29')).not.toBeNull();
+    expect(beijingDayRange('2026-02-29')).toBeNull();
+  });
+
+  it('beijingToday 返回当前时刻的北京时间日期', () => {
+    // UTC 2026-11-10 15:59 → 北京还是 11-10；再过 1 分钟进位到 11-11
+    expect(beijingToday(new Date('2026-11-10T15:59:00Z'))).toBe('2026-11-10');
+    expect(beijingToday(new Date('2026-11-10T16:00:00Z'))).toBe('2026-11-11');
+  });
+});
 
 describe('时间格式化（按 docs/01 约定的北京时间）', () => {
   it('UTC 时间转成 yyyy-MM-dd HH:mm:ss（+8 小时）', () => {

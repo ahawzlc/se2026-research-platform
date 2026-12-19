@@ -193,6 +193,14 @@ export class LiteraturesService {
       const projectId = parseId(query.projectId);
       where.projectId = projectId === null ? BigInt(-1) : projectId;
     }
+    if (query.uploaderId) {
+      // 按上传人过滤：非法值按空页返回，不报错
+      const uploaderId = parseId(query.uploaderId);
+      if (uploaderId === null) {
+        return { list: [], total: 0, page, size };
+      }
+      where.uploaderId = uploaderId;
+    }
     if (query.readStatus) {
       where.readStatus = query.readStatus;
     }

@@ -64,6 +64,7 @@ function createService() {
       create: jest.fn(),
       update: jest.fn(),
       count: jest.fn(),
+      groupBy: jest.fn(),
     },
     // 交互式事务：直接把 tx 交给回调执行
     $transaction: jest.fn(async (fn: (tx: unknown) => Promise<unknown>) =>
@@ -297,6 +298,7 @@ describe('TeamsService.join', () => {
     prisma.teamMember.findFirst.mockResolvedValue(
       buildMember({ userId: 2n, deleted: 1 }),
     );
+    prisma.teamMember.count.mockResolvedValue(4);
 
     const result = await service.join('2', { inviteCode: 'A3BK7QXR' });
 
@@ -307,23 +309,30 @@ describe('TeamsService.join', () => {
     expect(prisma.teamMember.create).not.toHaveBeenCalled();
     expect(result.role).toBe('member');
     expect(result.id).toBe('7');
+    // memberCount 只统计未删成员且用户未注销的行
+    expect(prisma.teamMember.count).toHaveBeenCalledWith({
+      where: { teamId: 7n, deleted: 0, user: { deleted: 0 } },
+    });
+    expect(result.memberCount).toBe(4);
   });
 
   it('新成员正常插入 member 记录', async () => {
     const { service, prisma } = createService();
     prisma.team.findFirst.mockResolvedValue(buildTeam());
     prisma.teamMember.findFirst.mockResolvedValue(null);
+    prisma.teamMember.count.mockResolvedValue(1);
 
-    await service.join('2', { inviteCode: 'A3BK7QXR' });
+    const result = await service.join('2', { inviteCode: 'A3BK7QXR' });
 
     expect(prisma.teamMember.create).toHaveBeenCalledWith({
       data: { teamId: 7n, userId: 2n, role: 'member' },
     });
+    expect(result.memberCount).toBe(1);
   });
 });
 
 describe('TeamsService.myTeams', () => {
-  it('过滤已删除的组，返回角色与入组时间', async () => {
+  it('过滤已删除的组，返回角色、有效成员数与入组时间', async () => {
     const { service, prisma } = createService();
     prisma.teamMember.findMany.mockResolvedValue([
       { ...buildMember({ role: 'owner' }), team: buildTeam() },
@@ -332,6 +341,10 @@ describe('TeamsService.myTeams', () => {
         team: buildTeam({ id: 8n, deleted: 1 }),
       },
     ]);
+    // 一次 groupBy 拿齐各组成员数，不逐组 count（N+1）
+    prisma.teamMember.groupBy.mockResolvedValue([
+      { teamId: 7n, _count: { _all: 3 } },
+    ]);
 
     const teams = await service.myTeams('1');
 
@@ -339,8 +352,27 @@ describe('TeamsService.myTeams', () => {
     expect(teams[0]).toMatchObject({
       id: '7',
       role: 'owner',
+      memberCount: 3,
       joinedAt: '2026-10-29 10:00:00',
     });
+    expect(prisma.teamMember.groupBy).toHaveBeenCalledTimes(1);
+    expect(prisma.teamMember.groupBy).toHaveBeenCalledWith({
+      by: ['teamId'],
+      where: { teamId: { in: [7n] }, deleted: 0, user: { deleted: 0 } },
+      _count: { _all: true },
+    });
+  });
+
+  it('分组结果缺失的组按 0 个成员返回', async () => {
+    const { service, prisma } = createService();
+    prisma.teamMember.findMany.mockResolvedValue([
+      { ...buildMember({ role: 'owner' }), team: buildTeam() },
+    ]);
+    prisma.teamMember.groupBy.mockResolvedValue([]);
+
+    const teams = await service.myTeams('1');
+
+    expect(teams[0].memberCount).toBe(0);
   });
 });
 

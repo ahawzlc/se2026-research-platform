@@ -52,6 +52,13 @@ export class ListProjectsQueryDto {
   @IsString()
   @MaxLength(100, { message: 'keyword 最长 100 个字符' })
   keyword?: string;
+
+  @ApiPropertyOptional({
+    description: '限定到本人所在的某个课题组；非法或非本人所在组时返回空页',
+  })
+  @IsOptional()
+  @IsString()
+  teamId?: string;
 }
 
 /** 里程碑列表查询参数 */

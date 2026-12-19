@@ -3,12 +3,20 @@ import { Prisma } from '@prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
 import { BizException } from '../../common/result';
 import {
+  beijingDayRange,
+  beijingToday,
+  formatDateTime,
+} from '../../common/datetime';
+import {
   analyze,
+  bucketByDay,
   DIMENSIONS,
   evaluateActivities,
   LOG_LIMIT,
+  MODEL_VERSION,
   weekOf,
 } from './participation';
+import type { ActivityRow } from './participation';
 import { activitySources } from './activity-sources';
 import type { DetailsQuery } from './stats.query';
 
@@ -142,6 +150,31 @@ export class StatsService {
     });
     if (rows.length > LOG_LIMIT)
       throw BizException.param('团队流水超过首版统计上限，请联系维护者');
+    return {
+      rows,
+      members: members.map((m) => ({
+        userId: String(m.userId),
+        nickname: m.user.nickname,
+      })),
+      ...(await this.validitySets(tx, id, rows)),
+    };
+  }
+
+  /**
+   * 单个课题组的有效性集合（docs/03 第九节）：已完成任务、有效评论、成果审批状态。
+   * rows 须为该组的流水；task_done 要求任务及项目均未删除且项目属于本组，
+   * comment_create 要求消息有效、会话为未删除的 comment 会话，
+   * 成果只按审批状态决定计不计分（删除成果本就不撤销埋点，不带 deleted 过滤）。
+   */
+  private async validitySets(
+    tx: Prisma.TransactionClient,
+    teamId: bigint,
+    rows: ActivityRow[],
+  ): Promise<{
+    doneTasks: Set<string>;
+    comments: Set<string>;
+    achievements: Map<string, string>;
+  }> {
     const taskIds = rows
       .filter(
         (r) =>
@@ -154,7 +187,7 @@ export class StatsService {
             id: { in: [...new Set(taskIds)] },
             deleted: 0,
             status: 'done',
-            project: { teamId: id, deleted: 0 },
+            project: { teamId, deleted: 0 },
           },
           select: { id: true },
         })
@@ -177,8 +210,6 @@ export class StatsService {
           select: { id: true, senderId: true },
         })
       : [];
-    // 卡 A-3：成果审批状态。查「行里出现过的成果」，不带 deleted 过滤——
-    // 删除成果本就不撤销埋点（C-3 口径），这里也只按审批状态决定计不计分
     const achievementIds = rows
       .filter(
         (r) =>
@@ -194,11 +225,6 @@ export class StatsService {
         })
       : [];
     return {
-      rows,
-      members: members.map((m) => ({
-        userId: String(m.userId),
-        nickname: m.user.nickname,
-      })),
       doneTasks: new Set(tasks.map((task) => String(task.id))),
       comments: new Set(
         comments.map((message) => `${message.id}/${message.senderId}`),
@@ -207,5 +233,86 @@ export class StatsService {
         achievements.map((row) => [String(row.id), row.approvalStatus]),
       ),
     };
+  }
+
+  /**
+   * 个人协作足迹（docs/01 §七「个人协作足迹」、docs/03 §十一）：
+   * 当前用户近 N 天每天各维度的有效行为数，跨本人仍在组的全部课题组。
+   *
+   * 每个课题组分别按 D-1 契约去重、判有效、计每日限额（去重键含课题组，
+   * 跨组同一种行为互不占用），再合并为北京时间自然日计数；
+   * 读取上限与 D-1 相同，超出明确 400，不截断。
+   */
+  async footprint(userId: string, days: number) {
+    const caller = this.id(userId);
+    return this.prisma.$transaction(
+      async (tx) => {
+        // 范围：目前仍在组内（成员行未删且课题组未删除）；已退出的组不再计入
+        const memberships = await tx.teamMember.findMany({
+          where: { userId: caller, deleted: 0, team: { deleted: 0 } },
+          select: { teamId: true },
+        });
+        const teamIds = [...new Set(memberships.map((m) => m.teamId))];
+        const to = beijingToday();
+        // 起始日 = 今天往前推 days-1 天，窗口从该日的北京时间零点（含）开始
+        const start =
+          beijingDayRange(to)!.start.getTime() - (days - 1) * 86_400_000;
+        const from = formatDateTime(start).slice(0, 10);
+        // activity_log 没有 deleted 字段；只读，不回写被过滤的原始记录。
+        const rows = teamIds.length
+          ? await tx.activityLog.findMany({
+              where: {
+                teamId: { in: teamIds },
+                userId: caller,
+                createdAt: { gte: new Date(start) },
+              },
+              orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
+              take: LOG_LIMIT + 1,
+            })
+          : [];
+        if (rows.length > LOG_LIMIT)
+          throw BizException.param('个人流水超过首版统计上限，请联系维护者');
+        // 按组分桶后逐组判定有效性，再合并有效事件
+        const byTeam = new Map<bigint, typeof rows>();
+        for (const row of rows) {
+          const bucket = byTeam.get(row.teamId);
+          if (bucket) bucket.push(row);
+          else byTeam.set(row.teamId, [row]);
+        }
+        const counted: ReturnType<typeof evaluateActivities> = [];
+        for (const [teamId, teamRows] of byTeam) {
+          const { doneTasks, comments, achievements } = await this.validitySets(
+            tx,
+            teamId,
+            teamRows,
+          );
+          counted.push(
+            ...evaluateActivities(
+              teamRows,
+              doneTasks,
+              comments,
+              achievements,
+            ).filter((event) => event.counted),
+          );
+        }
+        const list = bucketByDay(counted);
+        return {
+          modelVersion: MODEL_VERSION,
+          days,
+          from,
+          to,
+          total: counted.length,
+          // totals 与 list 同源：把各日 counts 按维度累加，键与键序同 DIMENSIONS
+          totals: Object.fromEntries(
+            DIMENSIONS.map((d) => [
+              d.key,
+              list.reduce((sum, day) => sum + day.counts[d.key], 0),
+            ]),
+          ),
+          list,
+        };
+      },
+      { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead },
+    );
   }
 }
