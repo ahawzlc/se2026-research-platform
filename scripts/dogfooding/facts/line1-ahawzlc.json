@@ -1,0 +1,1134 @@
+{
+  "member": "ahawzlc",
+  "name": "王泽隆",
+  "cards": [
+    {
+      "phase": 1,
+      "line": "线①",
+      "id": "W1-基建",
+      "title": "第 1 周基础设施与协作规范（GitHub 协作指南 + NestJS 底座）",
+      "status": "done",
+      "priority": null,
+      "start": "2026-10-14",
+      "due": null,
+      "finish": "2026-10-15",
+      "issues": [],
+      "prs": [
+        {
+          "n": 1,
+          "merged": "2026-10-14"
+        },
+        {
+          "n": 2,
+          "merged": "2026-10-15"
+        }
+      ],
+      "summary": "落地全组协作规范与后端技术底座：PR #1 新增 docs/04-GitHub协作指南（分支模型、PR 流程、main 分支保护，期间实测 GitHub Free 私有库不支持分支保护后把仓库转为公开库）；PR #2 落地 NestJS 11 + Prisma 6 工程（统一返回体、JWT 鉴权链、@ActivityLog 埋点机制、18 张表模型、Dockerfile 与 compose backend 服务），并整理 README 与 docs/05、docs/06。",
+      "details": [
+        "PR #2 规模 +13555/-229、50 个文件；MySQL 8.0.46 容器 18 张表全部建库，鉴权/校验/Swagger/健康检查全通过",
+        "版本刻意钉选（Nest 11 / Prisma 6.19.3 等），docs/05 明确勿全量升级"
+      ],
+      "reviews": []
+    },
+    {
+      "phase": 1,
+      "line": "线①",
+      "id": "S-1",
+      "title": "schema 外键对齐（init SQL 与 Prisma 口径统一）",
+      "status": "done",
+      "priority": null,
+      "start": "2026-11-03",
+      "due": null,
+      "finish": "2026-11-03",
+      "issues": [],
+      "prs": [
+        {
+          "n": 13,
+          "merged": "2026-11-03"
+        }
+      ],
+      "summary": "消除 01-schema.sql（无外键）与 backend/prisma/schema.prisma（28 外键）的口径漂移：init SQL 内联 28 个外键与 7 个配套索引（约束名/规则与 prisma db push 产物一致），新增存量库迁移 20261103-01（含 20 项孤儿行预检查与迁移后校验），docs/02 新增「外键约束」章节；生产库同日迁移完成并通过公网冒烟。",
+      "details": [
+        "新 init SQL 建库 vs prisma db push 建库：外键集合逐条 diff 完全一致（含 4 个 SET NULL 规则）；带外键库 b-line e2e 53/53",
+        "事故披露：排查期间 AI 误将 01-schema.sql 管道导入共享 MySQL 导致生产库被清空，约 10 分钟内按当日 03:30 自动备份完整恢复，实际损失当日 3 个测试账号；经过与三条教训留痕 docs/07 五-B，init SQL 禁入已有实例的警告固化进 deploy/README"
+      ],
+      "reviews": []
+    },
+    {
+      "phase": 1,
+      "line": "线①",
+      "id": "A-1",
+      "title": "注册、登录与当前用户",
+      "status": "done",
+      "priority": null,
+      "start": "2026-10-29",
+      "due": null,
+      "finish": "2026-10-29",
+      "issues": [],
+      "prs": [
+        {
+          "n": 3,
+          "merged": "2026-10-29"
+        }
+      ],
+      "summary": "实现 POST /auth/register、POST /auth/login、GET /auth/me 三个接口与前端登录态恢复：登录失败统一 401 防用户名探测、注册即登录态、roles 为入组角色快照、bcrypt cost=10 只存哈希。docs/09 将其列为全组关键路径的第一张卡（唯一零依赖业务卡），当日合并并完成线上验收，达成第 2 周「注册→登录」节点。",
+      "details": [
+        "单测 25 例全绿；线上 6 项验收（注册/重复 409/登录/me/错误密码 401/无令牌 401）全过",
+        "PR 正文注明「王泽隆合并前逐文件 review 本 PR，并在本地/线上重跑验收命令」"
+      ],
+      "reviews": [
+        {
+          "pr": 3,
+          "author": "ahawzlc",
+          "date": "2026-10-29T11:54:01Z",
+          "state": "COMMENTED",
+          "quote": "## 线上验收（82.156.156.94，合并部署后）\n\n| # | 项 | 结果 |\n| --- | --- | --- |\n| 1 | 注册 zhangsan | code:0，token 非空，id=\"1\"（字符串） |\n| 2 | 重复注册 | code:409「用户名已存在」 |\n| 3 | 登录 | code:0，token 非空 |\n| 4 | GET /auth/me | code:0，昵称「张三」UTF-8 正确，createdAt=2026-10-29 19:53:21（北京时间） |\n| 5 | 错误密码登录 | code:401「用户名或密码错误」 |\n| 6 | 无令牌访问 /auth/me | code:401 |\n\n任务卡 A-1 验收通过。"
+        }
+      ]
+    },
+    {
+      "phase": 1,
+      "line": "线①",
+      "id": "A-2",
+      "title": "课题组与角色（创建入组与角色管理）",
+      "status": "done",
+      "priority": null,
+      "start": "2026-10-29",
+      "due": null,
+      "finish": "2026-10-29",
+      "issues": [],
+      "prs": [
+        {
+          "n": 4,
+          "merged": "2026-10-29"
+        }
+      ],
+      "summary": "实现建组（8 位邀请码）、凭码入组、成员列表、改角色接口与前端课题组成员页：邀请码用 node:crypto 随机生成并去掉易混淆字符，建组事务写入防「无组长的组」，软删成员重入复用原行，权限一律回查 team_member 表。与 A-1 同日完成，达成第 2 周里程碑并打 v0.2。",
+      "details": [
+        "规模 +1190/-14、15 个文件，新增 15 个 spec 用例",
+        "线上双账号 10 项验收全过（建组/入组/重复入组 409/非组长改角色 403/无效邀请码 404 等）"
+      ],
+      "reviews": [
+        {
+          "pr": 4,
+          "author": "ahawzlc",
+          "date": "2026-10-29T12:07:37Z",
+          "state": "COMMENTED",
+          "quote": "| 5 | 重复入组 | 409 |\n| 6 | 成员列表 | 2 人，响应不含 passwordHash |\n| 7 | 非组长改角色 | 403 |\n| 8 | 组长提升李四为 admin | code:0，role=admin |\n| 9 | 无效邀请码 | 404 |\n\n任务卡 A-2 验收通过。A-1 + A-2 完成，第 2 周节点达成，打 `v0.2`。"
+        }
+      ]
+    },
+    {
+      "phase": 1,
+      "line": "线①",
+      "id": "A-补1",
+      "title": "个人资料修改接口（PUT /auth/profile）",
+      "status": "done",
+      "priority": null,
+      "start": "2026-11-03",
+      "due": null,
+      "finish": "2026-11-03",
+      "issues": [],
+      "prs": [
+        {
+          "n": 7,
+          "merged": "2026-11-03"
+        }
+      ],
+      "summary": "实现个人资料修改接口：昵称/邮箱均可选但至少传一个（跨字段校验放 service 层），只能改本人，返回结构与 /auth/me 一致；接口先在 PR #6 中冻结再实现。",
+      "details": [
+        "接口与任务卡在 PR #6（2026-11-03）先行冻结",
+        "jest 全量 47/47；线上实测中文昵称 UTF-8 往返正确、空入参 400"
+      ],
+      "reviews": [
+        {
+          "pr": 7,
+          "author": "ahawzlc",
+          "date": "2026-11-03T03:35:58Z",
+          "state": "COMMENTED",
+          "quote": "## 线上验收（#7+#8 合并部署后）\n\nCI run `41572416510` 全绿。线上（82.156.156.94）实测：\n- 改中文昵称 + 邮箱 → `code:0`，`/auth/me` 回读一致（UTF-8 正常）\n- 空入参 → 400「请至少提供要修改的字段」\n**结论：本地 + 线上双验收通过。**"
+        }
+      ]
+    },
+    {
+      "phase": 1,
+      "line": "线①",
+      "id": "A-补2",
+      "title": "修改密码接口（PUT /auth/password）",
+      "status": "done",
+      "priority": null,
+      "start": "2026-11-03",
+      "due": null,
+      "finish": "2026-11-03",
+      "issues": [],
+      "prs": [
+        {
+          "n": 8,
+          "merged": "2026-11-03"
+        }
+      ],
+      "summary": "实现修改密码接口：旧密码 bcrypt 验证、新密码复用注册强度规则、成功签发新令牌返回；已知取舍为无状态 JWT 无黑名单、旧令牌 7 天自然过期（写入任务卡）。验收中发现并披露「controller 漏 import DTO 导致 ValidationPipe 静默跳过」的问题，沉淀出「凡动 controller 的 PR 必须打 HTTP 负例」的全组教训。",
+      "details": [
+        "本地 HTTP 实测 11 项全过；jest 全量 51/51",
+        "接口与取舍（返回新令牌而非加 pwd 版本字段）在 PR #6 冻结留痕"
+      ],
+      "reviews": [
+        {
+          "pr": 8,
+          "author": "ahawzlc",
+          "date": "2026-11-03T03:36:00Z",
+          "state": "COMMENTED",
+          "quote": "## 线上验收（#7+#8 合并部署后）\n\nCI run `41572416510` 全绿。线上（82.156.156.94）实测 10/10：\n旧密码错 401 / 弱新密码 400（DTO 校验线上生效）/ 改密成功返回新令牌 / 旧密码登录 401 / 新密码登录 code:0 / 新 token 调 me 200。\n**结论：本地 + 线上双验收通过。**"
+        }
+      ]
+    },
+    {
+      "phase": 1,
+      "line": "线①",
+      "id": "A-补前端",
+      "title": "个人设置页（A-补1/补2 前端补齐）",
+      "status": "done",
+      "priority": null,
+      "start": "2026-11-19",
+      "due": null,
+      "finish": "2026-11-19",
+      "issues": [],
+      "prs": [
+        {
+          "n": 30,
+          "merged": "2026-11-19"
+        }
+      ],
+      "summary": "为早已合并的 A-补1/补2 后端接口补齐前端入口：ProfileSettingsDialog 双 tab（资料/改密），改密成功后就地换令牌；关键决策是在拦截器按 URL 豁免登录/改密两个端点的业务型 401（输错旧密码不应把人登出），不改后端冻结契约。",
+      "details": [
+        "Edge 无头 + CDP 隔离库九点验证全过（含业务 401 豁免实测）",
+        "vue-tsc / lint 通过"
+      ],
+      "reviews": []
+    },
+    {
+      "phase": 1,
+      "line": "线①",
+      "id": "安全加固",
+      "title": "安全加固：审计修复、评审意见落实与登录/注册限流",
+      "status": "done",
+      "priority": null,
+      "start": "2026-11-11",
+      "due": null,
+      "finish": "2026-11-19",
+      "issues": [],
+      "prs": [
+        {
+          "n": 22,
+          "merged": "2026-11-11"
+        },
+        {
+          "n": 23,
+          "merged": "2026-11-11"
+        },
+        {
+          "n": 32,
+          "merged": "2026-11-19"
+        }
+      ],
+      "summary": "三笔安全与质量修复：PR #23 落实 2026-11-11 全项目安全体检，修复线上实测证实的跨组越权（GET /projects/:id/members 泄露成员邮箱）、任务负责人组员校验、软删条件并补 6 个负例单测；PR #22 落实 #20/#21 审查意见（limit 范围校验、N+1 并行化、tsc 全绿）；PR #32 实现登录/注册内存滑动窗口限流（单 IP 20 次/分、同用户名登录 5 次/分，不引入 @nestjs/throttler 以守住依赖红线）并在 docs/07 新增公网暴露前 11 项检查单。",
+      "details": [
+        "PR #23：修复前组外用户可读任意项目成员 username/nickname/avatar/email，附实测复现；单测 101/101、e2e 27/27",
+        "PR #32：真 HTTP 验证同用户名连错 5 次第 6 次即 400「尝试过于频繁」；超限返回 400 而非 429（错误码集合是冻结契约）",
+        "docs/07 检查单 11 项逐条有主，其中 3 项标「需全组决策」"
+      ],
+      "reviews": []
+    },
+    {
+      "phase": 1,
+      "line": "线①",
+      "id": "B-3",
+      "title": "B-3 联调修复（评论埋点 ref 对齐 docs/03 契约）",
+      "status": "done",
+      "priority": null,
+      "start": "2026-11-03",
+      "due": null,
+      "finish": "2026-11-03",
+      "issues": [],
+      "prs": [
+        {
+          "n": 14,
+          "merged": "2026-11-03"
+        }
+      ],
+      "summary": "线上全功能冒烟发现跨组契约冲突：B-3 评论埋点写了 refType='task'，而 D-1 统计按 docs/03 第九节要求 refType='message'、refId=评论消息 id，导致生产上该埋点被判 invalid_ref 不计分；同时发现 task 维度下同任务第二条评论会撞去重键。修复 ref 口径并在 b-line e2e 加 2 条回归断言。",
+      "details": [
+        "隔离库 b-line e2e 55/55（含 2 条新断言）；单测 61/61、e2e 27/27",
+        "提醒 C 组各写入点对照 docs/03 第九节自查 ref 口径"
+      ],
+      "reviews": []
+    },
+    {
+      "phase": 1,
+      "line": "线①",
+      "id": "C-补",
+      "title": "前端页面补齐与进度快照（C-1/C-2/C-3/C-5 前端 + 工作台快照）",
+      "status": "done",
+      "priority": null,
+      "start": "2026-11-04",
+      "due": null,
+      "finish": "2026-11-17",
+      "issues": [],
+      "prs": [
+        {
+          "n": 16,
+          "merged": "2026-11-04"
+        },
+        {
+          "n": 19,
+          "merged": "2026-11-08"
+        },
+        {
+          "n": 25,
+          "merged": "2026-11-16"
+        },
+        {
+          "n": 26,
+          "merged": "2026-11-16"
+        },
+        {
+          "n": 27,
+          "merged": "2026-11-16"
+        },
+        {
+          "n": 28,
+          "merged": "2026-11-16"
+        },
+        {
+          "n": 29,
+          "merged": "2026-11-17"
+        }
+      ],
+      "summary": "把其他线已合并但无界面的后端能力补齐成完整页面：成果管理页（C-3 前端，PR #26）、文献管理页（C-1 前端，PR #27）、会议管理页（C-2 前端，PR #28）、协作消息页（C-5 前端，PR #29，含 private 会话按查看者解析标题的后端小修与 30s 未读轮询）；并以 PR #16/#19/#25 三次同步工作台进度快照与 docs/08、docs/09 状态口径。",
+      "details": [
+        "每个页面均用 Edge 无头 + 原生 CDP 对隔离库做黑盒验收并留截图；C-5 双用户真浏览器 9 点验收（30s 轮询实测 /unread 请求次数）",
+        "C-3 初测受内嵌浏览器交互层异常影响，改用 CDP 可信输入事件复测四点全过，并查明 el-loading-mask 吞点击的环境伪影",
+        "C-2 验收中披露 heldAt 空串清空语义不可达的接口口径问题（后与 V-3 修复）"
+      ],
+      "reviews": [
+        {
+          "pr": 26,
+          "author": "ahawzlc",
+          "date": "2026-11-16T09:48:10Z",
+          "state": "COMMENTED",
+          "quote": "## 补充验收：原「环境受限项」已在真浏览器全部验证通过\n\n初测受 ZCode 内嵌浏览器（IAB）交互层异常影响（Playwright 定位器点击全局超时、坐标点击错位、快照残留——对照组为已上线的成员页，同样复现，判定环境伪影）。改用 **Edge 无头 + 原生 CDP（Input.dispatchMouseEvent 可信输入事件）** 对同一套隔离库环境重测，四个点全部通过："
+        }
+      ]
+    },
+    {
+      "phase": 1,
+      "line": "线①",
+      "id": "B-补1/C-补1",
+      "title": "项目概览页 + 逾期提醒三触点（B-补1 / C-补1，SRS「应该」层收尾）",
+      "status": "done",
+      "priority": null,
+      "start": "2026-11-20",
+      "due": null,
+      "finish": "2026-11-20",
+      "issues": [],
+      "prs": [
+        {
+          "n": 33,
+          "merged": "2026-11-20"
+        }
+      ],
+      "summary": "SRS 升「应该」层最后两张无卡故事当日建卡实现：/overview 项目概览页（逾期专区、项目健康卡、按负责人分组的「谁在做什么」，纯前端聚合既有接口、不新增后端契约）与 C-补1 逾期提醒三触点（工作台动态横幅、概览逾期专区、看板截止红标），逾期口径抽到共享 utils 与看板严格一致。",
+      "details": [
+        "docs/08、docs/09 当日补卡并勾选；Edge 无头 + CDP 六点验证全过（含排除已完成项、按项目定位跳转）",
+        "关键决策：纯前端聚合而非新增概览接口（组内规模小，N+1 并行可接受）"
+      ],
+      "reviews": []
+    },
+    {
+      "phase": 1,
+      "line": "线①",
+      "id": "D-持续",
+      "title": "D-持续 权重校准第一次试算（样本不足维持现状）",
+      "status": "done",
+      "priority": null,
+      "start": "2026-11-19",
+      "due": null,
+      "finish": "2026-11-19",
+      "issues": [],
+      "prs": [
+        {
+          "n": 31,
+          "merged": "2026-11-19"
+        }
+      ],
+      "summary": "按 docs/09 第 7 周计划执行贡献度权重第一次校准试算：用生产 team 2 快照（有效事件 3、有效成员 1）跑 d-calibration.mjs 与假设候选（task 3→2.5、literature 1→1.5），结论 insufficientSample——3 条事件不构成校准依据，维持 ACTIVITY_DEFAULT_WEIGHT 现状与模型版本不变，留下重跑指引与调整前置条件。",
+      "details": [
+        "生产库只读（dev-token 拉 /stats/contribution 一次 + 只读 SQL）；docs/03 新增「十、权重校准记录」",
+        "试算数字：meanIndex 56.52→52.17、maxAbsChange 4.35、单成员排名不变"
+      ],
+      "reviews": []
+    },
+    {
+      "phase": 2,
+      "line": "线①",
+      "id": "docs/12",
+      "title": "阶段二规划文档：新功能规划与四人分工（提案稿 + v2 一人一线制）",
+      "status": "done",
+      "priority": null,
+      "start": "2026-11-20",
+      "due": null,
+      "finish": "2026-11-20",
+      "issues": [],
+      "prs": [
+        {
+          "n": 34,
+          "merged": "2026-11-20"
+        },
+        {
+          "n": 35,
+          "merged": "2026-11-20"
+        }
+      ],
+      "summary": "起草 docs/12《新功能规划与四人分工》：PR #34 为会前提案稿（三方向可行性结论、迭代总表、每卡含用户故事/验收/AI 开工指令、7 个会议决策点）；PR #35 修订为 v2——分工从功能分块改为「一人一线」纵向制（线① 平台与质量牵头 / 线② 社区 / 线③ 沟通 / 线④ 会议与效率），把跨线依赖压缩到 W1 冻结的两处接缝（G-0 表结构 + NotificationService.push 签名），并新增防卡机制（卡片可转手、交叉审查配对 ②↔③/④↔①、周日 15min 同步）与 M1–M3 里程碑。",
+      "details": [
+        "PR #34 +422 行、PR #35 +186/-147；两笔均为纯文档，AI 起草、组长授权合入",
+        "v2 明确线①横切职责：表结构与 docs/01 变更最终评审、PR 合入节奏、部署与回滚、每周末更新 docs/08 基线表"
+      ],
+      "reviews": []
+    },
+    {
+      "phase": 2,
+      "line": "线①",
+      "id": "T-0",
+      "title": "测试进 CI / PR 门禁",
+      "status": "done",
+      "priority": null,
+      "start": "2026-11-20",
+      "due": null,
+      "finish": "2026-11-20",
+      "issues": [],
+      "prs": [
+        {
+          "n": 36,
+          "merged": "2026-11-20"
+        }
+      ],
+      "summary": "在 deploy.yml 新增 test job 作为 PR 与部署双重门禁：触发加 pull_request、deploy 加 needs: test 与 if 非_PR 条件（修掉同仓库 PR 事件可读取 Secrets 触发生产部署的安全隐患）、concurrency 移到 deploy job 级、CI 补跑此前从未进 CI 的 28 个 e2e、Node 22 对齐生产镜像。",
+      "details": [
+        "本地 111 单测 + 28 e2e + 双端 lint 全绿；合入后 develop 首轮 test→部署→公网健康检查 success",
+        "docs/15 留待办：develop 分支保护 Require status checks 把「红了禁止合入」变成硬约束"
+      ],
+      "reviews": []
+    },
+    {
+      "phase": 2,
+      "line": "线①",
+      "id": "G-0",
+      "title": "表结构先行（社区与通知 6 张新表 + schema-verify 三路径回放）",
+      "status": "done",
+      "priority": null,
+      "start": "2026-11-20",
+      "due": null,
+      "finish": "2026-11-21",
+      "issues": [],
+      "prs": [
+        {
+          "n": 37,
+          "merged": "2026-11-21"
+        }
+      ],
+      "summary": "为四线并行落地表结构底座：新增 community_tag/community_post/community_post_tag/team_application/friendship/notification 6 张表，外键与 Prisma 对齐 +10 到全库 38；新建 schema-verify 常驻工作流做 MySQL 8 容器三路径回放（全新安装/存量升级/迁移幂等），成为后续 T-1a/b/c 真库集成测试的环境样板；2026-11-21 在生产库执行迁移 20261120-01 零错误。",
+      "details": [
+        "关键决策：friendship 被拒后复用同一行改回 pending；标签种子 8 条写 init SQL 与迁移脚本两处",
+        "踩坑：迁移脚本不带 USE，第一版 schema-verify 漏指定库名导致路径 B 停在 18 张表，已修复；ssh askpass 通道对长命令不稳定，真库验证一律改走 GH Actions",
+        "迁移后计数校验由 G-1 上线后打 GET /api/v1/notifications/unread-count 闭环"
+      ],
+      "reviews": []
+    },
+    {
+      "phase": 2,
+      "line": "线①",
+      "id": "G-1",
+      "title": "通知中心（铃铛 + 站内通知 + push 接口冻结）",
+      "status": "done",
+      "priority": null,
+      "start": "2026-11-21",
+      "due": null,
+      "finish": "2026-11-21",
+      "issues": [],
+      "prs": [
+        {
+          "n": 38,
+          "merged": "2026-11-21"
+        }
+      ],
+      "summary": "实现站内通知中心并冻结线②③④共用的推送接口 NotificationService.push({toUserId,type,title,refType?,refId?})：后端 4 个 HTTP 接口（列表/未读数/单条已读幂等/全部已读），前端 BasicLayout 铃铛（30s 轮询）与 /notifications 页；已读用 POST 而非原计划的 PATCH（与会话已读惯例及前端 http 封装一致）；通知是平台第一个个人维度资源，service 层仅按本人 userId 过滤。",
+      "details": [
+        "后端单测 111→121 例全绿（新增 10 例）；docs/01「通知中心」落稿",
+        "上线后打 unread-count 200 闭环验证 G-0 迁移后的表结构在位"
+      ],
+      "reviews": []
+    },
+    {
+      "phase": 2,
+      "line": "线①",
+      "id": "T-3",
+      "title": "测试计划与报告（docs/14 + 全组缺陷流程）",
+      "status": "done",
+      "priority": null,
+      "start": "2026-11-21",
+      "due": null,
+      "finish": "2026-11-21",
+      "issues": [],
+      "prs": [
+        {
+          "n": 39,
+          "merged": "2026-11-21"
+        }
+      ],
+      "summary": "创建 docs/14-测试计划与报告：测试体系六层总览、用例登记表（已填 T-0/G-0/G-1 示范行含生产闭环实测）、迭代报告模板（M2/M3 直接复制）、全组生效的缺陷流程（bug 标签 → 修复 PR 必附防复发用例 → 关联关闭，P0–P3 分级）、覆盖率口径（基线全仓行 37.9%、service 层门槛 ≥60%）与盲区清单。",
+      "details": [
+        "模板字段与 docs/12 卡 T-3 要求逐项对齐；生产闭环数据来自 11-21 实测（ci_probe_g1 探针账号）"
+      ],
+      "reviews": []
+    },
+    {
+      "phase": 2,
+      "line": "线①",
+      "id": "T-1a",
+      "title": "真库集成测试·认证链（CI 双门禁，T-1 系列样板）",
+      "status": "done",
+      "priority": null,
+      "start": "2026-11-21",
+      "due": null,
+      "finish": "2026-11-21",
+      "issues": [],
+      "prs": [
+        {
+          "n": 40,
+          "merged": "2026-11-21"
+        },
+        {
+          "n": 41,
+          "merged": "2026-11-21"
+        }
+      ],
+      "summary": "建立全新的真库集成测试层 backend/test/integration（独立 jest 配置，与单测/e2e 隔离）：不 mock 任何 Provider，SQL 行为、唯一约束、bcrypt 落库全部真实生效；RUN_INTEGRATION=1 开关设计本地零成本；CI 新增「真库集成测试」job（services.mysql:8.0 重放 01-schema.sql），deploy 依赖 [test, test-integration] 双门禁。首跑 7/7 真实执行 0 跳过（1m18s），PR #41 回填结果。",
+      "details": [
+        "认证链 4 例（注册→登录→me 全链路含 bcrypt 校验、重复用户名 409、登录 401、限流第 6 次 400）+ 通知中心 3 例（G-1 真库补齐）",
+        "setup.ts 抽出 createIntegrationApp/registerUser/envelope/maybe 公共件，T-1b/T-1c 由其他线照抄复用"
+      ],
+      "reviews": []
+    },
+    {
+      "phase": 2,
+      "line": "线①",
+      "id": "缺陷修复",
+      "title": "阶段二缺陷修复（注册邮箱可选 / 拦截器 403/404 文案 / 全量自测两项）",
+      "status": "done",
+      "priority": "P2",
+      "start": "2026-11-21",
+      "due": null,
+      "finish": "2026-11-30",
+      "issues": [
+        42,
+        48
+      ],
+      "prs": [
+        {
+          "n": 43,
+          "merged": "2026-11-21"
+        },
+        {
+          "n": 47,
+          "merged": "2026-11-26"
+        },
+        {
+          "n": 52,
+          "merged": "2026-11-30"
+        }
+      ],
+      "summary": "三笔缺陷修复：PR #43 修 Issue #42——注册邮箱可选但前端提交空串报 400，DTO @Transform 空串归一为未提供 + 前端空串不发送双保险；PR #47 修 Issue #48——前端拦截器对 403/404 也优先展示后端文案（5xx 保持通用提示防内部信息泄露），附 10 条新用例与 6 种改法的变异验证；PR #52 修复 2026-11-30 线上 185 项全量自测（166 过）发现的两个缺陷——任务看板 mine 过滤 100% 报错（@Type(Boolean) 与 @IsString 同字段口径矛盾）与标签字典中文乱码（迁移 INSERT 前漏 SET NAMES utf8mb4，根因修复 + 存量回填 + CI 断言防复发），留痕 docs/21。",
+      "details": [
+        "#42/#43：真库集成新增「不传/空串均 201 且落库存空串」，由该 PR 的 CI 真实执行",
+        "#48/#47：先红后绿——同一份用例换修复前 request.ts 正好 403/404 两条失败；真实页面无头 Edge 走查",
+        "#52：npx jest 22 套件 300 项全过；乱码根因是 Windows cp1252 客户端把 UTF-8 中文按单字节解释后重编码（编码两遍），20261130-02 在生产事务内回填 8 行"
+      ],
+      "reviews": []
+    },
+    {
+      "phase": 2,
+      "line": "线①",
+      "id": "迁移执行",
+      "title": "生产库迁移执行与数据修复（跨线运维支撑）",
+      "status": "done",
+      "priority": null,
+      "start": "2026-11-26",
+      "due": null,
+      "finish": "2026-12-01",
+      "issues": [],
+      "prs": [
+        {
+          "n": 50,
+          "merged": "2026-11-26"
+        },
+        {
+          "n": 55,
+          "merged": "2026-12-01"
+        }
+      ],
+      "summary": "作为牵头人执行两条线的生产库变更并留痕：2026-11-26 先迁移后合并执行线③ PR #44 的 20261123-01（user 表加 public_uid/bio/profile_visibility 三列与唯一索引），全程按「备份 → 脚本 base64 切 200 字符段上传 + md5 门禁 → 带保护执行 → 逐项复核」runbook，零错误完成；2026-11-30 在生产事务内执行 20261130-02 回填标签乱码 8 行并留痕（PR #55）。",
+      "details": [
+        "迁移后核对 12 列列序、uk_user_public_uid、14 用户不变、SHOW CREATE TABLE 与全新安装逐行一致；确认旧代码读新表正常（未知账号 401 非 500）后才合并 PR #44",
+        "PR #50 登记 docs/14 与 docs/15；密码取自容器环境变量不经过本机，文档不写密码"
+      ],
+      "reviews": []
+    },
+    {
+      "phase": 2,
+      "line": "线①",
+      "id": "交叉审查",
+      "title": "跨线交叉审查与合并把关（一人一线制配套，贯穿三阶段）",
+      "status": "done",
+      "priority": null,
+      "start": "2026-11-03",
+      "due": null,
+      "finish": "2026-12-14",
+      "issues": [],
+      "prs": [],
+      "summary": "作为线①牵头人对其他三条线的 PR 做实质审查与合并把关：GitHub 记录显示其在 24 个 PR 上留下 35 条正式 review（19 APPROVED、8 CHANGES_REQUESTED、8 COMMENTED），另在 #46、#90 以行内评论完成多轮评审——被审 PR 覆盖 B 线（#9–#12）、线③（#44、#51）、线④（#45、#49、#53、#85、#91、#106、#111–#114、#124）、线②（#46、#99–#101、#104）等。审查方式为本地复跑全部门禁 + 真库复现 + 变异验证 + 无头浏览器走查，多次拦下必改缺陷（如 #49 用例写死日期 11-27 起必红、#51 未迁移库发消息 500、#106 ECharts 未开 useUTC 东八区刻度少一天）。",
+      "details": [
+        "8 次 CHANGES_REQUESTED 分布在 #44（×2）、#45（×2）、#49、#51、#106（×2），均附逐项核销清单与复跑证据表",
+        "#45 评审要求把超出卡面 F-2 的会议讨论区/WebRTC 语音/语音消息拆分到独立分支，落实 docs/08「一次改动只针对一张任务卡」",
+        "#51 评审确立并亲自安排「生产库先跑迁移、再合并」的前置条件；#113 复核中在一次性 tmpfs MySQL 造四种存量形态完成迁移 20261210-01 的 13 项断言回放"
+      ],
+      "reviews": [
+        {
+          "pr": 44,
+          "author": "ahawzlc",
+          "date": "2026-11-24T09:21:30Z",
+          "state": "CHANGES_REQUESTED",
+          "quote": "## Review 结论：改完再合\n\n**结论：需要修改后再合。** 先说好的部分：CI 三门禁全绿，按 PR 头 `895579f` 在本地复跑结果一致（后端 157 单测 + 28 e2e，前端 typecheck / lint / build）；可见范围在 service 层回查 `friendship` 表、不信任前端传参，「删除好友后重新加会撞唯一键」这个坑被真库用例抓出来并修掉了，UID 大小写兼容也处理得很细。"
+        },
+        {
+          "pr": 45,
+          "author": "ahawzlc",
+          "date": "2026-11-23T11:15:02Z",
+          "state": "CHANGES_REQUESTED",
+          "quote": "## Review 结论：改完再合\n\n**结论：需要修改后再合。** 先说好的部分：CI 三门禁全绿，我在本地按 PR 头 `f566961` 复跑结果一致；时区处理、提醒幂等、通知深链都符合卡 F-2。要改的是两类——**范围超出了卡面**，以及**重写 MeetingsView 时带进来几处回退**。"
+        },
+        {
+          "pr": 49,
+          "author": "ahawzlc",
+          "date": "2026-11-26T07:49:03Z",
+          "state": "CHANGES_REQUESTED",
+          "quote": "## 结论（头 `5ac5e87`）：功能是通的，4 处改完才能合\n\n真实栈走查 21 项过了 20 项：跨项目聚合、截止日排序、逾期红标、三个筛选、点击跳到对应项目看板、超过 100 条时翻页、没有课题组时的空态，都成立，控制台没有报错。卡面 F-3 列的点都有对应实现，也没有越权（外组项目里即使直接写库把任务指派给当前用户，卡片里也不会出现）。\n\n不能直接合的原因有四条：\n\n- 一条用例写死了今天的日期，**11-27 00:00（UTC）起必然失败**。合进去以后，全组的测试门禁和 develop 部署都会被它卡住；"
+        },
+        {
+          "pr": 51,
+          "author": "ahawzlc",
+          "date": "2026-11-27T13:03:11Z",
+          "state": "CHANGES_REQUESTED",
+          "quote": "> ⚠️ **合并前置条件（我来安排，作者不用管）**：本 PR 的后端会读 `message.file_id`。实测 PR 头后端连到没迁移的库，发消息和拉消息列表都是 500（不带附件的纯文本也一样），健康检查却照样 200。合并 develop 即部署，所以**生产库必须先跑完本 PR 的迁移脚本，再合并**。"
+        },
+        {
+          "pr": 106,
+          "author": "ahawzlc",
+          "date": "2026-12-08T10:14:28Z",
+          "state": "CHANGES_REQUESTED",
+          "quote": "## 审查意见（线① 复核，2026-12-08）\n\n行序反转（`yAxis.inverse: true`）、点击柱子跳转项目里程碑并高亮（复用 `ProjectsView` 既有 `projectId` / `milestoneId` 逻辑）、`getGanttRowForClick` 过滤今天参考线与越界索引、以及本地门禁（Vitest 106/106、legacy 45/45、typecheck/lint/build）均验证通过。\n\n但在 **东八区（`Asia/Shanghai`，UTC+8）** 真 ECharts 实测中发现 **1 个合入前必改缺陷**，以及 **1 个 Issue #87 范围缺漏**，请修改后重新请求审查："
+        }
+      ]
+    },
+    {
+      "phase": 3,
+      "line": "线①",
+      "id": "O-1/2/3",
+      "title": "运维三卡：监控告警 O-1 / 备份恢复演练 O-2 / 访问层加固 O-3（含服务器侧实测与邮件告警通道）",
+      "status": "done",
+      "priority": "P0",
+      "start": "2026-12-02",
+      "due": null,
+      "finish": "2026-12-04",
+      "issues": [
+        59,
+        88
+      ],
+      "prs": [
+        {
+          "n": 56,
+          "merged": "2026-12-03"
+        },
+        {
+          "n": 57,
+          "merged": "2026-12-03"
+        },
+        {
+          "n": 58,
+          "merged": "2026-12-03"
+        },
+        {
+          "n": 82,
+          "merged": "2026-12-03"
+        },
+        {
+          "n": 83,
+          "merged": "2026-12-03"
+        },
+        {
+          "n": 84,
+          "merged": "2026-12-03"
+        },
+        {
+          "n": 89,
+          "merged": "2026-12-04"
+        }
+      ],
+      "summary": "零新增依赖（bash+cron+curl）建成三项运维能力并在生产实测闭环：O-1 monitor.sh 双 cron 30 秒巡检、连续 2 次失败才告警 + 恢复补通知 + 持续失败静默，生产停容器实测约 56 秒触发双告警标记、恢复约 16 秒清除；O-2 drill-restore.sh 起一次性 MySQL 8 容器完整导入备份并与生产比对，生产实测 RTO≈17 秒、24 表逐行无反向差异、中文检测正常；O-3 Nginx 四个安全响应头（always 覆盖 4xx/5xx）+ 宽松 CSP（不含 unsafe-eval）+ HTTPS 出决策（本阶段维持 HTTP，域名+certbot 步骤写入 docs/07）。用户拍板「群机器人告警不关键」后改接 GitHub Actions 邮件通道（PR #83，告警延迟口径 1 分钟放宽至 1 小时）；Issue #88 揭露 monitor-alert.yml 文件头 Markdown 引用块致 workflow 8 连败、邮件告警从未生效，PR #89 一并修掉远端脚本 pipefail 误报。",
+      "details": [
+        "O-1 自审含变异验证 3/3 被测试装置拦住（阈值 >= 改 >、恢复不清标记、payload 格式互换）",
+        "O-2 硬校验选「随 schema 冻结而稳定」的量（表清单/外键数/索引数/标签字典逐条含中文），全部与生产实测比对不硬编码；报告无论成败落档",
+        "O-3 nginx add_header 不跨级继承，/assets/ 与 = /index.html 两处重复声明四行安全头；51MB 上传被 Nginx 413 拦截实测",
+        "PR #82/#84 为 docs/15 服务器侧执行记录留痕；Issue #88 定级 P1（O-1a）",
+        "本地验证暴露并修掉脚本真 bug：set -euo pipefail 下可选配置静默死亡、Git Bash df 取错列、Windows curl ANSI 转码中文变 U+FFFD"
+      ],
+      "reviews": [
+        {
+          "pr": 56,
+          "author": "ahawzlc",
+          "date": "2026-12-02T07:32:28Z",
+          "state": "COMMENTED",
+          "quote": "## 自审记录（线①，2026-12-02，用户授权自审）\n\n> 审查方法：全部 diff 重读（277+11 行纯增量，不碰应用代码）＋ 变异验证 ＋ 文档交叉核对 ＋ 安全检查。CI 两个 job 均绿。（GitHub 不允许作者 approve 自己的 PR，故以评论留痕，结论等价。）"
+        }
+      ]
+    },
+    {
+      "phase": 3,
+      "line": "线①",
+      "id": "U-1",
+      "title": "前端信息架构重构：双大类导航 + 顶栏角标 + 工作台退役",
+      "status": "done",
+      "priority": "P0",
+      "start": "2026-12-03",
+      "due": null,
+      "finish": "2026-12-03",
+      "issues": [
+        60
+      ],
+      "prs": [
+        {
+          "n": 81,
+          "merged": "2026-12-03"
+        }
+      ],
+      "summary": "响应 12-03 验收反馈重构前端信息架构（纯前端、不改任何既有路由 path）：顶栏一级切换「项目与课题组 / 广场与沟通」双大类，侧边栏按大类分组（路由 meta.domain 深链自动高亮）；好友移出侧边栏、与消息 💬、通知 🔔 并列顶栏三角标（30s 轮询）；新增 Pinia 课题组切换器（持久化、失效回落「全部课题组」）；退役对真实用户无意义的 /dashboard 静态快照页，把其中两个实时组件（F-3 我的待办、F-2 未来 7 天会议）迁入新默认落地页 /overview。",
+      "details": [
+        "前端全量门禁：vue-tsc / eslint / Vitest 67/67（新增 nav-config 4 条 + team-store 5 条）/ legacy 45/45 / vite build",
+        "真实栈浏览器验证（CDP 无头 Edge + 真后端 + 真 MySQL）8/8 通过",
+        "踩坑：Element Plus el-select 把空串当未选中，「全部课题组」用哨兵值 all 映射"
+      ],
+      "reviews": []
+    },
+    {
+      "phase": 3,
+      "line": "线①",
+      "id": "W-1",
+      "title": "WebSocket 实时通道底座（Socket.IO 网关 + 统一推送服务）",
+      "status": "done",
+      "priority": "P1",
+      "start": "2026-12-03",
+      "due": null,
+      "finish": "2026-12-03",
+      "issues": [
+        61
+      ],
+      "prs": [
+        {
+          "n": 86,
+          "merged": "2026-12-03"
+        }
+      ],
+      "summary": "搭建平台实时通道底座供线③ W-2 等接入：Socket.IO 网关与 HTTP 共用端口（不新增对外端口），握手复用 JWT 鉴权（失败立即断开），会话房间 conv:<id> 加入时回查 conversation_member（软删成员即失去房间），@Global 的 RealtimeService 统一 emitToUser/emitToConversation 出口且推送尽力而为绝不影响落库；首个业务接入 G-1 通知（notification:new）。Nginx 加 /socket.io/ location 与 CSP connect-src ws:/wss:。",
+      "details": [
+        "单测 330/330（新增 gateway 10 例 + notifications 4 例）；真库集成 102/102（10 套件，含 realtime.int-spec 5 例 socket.io-client 实连）",
+        "docs/01 新增「实时通道（WebSocket）」章节；给线③的接缝说明（RT_EVENT 常量、断线后 REST 补拉、30s 轮询仅在 WS 断开时兜底）"
+      ],
+      "reviews": []
+    },
+    {
+      "phase": 3,
+      "line": "线①",
+      "id": "T-4",
+      "title": "T-4 性能与兼容性专项测试（两轮浏览器走查 + 走查缺陷修复 #102/#107/#108/#109）",
+      "status": "done",
+      "priority": "P1",
+      "start": "2026-12-03",
+      "due": null,
+      "finish": "2026-12-09",
+      "issues": [
+        62,
+        102,
+        107,
+        108,
+        109
+      ],
+      "prs": [
+        {
+          "n": 103,
+          "merged": "2026-12-07"
+        },
+        {
+          "n": 110,
+          "merged": "2026-12-09"
+        }
+      ],
+      "summary": "v1.2 交付前质量专项：第一轮 Selenium 三浏览器（Edge/Chrome/Firefox 158/159）× 两分辨率（1366×768、1920×1080）× 12 动线 = 72/72 PASS，检出 P2 缺陷 Issue #102（1366 宽下任务列被固定操作列遮挡），PR #103 修复（窄屏取消固定列 + min-width + el-tag disable-transitions，并补测 1536×864 档零重叠）；第二轮 Edge 定向走查 20 组（15 PASS / 5 FAIL、46 张截图、0 console error），检出 5 项缺陷归组为 #107（P1）/ #108 / #109，PR #110 一次性修复并全部先红后绿；WebSocket 推送时延实测 152–153 ms。",
+      "details": [
+        "#107 D1 会议纪要前后端字段名不一致（minutesStatus/minutesError）+ D2 待办转任务二次点击重复建单（TASK_ID_PREFIX 识别计入 skipped）；#108 D3 协作消息页混入私信 + D4 会议未读角标恒 0（保持 2 次查库 0 N+1）；#109 D5 成果深链不切项目",
+        "顺带清理 e2e 启动日志噪声与两处注释乱码，docs/14 登记 T-4 两轮走查与防复发用例",
+        "门禁：后端 438 单测 + 77 e2e、前端 Vitest 115 + legacy 45、tsc/lint/build 全绿",
+        "Issue #102 修复自审中补测 1536×864 档（MacBook 1.5x 缩放常见档）17/17 通过"
+      ],
+      "reviews": [
+        {
+          "pr": 103,
+          "author": "ahawzlc",
+          "date": "2026-12-06T11:32:22Z",
+          "state": "COMMENTED",
+          "quote": "## 线①复核意见(2026-12-06)\n\n**审核通过,停 PR 等人工审。**\n\n1. **Diff 逐行核对**:单文件 +34/-7,resize 监听挂卸对称,`:fixed` 动态绑定写法正确,无越界改动。\n2. **红绿证据链**:红=修复前「任务」列与操作列重叠 20px、「成员」列重叠 80px(成员列整列被盖——比 issue 描述的更重);绿=12/12。断言用真实几何(getBoundingClientRect 重叠计算)而非可见性推断,可信。"
+        },
+        {
+          "pr": 110,
+          "author": "ahawzlc",
+          "date": "2026-12-09T10:13:51Z",
+          "state": "COMMENTED",
+          "quote": "## 自审记录（用户明示授权自审自合，2026-12-09）\n\n### 逐项核对\n\n- **D1（#107 P1）字段脱节**：`meeting-minutes.ts` / `MeetingsView.vue` 全量切换到 `minutesStatus` / `minutesError`，与后端 `meeting-summary.service.ts` 冻结字段一致（已 grep 后端源码确认方向无误）；`none` 不渲染空 Tag、`failed` 红色提示 + 重试恢复。✅"
+        }
+      ]
+    },
+    {
+      "phase": 3,
+      "line": "线①",
+      "id": "T-Team",
+      "title": "课题组退出功能（退出 / 转让组长 / 单人解散 / 移除成员）",
+      "status": "done",
+      "priority": "P1",
+      "start": "2026-12-03",
+      "due": null,
+      "finish": "2026-12-03",
+      "issues": [
+        77
+      ],
+      "prs": [
+        {
+          "n": 78,
+          "merged": "2026-12-03"
+        }
+      ],
+      "summary": "响应同学使用反馈补齐课题组退出及成员治理：POST /teams/:id/leave（普通成员软删保留历史数据、组长需先转让 409、单人组长同事务退出并解散返回 dissolved:true）、PUT /teams/:id/owner 转让组长、DELETE /teams/:id/members/:userId 移除成员；三个写操作事务内对 team 行加 SELECT ... FOR UPDATE 行锁防并发产生无组长状态；零表结构变更，复用 team_member 逻辑删除与重入复用原行机制。",
+      "details": [
+        "后端单测 310/310（新增 10 条）、HTTP e2e 47/47（新增 teams 套件）、前端 Vitest 58/58",
+        "真库集成新增 teams-leave.int-spec 5 条全链路（覆盖 FOR UPDATE、退出失权、原行重入、转让与单人解散）"
+      ],
+      "reviews": []
+    },
+    {
+      "phase": 3,
+      "line": "线①",
+      "id": "IDOR",
+      "title": "用户主页 IDOR 修复：无关登录用户字段收敛（Issue #79）",
+      "status": "done",
+      "priority": "P1",
+      "start": "2026-12-03",
+      "due": null,
+      "finish": "2026-12-03",
+      "issues": [
+        79
+      ],
+      "prs": [
+        {
+          "n": 80,
+          "merged": "2026-12-03"
+        }
+      ],
+      "summary": "修复用户人工安全扫描发现的 P1 IDOR：GET /users/:id 在 public 档（默认）下任何登录用户可按自增 id 枚举读取任意用户 bio/注册时间（报告人实测扫描 id 1–40 命中 33 个）。修复口径为三档可见范围判定不变，通过判定后再按「查看者关系」收敛字段——本人/好友/同有效课题组给完整资料，其他陌生登录用户仅返回 id、nickname、avatar、publicUid、relation、isSelf。",
+      "details": [
+        "先红后绿：新增 6 条单测修复前 6 failed；本地真库全套集成 92/92（含新增 users-visibility.int-spec 7 条：两路径枚举、同组完整、组解散回落等）",
+        "前端 ProfileView 对缺失字段空值保护（陌生人显示「简介仅对好友与同课题组可见」）"
+      ],
+      "reviews": []
+    },
+    {
+      "phase": 3,
+      "line": "线①",
+      "id": "V-1",
+      "title": "课题组邀请码支持组长随时重看（docs/15 记 V-1，Issue #92）",
+      "status": "done",
+      "priority": "P1",
+      "start": "2026-12-04",
+      "due": null,
+      "finish": "2026-12-05",
+      "issues": [
+        92
+      ],
+      "prs": [
+        {
+          "n": 96,
+          "merged": "2026-12-05"
+        }
+      ],
+      "summary": "修复 12-04 验收反馈「邀请码只在建组弹窗出现一次、关掉即丢」：新增只读接口 GET /teams/:id/invite-code（仅 owner，权限按 team_member 实查不信 JWT roles，零表结构改动），前端成员管理页对组长显示「查看邀请码」并复用建组弹窗样式；「仅此一次展示」文案全量清理。决策：不做邀请码轮换（涉及旧码失效兼容，另立需求）、只读路径不加事务/锁。",
+      "details": [
+        "后端 jest src/teams 36/36（新增 getInviteCode 4 例）、前端 78/78 + legacy 45/45",
+        "真库集成 teams-leave 6/6（新增「组长可回查邀请码，非组长 403」）；评审跟进提交 ddc97dc 把三处旧注释同步为「可重看」口径"
+      ],
+      "reviews": []
+    },
+    {
+      "phase": 3,
+      "line": "线①",
+      "id": "V-4",
+      "title": "文献附件下载入口明确化（docs/15 记 V-4，Issue #95）",
+      "status": "done",
+      "priority": "P2",
+      "start": "2026-12-04",
+      "due": null,
+      "finish": "2026-12-05",
+      "issues": [
+        95
+      ],
+      "prs": [
+        {
+          "n": 97,
+          "merged": "2026-12-05"
+        }
+      ],
+      "summary": "修复 12-04 验收反馈的文献下载问题（仅改 LiteraturesView.vue 单文件）：拆掉外链/附件 v-if/v-else-if 互斥结构（同时登记时附件被隐藏）；附件链接加 :download 按原名强制下载（原为 inline 预览）；入口改为「📎 文件名 (大小) · 下载」并在操作列新增下载按钮。",
+      "details": [
+        "先红后绿：新增 literatures-view.test.ts 4 条，实现前 3 红 1 绿（红因正是三个根因），改后 4/4",
+        "前端门禁：typecheck / lint / Vitest 80/80 / legacy 45/45"
+      ],
+      "reviews": []
+    },
+    {
+      "phase": 3,
+      "line": "线①",
+      "id": "V-2/V-3表结构",
+      "title": "V-2/V-3 表结构补丁（task_assignee 与会议结束/创建人列，跨线支撑 #93/#94）",
+      "status": "done",
+      "priority": "P1",
+      "start": "2026-12-04",
+      "due": null,
+      "finish": "2026-12-05",
+      "issues": [
+        93,
+        94
+      ],
+      "prs": [
+        {
+          "n": 98,
+          "merged": "2026-12-05"
+        }
+      ],
+      "summary": "为线④验收卡 V-2（任务多负责人）/V-3（会议提前结束）打表结构底座：新增 task_assignee 表、meeting 加 ended_at/creator_id 列与索引外键，纯增量不改不删任何既有列（合并即自动部署、部署窗口旧容器仍在跑）；迁移脚本只有 DDL 无一条回填（回填放进各自业务 PR）；四处同步（init SQL / 迁移 / Prisma / schema-verify 断言）+ docs/02。后续于 2026-12-10 执行生产切换迁移 20261210-01（assignee_id 搬入 task_assignee 后删列，16 行存量指派全活跃、FK 47→46、10 项复核全过）。",
+      "details": [
+        "三路径本地回放：路径 A 全新 26 表/47 外键、路径 B 存量升级、路径 C 幂等（-f 重放 4 个预期错误），26 张表 SHOW CREATE TABLE 除 AUTO_INCREMENT 计数外逐字一致",
+        "npm test 24 套件 368 用例全过（未改业务代码）；20261210-01 执行前备份 md5 门禁、护栏「assignee_id 列存在才跑」、dev-token 以真实负责人验证 assignees 数组结构"
+      ],
+      "reviews": []
+    },
+    {
+      "phase": 3,
+      "line": "线①",
+      "id": "忘记密码",
+      "title": "忘记密码：用户名 + 邮箱验证码自助重置（Issue #117）",
+      "status": "done",
+      "priority": "P2",
+      "start": "2026-12-13",
+      "due": null,
+      "finish": "2026-12-13",
+      "issues": [
+        117
+      ],
+      "prs": [
+        {
+          "n": 118,
+          "merged": "2026-12-13"
+        }
+      ],
+      "summary": "补齐平台缺失的找回密码通道：POST /auth/forgot-password 发 6 位验证码（10 分钟有效、一次性，落库只存 HMAC-SHA256 摘要混入 JWT_SECRET）+ POST /auth/reset-password 验码后 bcrypt 落库并返回登录态；验证码通道双模式（MAIL_TRANSPORT=console 打后端日志，无 SMTP 也能自助找回 / smtp 真发），账号不存在与未绑定邮箱统一同一句 400 防用户名枚举；前端 /forgot-password 两步表单公开页。生产迁移 20261213-01 按「先迁移后合并」执行（26→27 表、46→47 外键，HEX 比对确认中文注释字节正确）。",
+      "details": [
+        "后端单测 464/464（新增 forgot 4 例 + reset 6 例先红后绿）、e2e 77/77、真库集成 auth 套件 7/7",
+        "迁移三路径回放 ALL_PATHS_OK（A/B 终态 27 表 47 外键、password_reset_code 与全新安装逐字一致）",
+        "真栈 UI 走查 16/16 ALL_PASS（无头 Edge CDP + 真后端 + 真 MySQL，console 通道从日志取码实证演示路径）；限流 = IP 20/分 + 同用户名发码 3/分、重置 10/分"
+      ],
+      "reviews": []
+    },
+    {
+      "phase": 3,
+      "line": "线①",
+      "id": "零散缺陷修复",
+      "title": "交付前零散缺陷修复（参与度默认选中本人 PR #105 / 会议提前结束亚秒进位 #115）",
+      "status": "done",
+      "priority": "P2",
+      "start": "2026-12-07",
+      "due": null,
+      "finish": "2026-12-12",
+      "issues": [
+        115
+      ],
+      "prs": [
+        {
+          "n": 105,
+          "merged": "2026-12-07"
+        },
+        {
+          "n": 116,
+          "merged": "2026-12-12"
+        }
+      ],
+      "summary": "两笔小而关键的修复：PR #105 把参与度画像「成员六维画像」默认选中从列表第一位（组长）改为当前登录用户自己；PR #116 修 Issue #115——meeting.ended_at 为 DATETIME(0)，MySQL 8 对亚秒四舍五入进位导致 end() 偶发返回 status=upcoming（约 7% 概率打红真库集成门禁），修复为写入前 Math.floor 截断到整秒。",
+      "details": [
+        "#116 附根因注释与 fake timers 防复发用例（先红：Received 700，改后绿）；后端单测 454/454、e2e 77/77",
+        "时间列教训沉淀：忘记密码新表时间列一律 DATETIME(3)（PR #118 注明「#115 毫秒进位教训」）"
+      ],
+      "reviews": []
+    },
+    {
+      "phase": 3,
+      "line": "线①",
+      "id": "验收缺陷修复",
+      "title": "交付前验收反馈缺陷修复（#119 最后一名成员守卫 / #121 待审批项目状态拦截 / #122 审批文案口径）",
+      "status": "done",
+      "priority": "P2",
+      "start": "2026-12-13",
+      "due": null,
+      "finish": "2026-12-15",
+      "issues": [
+        119,
+        121,
+        122
+      ],
+      "prs": [
+        {
+          "n": 123,
+          "merged": "2026-12-14"
+        },
+        {
+          "n": 125,
+          "merged": "2026-12-15"
+        },
+        {
+          "n": 126,
+          "merged": "2026-12-15"
+        }
+      ],
+      "summary": "对 2026-12-13 组员验收反馈逐条核查后建卡修复三项：PR #123 修 #121——生产实测坐实待审批（pending）项目可被 PUT /projects/{id} 直改 status 绕过立项审批，按拍板的方案一只拦 status 字段变更（403），名称/简介/日期仍可编辑；PR #126 修 #119——DELETE /projects/{id}/members/{userId} 无守卫可把项目移成 0 成员，软删前 count 有效成员、最后一名返回 409；PR #125 修 #122——审批勾选框「导师」称呼统一为「组长/管理员」（系统角色只有 owner/admin/member，SRS 全文 0 次出现「导师」）。三笔均先红后绿并登记 docs/14 防复发用例。",
+      "details": [
+        "#121：修复前组员双小号生产实测 planning→active 返回 200 且落库；单测 +6、e2e +2，全仓 470/470",
+        "#126：后端单测 +3、真库集成 +1（alice 唯一成员 DELETE 409 且行未软删），全量 473/473 + 79 e2e + 前端 148/148",
+        "#125：新增 approval-copy.test.ts 2 例先红后绿，frontend/src 全目录 grep「导师」= 0"
+      ],
+      "reviews": []
+    },
+    {
+      "phase": 3,
+      "line": "线①",
+      "id": "M-0",
+      "title": "M-0 交付前生产杂项收口（测试数据清理 / 关 dev-token / 留痕补齐 / 合 main 发版 v1.2）",
+      "status": "open",
+      "priority": "P1",
+      "start": "2026-12-03",
+      "due": "2026-12-24",
+      "finish": null,
+      "issues": [
+        63
+      ],
+      "prs": [],
+      "summary": "全仓库唯一 open 的 issue（里程碑 v1.2 最终交付 2026-12-24，12-18 功能冻结）。已完成部分：2026-12-13 按迁移同款 runbook（全库备份 md5 门禁 → 事务内软删 → 复核）清理生产测试数据——软删探针/测试账号 21 个、TEST- 组 4 个、残留帖 2 条、探针会话 5 个、好友关系 3 条、通知 27 条，zhangsan/lisi 演示账号完好、health 200；补录 PR #51 的生产迁移留痕与 docs/14 用例。待办：12-24 窗口关生产 dev-token（APP_ENABLE_DEV_TOKEN=false）、遗留三项拍板（文件下载 @Public、组内角色分级等）、develop 合 main 打 tag v1.2、默认分支拍板。",
+      "details": [
+        "清理全部为逻辑删除（deleted=1，可自备份恢复）；备份 se2026-20261213-134641-pre-m0-cleanup.sql.gz（26 表，md5 1768945a…）",
+        "未动项（不在 #63 清单、待拍板）：test(4)、testuser01(12)、testtest(17)、test_hyrs(16)、test_123(32)、dup_test_x(40) 共 6 个名称似测试账号",
+        "里程碑 v1.2：27 个 issue 已关、1 个 open（即本卡）"
+      ],
+      "reviews": []
+    },
+    {
+      "phase": 4,
+      "line": "线①",
+      "id": "P4-6",
+      "title": "个人主页板块级展示开关：可自由选择是否展示加入的课题组、取得的成果、参与度个人画像（Issue #132）",
+      "status": "done",
+      "priority": "P3",
+      "start": "2026-12-17",
+      "due": null,
+      "finish": "2026-12-17",
+      "issues": [
+        132
+      ],
+      "prs": [
+        {
+          "n": 135,
+          "merged": "2026-12-17"
+        }
+      ],
+      "summary": "在现有个人主页（ProfileView：头像/昵称/UID/加入时间/bio）之上新增「加入的课题组 / 取得的成果 / 基于参与度分析的个人画像」三个内容板块，每个板块由用户本人开关控制是否对他人展示，本人始终可见（带「已对他人隐藏」提示）。口径（已拍板）：板块开关叠在主页档位之上——查看者先过 profile_visibility 档位判定（private 403 / friends 仅好友，语义沿用线③ E-3），通过后开关 on 展示（陌生人/limited 视角也展示，#133「组长审批时了解申请人」场景的前提）、off 仅本人可见；成果板块按 achievement_member（参与人）归属，过滤已删成果/已删项目/已解散组，审批状态仅 none / approved（与 docs/03 计分口径一致），最近 10 条 + 总数，不展示 contributionNote；参与足迹板块为轻量版（activity_log 按用户跨组原始计数：总活跃天数/总事件数/六维分类计数/按课题组计数，只呈现过程、不打分不排序，页面带 docs/13:9 免责声明），#131 完整热力图交付后在板块内升级替换；三开关默认展示（1）。",
+      "details": [
+        "原口径「主页可展示/不展示」经开工前核查已由线③卡 E-3 端到端交付（三档 profile_visibility 四处齐、前后端与测试覆盖，见 Issue 核查评论），12-17 负责人改写范围为板块级展示开关",
+        "表结构三步走：user 表加 profile_show_teams / profile_show_achievements / profile_show_stats（TINYINT UNSIGNED NOT NULL DEFAULT 1，AFTER profile_visibility）——docs/02 → deploy/mysql/init/01-schema.sql → prisma schema 同一 PR，外加增量迁移 20261217-01-add-user-profile-section-visibility.sql（先迁移后合并，禁 migrate/db push）；schema-verify.yml 同步 user 表列数 12→15 与新列断言（A/B 两路径）",
+        "接口：PUT /users/me 新增三开关字段（0/1 校验）；新端点 GET /api/v1/users/{id}/profile-sections——本人返回 showSettings + 三板块全量，他人档位判定后仅返回开关为 1 的板块（off 板块连查询都不发）；docs/01 先行登记再写代码",
+        "PR #135（+1798/−38，17 个文件）：后端单测 +7（全仓 480/480）、e2e 79/79、真库集成 profile-sections.int-spec 5 例（CI 真库 job 执行验证）、前端 profile-view.test.ts 4 例（全仓 Vitest 152/152）；AI 代执行（deepseek-executor 实现，主会话逐行审核 + 独立复跑全部测试，审核修正 2 处：成果类型「软件著作权」文案与 tag 配色对齐 TYPE_META）",
+        "生产库迁移 20261217-01 合并前执行并复核：user 表 12→15 列、三列 tinyint unsigned NOT NULL DEFAULT 1、列序与全新安装同构、FK 47 不变、存量行全默认展示、迁移前备份 se2026-20261217-134505.sql.gz、应用探活 health=200/伪造登录 401"
+      ],
+      "reviews": [],
+      "notes": [
+        {
+          "n": 132,
+          "author": "ahawzlc",
+          "date": "2026-12-17T03:58:43Z",
+          "quote": "## 开工前核查结论：本卡所述「可展示 / 不展示」开关已由线③卡 E-3 端到端交付\n\n三档主页可见性 `public / friends / private` 已全线落地（均为现 develop 祖先提交）：\n\n- **表结构**：`user.profile_visibility`（默认 `public`）——`schema.prisma:48`、`deploy/mysql/init/01-schema.sql:40`、迁移 `20261123-01-add-user-profile-fields.sql`、docs/02:86 四处齐；\n- **后端**：`users.service.ts` `buildViewForViewer`（`private` 任何人 403、`friends` 仅好友可见、#79 口径下陌生人只见 limited 字段）；`PUT /users/me` 已接受 `profileVisibility`（DTO `@IsIn` 三档校验）；\n- **前端**：`ProfileView.vue` 编辑资料弹窗已有「可见范围」三档单选（442-451 行）；\n- **测试**：`users.service.spec.ts`「可见范围判定」用例组 + 真库集成 `users-visibility.int-spec.ts`、`friends-profile.int-spec.ts` 均覆盖 private 403 / friends 非好友 403 等负例。\n\n即本卡验收标准（切换生效 / 越权负例有接口测试 / 与 #133 口径一致）在现有代码上已满足，无需重复开发。\n\n## 已知边界（docs/16:578 待定项，非本卡必做）\n\n可见范围目前只守住主页接口：设为 `private` 的用户，昵称/头像/简介仍会经**好友列表、好友申请列表、组队广场发布人卡片**旁路返回（`friends.service.ts:99/459/477/489`）。若口径要「彻底不展示」，需先拍板：\n\n- `private` 用户在好友列表是否抹 `bio`（昵称/头像抹掉则好友功能本身不可用）；\n- 组队广场发布人卡片（现只出 id/昵称/头像）是否隐藏 `private` 用户——涉及跨线产品决策。\n\n## 建议处置\n\n本卡按「已由 E-3 覆盖」关闭；旁路收敛如要做，另立后续卡推进。待负责人确认。\n"
+        },
+        {
+          "n": 132,
+          "author": "ahawzlc",
+          "date": "2026-12-17T05:47:25Z",
+          "quote": "已随 PR #135 合并 develop 上线（2026-12-17）。生产库迁移 20261217-01 已于合并前执行并复核：user 表 12→15 列、三列 tinyint unsigned NOT NULL DEFAULT 1、列序与全新安装同构、FK 47 不变、存量行全默认展示、迁移前备份 se2026-20261217-134505.sql.gz、应用探活 health=200/伪造登录 401。"
+        }
+      ]
+    },
+    {
+      "phase": 4,
+      "line": "线①",
+      "id": "P4-7",
+      "title": "课题组申请审批时可点击查看申请人个人主页（Issue #133）",
+      "status": "done",
+      "priority": "P3",
+      "start": "2026-12-17",
+      "due": null,
+      "finish": "2026-12-17",
+      "issues": [
+        133
+      ],
+      "prs": [
+        {
+          "n": 134,
+          "merged": "2026-12-17"
+        }
+      ],
+      "summary": "课题组入组申请审批时，组长/管理员可点击申请人姓名/头像进入其个人主页，先了解情况再决定通过/拒绝；对方主页设为隐藏时按可见性口径降级（提示或基础信息卡），不得绕过可见性设置。与 #132「个人主页板块级展示开关」配套成对（板块对陌生人可见是该场景的前提）。PR #134（+152/−1，3 个文件）纯前端实现（后端 / schema 零改动，无需生产库迁移）：ApplicationsPanel 申请管理列表「申请人」列头像+昵称可点击跳转 /profile/:applicantId（照抄 FriendsView openProfile 既有范式），hover / 键盘聚焦主色下划线反馈、title 提示、Enter 可触发，applicant.id 缺失时防御性不跳转；通过/拒绝审批逻辑未动。可见性由既有后端守卫决定：public → 陌生人 limited 资料、好友/同组完整，friends 非好友 403，private 403；前端 ProfileView 对 403 已有「主页不可见」兜底渲染。",
+      "details": [
+        "新增 frontend/test/applications-panel.test.ts 4 例：申请人昵称渲染与接口参数 / 点昵称跳 /profile/u2 / 点头像跳 /profile/u2 / id 缺失不跳转不报错；全仓前端 Vitest 152/152、typecheck、ESLint 通过；docs/14 按既有格式登记 #133 用例行",
+        "留痕：AI 代执行（deepseek-executor 实现，主会话逐行审核 + 独立重跑测试），卡负责人线①"
+      ],
+      "reviews": [],
+      "notes": [
+        {
+          "n": 133,
+          "author": "ahawzlc",
+          "date": "2026-12-17T05:47:29Z",
+          "quote": "已随 PR #134 合并 develop 上线（2026-12-17），部署 success。"
+        }
+      ]
+    }
+  ]
+}

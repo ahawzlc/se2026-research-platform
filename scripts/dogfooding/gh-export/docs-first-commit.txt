@@ -1,0 +1,30 @@
+ahawzlc|2026-10-14|docs/01-接口规范.md
+ahawzlc|2026-10-14|docs/02-数据字典.md
+ahawzlc|2026-10-14|docs/03-贡献度口径说明.md
+ahawzlc|2026-10-14|docs/04-GitHub协作指南.md
+ahawzlc|2026-10-15|docs/05-后端选型对比.md
+ahawzlc|2026-10-15|docs/06-环境终检报告.md
+ahawzlc|2026-10-29|docs/07-上线运维手册.md
+ahawzlc|2026-10-29|docs/08-后续推进计划.md
+ahawzlc|2026-10-29|docs/09-任务分派与依赖顺序.md
+Zhengyuan Zhang|2026-11-03|docs/10-D组开发与验收记录.md
+hyrs-14-s|2026-11-03|docs/11-B线开发留痕.md
+ahawzlc|2026-11-20|docs/12-新功能规划与四人分工.md
+Iclace|2026-12-10|docs/13-飞书对标分析.md
+ahawzlc|2026-11-21|docs/14-测试计划与报告.md
+ahawzlc|2026-11-21|docs/15-线①开发留痕.md
+hyrs-14-s|2026-11-23|docs/16-线③开发留痕.md
+Iclace|2026-11-25|docs/17-线④F-2评审修复记录.md
+Zhengyuan Zhang|2026-11-24|docs/18-线②开发留痕.md
+Iclace|2026-11-26|docs/19-线④F-3开发留痕.md
+Iclace|2026-11-30|docs/20-线④T-1b项目任务链集成测试.md
+ahawzlc|2026-11-30|docs/21-全量自测缺陷修复留痕.md
+Iclace|2026-12-03|docs/22-线④D-1甘特图修复记录.md
+Zhengyuan Zhang|2026-12-05|docs/23-线②第三阶段开发留痕.md
+Iclace|2026-12-06|docs/24-线④D-2参与度导出与周报.md
+Iclace|2026-12-07|docs/25-线④Issue87甘特图使用习惯跟进.md
+Iclace|2026-12-09|docs/25-线④U-2视觉统一与深链精修.md
+Iclace|2026-12-10|docs/25-线④V-2任务多人负责人开发留痕.md
+Iclace|2026-12-11|docs/25-线④V-3会议提前结束与权限.md
+Iclace|2026-12-14|docs/26-线④任务编辑状态修复.md
+ahawzlc|2026-10-14|docs/README.md
