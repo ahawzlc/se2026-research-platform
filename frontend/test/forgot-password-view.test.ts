@@ -152,7 +152,7 @@ describe('ForgotPasswordView 忘记密码（Issue #117）', () => {
     // 本地登录态由 Pinia store 写入 localStorage，刷新后仍有效
     expect(localStorage.getItem('se2026_token')).toBe('token-new')
     expect(successSpy).toHaveBeenCalledWith('密码重置成功')
-    expect(routerReplace).toHaveBeenCalledWith('/overview')
+    expect(routerReplace).toHaveBeenCalledWith('/home')
   })
 
   it('「返回上一步」回到第一步且保留已输入用户名', async () => {

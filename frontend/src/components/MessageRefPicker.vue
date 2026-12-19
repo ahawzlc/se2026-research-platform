@@ -12,8 +12,10 @@
  *   3. 选中后可取消（点「取消引用」）。
  */
 import { computed, ref, watch } from 'vue'
+import { Link2, Search } from '@lucide/vue'
 import { conversationsApi } from '@/api'
 import type { MessageRefSearchItem, MessageRefType } from '@/api/conversations'
+import EmptyState from '@/shell/EmptyState.vue'
 
 /** 选中的引用 */
 export type SelectedRef = {
@@ -118,9 +120,7 @@ watch(dialogVisible, (visible) => {
   <div class="ref-picker">
     <!-- 已选中的引用：显示在输入框上方 -->
     <div v-if="modelValue" class="ref-selected">
-      <el-tag size="small" type="info" effect="plain">
-        {{ TYPE_LABEL[modelValue.type] }}
-      </el-tag>
+      <span class="ref-selected-type">{{ TYPE_LABEL[modelValue.type] }}</span>
       <span class="ref-title">{{ modelValue.title }}</span>
       <span v-if="modelValue.projectName" class="ref-project">
         {{ modelValue.projectName }}
@@ -129,32 +129,40 @@ watch(dialogVisible, (visible) => {
     </div>
 
     <el-button size="small" :disabled="disabled" @click="open">
-      <span aria-hidden="true">🔗</span>
+      <Link2 :size="14" aria-hidden="true" />
       <span>引用</span>
     </el-button>
 
     <el-dialog v-model="dialogVisible" title="引用项目 / 成果 / 文献" width="520px">
-      <el-input v-model="keyword" placeholder="搜索名称" clearable />
-      <div v-loading="loading" class="ref-list">
-        <el-empty
-          v-if="!loading && candidates.length === 0"
-          description="没有找到可引用的内容"
-          :image-size="60"
-        />
-        <div v-for="group in groups" :key="group.type" class="ref-group">
-          <div class="ref-group-title">{{ group.label }}</div>
-          <div
-            v-for="item in group.items"
-            :key="`${group.type}-${item.id}`"
-            class="ref-option"
-            @click="select(item)"
-          >
-            <span class="ref-option-title">{{ item.title }}</span>
-            <span v-if="item.projectName" class="ref-option-project">
-              {{ item.projectName }}
-            </span>
-          </div>
+      <el-input v-model="keyword" placeholder="搜索名称" clearable>
+        <template #prefix><Search :size="14" aria-hidden="true" /></template>
+      </el-input>
+      <div class="ref-list">
+        <div v-if="loading" class="pg-skeleton" aria-label="正在检索">
+          <i v-for="n in 5" :key="n"></i>
         </div>
+        <EmptyState
+          v-else-if="candidates.length === 0"
+          :icon="Search"
+          tint="violet"
+          title="没有找到可引用的内容"
+        />
+        <template v-else>
+          <div v-for="group in groups" :key="group.type" class="ref-group">
+            <div class="ref-group-title">{{ group.label }}</div>
+            <div
+              v-for="item in group.items"
+              :key="`${group.type}-${item.id}`"
+              class="ref-option"
+              @click="select(item)"
+            >
+              <span class="ref-option-title">{{ item.title }}</span>
+              <span v-if="item.projectName" class="ref-option-project">
+                {{ item.projectName }}
+              </span>
+            </div>
+          </div>
+        </template>
       </div>
     </el-dialog>
   </div>
@@ -166,68 +174,73 @@ watch(dialogVisible, (visible) => {
   align-items: center;
   gap: 8px;
 }
-
+/* 已选中的引用：输入框上方的一块浅色区 */
 .ref-selected {
   display: flex;
   align-items: center;
   gap: 6px;
-  padding: 4px 8px;
-  border: 1px dashed #dcdfe6;
-  border-radius: 6px;
-  background: #fafafa;
-  font-size: 13px;
+  padding: 5px 10px;
+  border-radius: var(--gx-r-sm);
+  background: rgb(37 99 235 / 8%);
+  font-size: 12.5px;
 }
-
+.ref-selected-type {
+  flex: none;
+  padding: 1px 8px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--gx-cobalt-deep);
+  background: rgb(37 99 235 / 12%);
+}
 .ref-title {
-  color: #303133;
-  max-width: 220px;
   overflow: hidden;
+  max-width: 220px;
+  font-weight: 600;
+  color: var(--gx-ink);
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-
 .ref-project {
-  color: #909399;
+  flex: none;
   font-size: 12px;
+  color: var(--gx-ink-3);
 }
 
 .ref-list {
-  margin-top: 12px;
   max-height: 360px;
+  margin-top: 12px;
   overflow-y: auto;
 }
-
 .ref-group-title {
-  padding: 6px 10px 2px;
+  padding: 8px 10px 2px;
   font-size: 12px;
-  color: #909399;
+  font-weight: 600;
+  color: var(--gx-ink-3);
 }
-
 .ref-option {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 12px;
   padding: 8px 10px;
-  border-radius: 6px;
+  border-radius: 10px;
   cursor: pointer;
+  transition: background-color 160ms ease;
 }
-
 .ref-option:hover {
-  background: #f5f7fa;
+  background: rgb(255 255 255 / 60%);
 }
-
 .ref-option-title {
-  font-size: 14px;
-  color: #303133;
   overflow: hidden;
+  font-size: 13.5px;
+  color: var(--gx-ink);
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-
 .ref-option-project {
   flex: none;
   font-size: 12px;
-  color: #909399;
+  color: var(--gx-ink-3);
 }
 </style>

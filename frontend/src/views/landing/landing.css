@@ -1,0 +1,301 @@
+/*
+ * 对外首页（/welcome）的翻页外壳：整屏吸附滚动、滚动视差、浮动导航与进度轨。
+ * 各屏内部布局写在各 slide 组件的 scoped 样式里；这里只放跨屏共用的骨架。
+ */
+
+.ld {
+  /* 指针视差：-1 到 1，由 LandingView 的 onPointer 写在根上，各屏继承（屏内不要再声明） */
+  --mx: 0;
+  --my: 0;
+  height: 100dvh;
+  overflow: hidden;
+}
+.ld-scroll {
+  position: relative;
+  height: 100%;
+  overflow-y: auto;
+  overflow-x: hidden;
+  scroll-snap-type: y mandatory;
+  overscroll-behavior: contain;
+  scrollbar-width: none;
+}
+.ld-scroll::-webkit-scrollbar {
+  display: none;
+}
+
+.ld-slide {
+  --py: 0; /* 本屏相对视口的位置：未到位为正、已划过为负 */
+  --po: 1; /* 由 --py 推出的整体不透明度 */
+  position: relative;
+  height: 100dvh;
+  overflow: hidden;
+  scroll-snap-align: start;
+  scroll-snap-stop: always;
+  display: grid;
+  place-items: center;
+}
+.ld-stage {
+  position: relative;
+  width: min(1240px, calc(100% - 128px));
+  height: min(100% - 96px, 760px);
+}
+
+/* 花体英文：在玻璃面板后面穿过，被磨砂的是它 */
+.ld-word {
+  position: absolute;
+  z-index: 0;
+  font-family: var(--gx-font-script);
+  font-weight: 400;
+  font-size: clamp(150px, 23vw, 330px);
+  line-height: 0.7;
+  white-space: nowrap;
+  color: var(--gx-indigo);
+  pointer-events: none;
+  user-select: none;
+  transform: translate3d(0, calc(var(--py) * -120px), 0);
+  opacity: var(--po);
+}
+
+/* 景深层：离观察者越近（--d 越大），随指针与滚动摆动越明显 */
+.ld-layer {
+  position: absolute;
+  z-index: var(--z, 1);
+  opacity: var(--po);
+  transform: translate3d(
+    calc(var(--mx) * var(--d, 60) * 0.18px),
+    calc(var(--my) * var(--d, 60) * 0.14px + var(--py) * var(--d, 60) * 1px),
+    0
+  );
+}
+
+.ld-cap {
+  position: absolute;
+  z-index: 6;
+  max-width: 340px;
+}
+.ld-cap h2 {
+  margin: 0 0 8px;
+  font-size: 24px;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+  line-height: 1.3;
+  color: var(--gx-ink);
+}
+.ld-cap p {
+  margin: 0;
+  font-size: 15px;
+  line-height: 1.7;
+  color: var(--gx-ink-3);
+  text-wrap: pretty;
+}
+
+/* 悬浮导航：首屏与末屏各自带操作按钮，导航只在中段出现 */
+.ld-nav {
+  position: fixed;
+  z-index: 50;
+  top: 22px;
+  left: 50%;
+  display: flex;
+  align-items: center;
+  gap: 28px;
+  height: 60px;
+  padding: 0 10px 0 18px;
+  border-radius: 999px;
+  opacity: 0;
+  transform: translate(-50%, -150%);
+  transition:
+    transform 640ms var(--gx-ease),
+    opacity 360ms ease;
+}
+.ld-nav.is-on {
+  opacity: 1;
+  transform: translate(-50%, 0);
+}
+.ld-nav-links {
+  display: flex;
+  gap: 8px;
+}
+
+/* 右缘进度轨 */
+.ld-rail {
+  position: fixed;
+  z-index: 50;
+  right: 18px;
+  top: 50%;
+  translate: 0 -50%;
+  display: grid;
+  gap: 12px;
+  padding: 14px 8px;
+  border-radius: 999px;
+  background: rgb(255 255 255 / 42%);
+  -webkit-backdrop-filter: blur(14px) saturate(160%);
+  backdrop-filter: blur(14px) saturate(160%);
+  box-shadow:
+    0 1px 0 rgb(255 255 255 / 90%) inset,
+    0 0 0 1px rgb(255 255 255 / 60%);
+}
+.ld-rail button {
+  position: relative;
+  display: block;
+  width: 10px;
+  height: 10px;
+  padding: 0;
+  border: 0;
+  border-radius: 999px;
+  background: rgb(93 106 150 / 32%);
+  cursor: pointer;
+  transition:
+    height 380ms var(--gx-ease),
+    background-color 200ms ease;
+}
+.ld-rail button:hover {
+  background: rgb(93 106 150 / 60%);
+}
+.ld-rail button.is-on {
+  height: 32px;
+  background: var(--gx-indigo);
+}
+.ld-rail button span {
+  position: absolute;
+  right: 24px;
+  top: 50%;
+  translate: 0 -50%;
+  padding: 4px 11px;
+  border-radius: 999px;
+  background: rgb(255 255 255 / 86%);
+  box-shadow: 0 6px 16px -10px rgb(30 41 92 / 40%);
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+  color: var(--gx-ink-2);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 180ms ease;
+}
+.ld-rail:hover button span,
+.ld-rail button:focus-visible span {
+  opacity: 1;
+}
+
+.ld-demo {
+  position: fixed;
+  z-index: 40;
+  left: 30px;
+  bottom: 24px;
+  font-size: 12px;
+  color: var(--gx-ink-3);
+  transition: opacity 300ms ease;
+}
+
+/* 向下滑动提示 */
+.ld-cue {
+  position: absolute;
+  z-index: 6;
+  left: 50%;
+  bottom: 26px;
+  translate: -50% 0;
+  display: grid;
+  justify-items: center;
+  gap: 8px;
+  font-size: 12.5px;
+  color: var(--gx-ink-3);
+  animation: gx-float 3.4s var(--gx-ease-io) infinite;
+}
+.ld-cue i {
+  width: 22px;
+  height: 34px;
+  border-radius: 12px;
+  box-shadow:
+    inset 0 0 0 1.5px rgb(95 106 142 / 55%),
+    inset 0 1px 0 rgb(255 255 255 / 80%);
+}
+.ld-cue i::after {
+  content: '';
+  display: block;
+  width: 3px;
+  height: 7px;
+  margin: 6px auto 0;
+  border-radius: 3px;
+  background: rgb(95 106 142 / 80%);
+  animation: ld-wheel 1.8s ease-in-out infinite;
+}
+@keyframes ld-wheel {
+  0%,
+  100% {
+    transform: translateY(0);
+    opacity: 1;
+  }
+  70% {
+    transform: translateY(9px);
+    opacity: 0;
+  }
+}
+
+@media (max-width: 900px), (max-height: 600px) {
+  .ld-scroll {
+    scroll-snap-type: y proximity;
+  }
+  .ld-slide {
+    height: auto;
+    min-height: 100dvh;
+    padding: 100px 0 44px;
+  }
+  .ld-stage {
+    display: flex;
+    flex-direction: column;
+    gap: 18px;
+    width: min(calc(100% - 40px), 880px);
+    max-width: calc(100% - 40px);
+    min-width: 0;
+    margin-inline: auto;
+    height: auto;
+  }
+  .ld-slide > .ld-cue {
+    display: none;
+  }
+  .ld-word {
+    position: absolute;
+    font-size: 44vw;
+    opacity: 0.5;
+    transform: none;
+  }
+  /* 各屏在桌面端给面板写死的宽度与位置，在窄屏一律回到文档流 */
+  .ld-cap,
+  .ld-layer {
+    position: static;
+    max-width: 100% !important;
+    width: 100% !important;
+    min-width: 0;
+    transform: none;
+    translate: none;
+    opacity: 1;
+  }
+  .ld-cap {
+    order: -1;
+  }
+  /* 网格子项默认不小于内容宽度，长标题会把行撑出屏幕 */
+  .ld-stage li,
+  .ld-stage .mline {
+    min-width: 0;
+  }
+  .ld-rail {
+    display: none;
+  }
+  .ld-demo {
+    display: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ld-layer,
+  .ld-word {
+    transform: none;
+    opacity: 1;
+  }
+  .ld-cue {
+    animation: none;
+  }
+  .ld-cue i::after {
+    animation: none;
+  }
+}

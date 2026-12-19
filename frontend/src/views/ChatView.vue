@@ -2,24 +2,29 @@
 /**
  * 私信独立 IM 页（Issue #68 C-1 /chat）。
  *
- * 布局照搬常见 IM：左栏会话列表（最近聊天 / 好友 / 同组成员 三个分组 + 搜索），
- * 右栏纯聊天窗口（消息气泡流 + 附件）。
+ * 布局照搬常见 IM：左栏联系人列表（最近聊天 / 好友 / 同组成员 三个分组 + 搜索），
+ * 右栏纯聊天窗口（消息行流 + 附件）。
  *
  * 与 /messages（协作消息总览）的分工：
  *   - /chat   → 只放**私信**（private），点人即聊；
- *   - /messages → 只放**协作讨论区**（group / meeting / comment），按类型 Tab 切换。
+ *   - /messages → 只放**协作讨论区**（group / meeting / comment），按类型页签切换。
  */
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
+import { MessageCircle, MessagesSquare, Paperclip, Search } from '@lucide/vue'
 import { authApi, conversationsApi, fileApi, friendsApi } from '@/api'
 import type { ChatCandidateItem, ConversationItem, MessageItem } from '@/api/conversations'
 import { useUserStore } from '@/store/user'
 import { formatFileSize } from '@/utils/display'
 import { useRealtime } from '@/composables/useRealtime'
 import { RT_EVENT, joinConversationRoom, leaveConversationRoom } from '@/utils/realtime'
+import AvatarFace from '@/components/glass/AvatarFace.vue'
+import UserLink from '@/components/glass/UserLink.vue'
 import MessageRefCard from '@/components/MessageRefCard.vue'
 import MessageRefPicker from '@/components/MessageRefPicker.vue'
 import type { SelectedRef } from '@/components/MessageRefPicker.vue'
+import EmptyState from '@/shell/EmptyState.vue'
+import PageHead from '@/shell/PageHead.vue'
 
 /** 未读轮询间隔：仅在 WS 未连接时降级启用 */
 const POLL_INTERVAL_MS = 30_000
@@ -31,12 +36,15 @@ const myUserId = computed(() => userStore.userInfo?.id ?? '')
 
 /** 左栏分组 */
 type TabKey = 'recent' | 'friends' | 'members'
-const TAB_META: Record<TabKey, { label: string; hint: string }> = {
-  recent: { label: '最近聊天', hint: '有过私信往来的人' },
-  friends: { label: '好友', hint: '已加为好友的联系人' },
-  members: { label: '同组成员', hint: '所在课题组的成员' }
-}
+const CHAT_TABS: Array<{ key: TabKey; label: string; hint: string }> = [
+  { key: 'recent', label: '最近聊天', hint: '有过私信往来的人' },
+  { key: 'friends', label: '好友', hint: '已加为好友的联系人' },
+  { key: 'members', label: '同组成员', hint: '所在课题组的成员' }
+]
 const activeTab = ref<TabKey>('recent')
+const activeTabMeta = computed(
+  () => CHAT_TABS.find((tab) => tab.key === activeTab.value) ?? CHAT_TABS[0]
+)
 const keyword = ref('')
 
 // ---------------------------------------------------------------- 会话与候选
@@ -102,7 +110,7 @@ interface ChatListItem {
 }
 
 /**
- * 左栏三组数据（按当前 Tab 与搜索词过滤）。
+ * 左栏三组数据（按当前分组与搜索词过滤）。
  *
  * 「最近聊天」= 有私信会话的人；「好友」= 好友列表；
  * 「同组成员」= 按课题组分组列出。
@@ -156,7 +164,7 @@ const tabItems = computed<ChatListItem[]>(() => {
     }))
 })
 
-/** 同组成员按课题组分组（el-option-group / 手写分组用） */
+/** 同组成员按课题组分组（手写分组用） */
 const memberGroups = computed(() => {
   const map = new Map<string, { teamId: string; teamName: string; items: ChatCandidateItem[] }>()
   for (const c of tabItems.value) {
@@ -382,464 +390,597 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <div class="chat-page">
-    <!-- 左栏：联系人 / 会话 -->
-    <el-card shadow="never" class="conv-card" :body-style="{ padding: 0 }">
-      <template #header>
-        <div class="conv-header">
-          <el-input v-model="keyword" size="small" placeholder="搜索联系人" clearable />
+  <div class="pg pg--fill">
+    <PageHead title="私信" />
+
+    <div class="msg-layout">
+      <!-- 左栏：联系人 / 会话 -->
+      <section class="panel gx-panel msg-side" aria-label="联系人列表">
+        <div class="side-tools">
+          <el-input v-model="keyword" size="small" placeholder="搜索联系人" clearable>
+            <template #prefix><Search :size="14" aria-hidden="true" /></template>
+          </el-input>
+          <div class="type-tabs" role="tablist" aria-label="联系人分组">
+            <button
+              v-for="tab in CHAT_TABS"
+              :key="tab.key"
+              type="button"
+              class="type-chip"
+              :class="{ 'is-on': activeTab === tab.key }"
+              @click="activeTab = tab.key"
+            >
+              {{ tab.label }}
+            </button>
+          </div>
         </div>
-      </template>
 
-      <el-tabs v-model="activeTab" size="small" class="conv-tabs">
-        <el-tab-pane v-for="(meta, key) in TAB_META" :key="key" :label="meta.label" :name="key" />
-      </el-tabs>
-
-      <div v-loading="listLoading" class="conv-list">
-        <el-empty
-          v-if="tabItems.length === 0 && !listLoading"
-          :description="`${TAB_META[activeTab].hint}，暂无记录`"
-          :image-size="60"
-        />
-
-        <!-- 最近聊天：会话列表 -->
-        <template v-if="activeTab === 'recent'">
-          <div
-            v-for="item in tabItems"
-            :key="item.conversationId"
-            class="conv-item"
-            :class="{ 'is-active': item.conversationId === activeId }"
-            @click="openConversation(conversations.find((c) => c.id === item.conversationId)!)"
-          >
-            <el-avatar :size="36" :src="item.avatar || undefined" class="conv-avatar">
-              {{ (item.nickname || '?').slice(0, 1) }}
-            </el-avatar>
-            <div class="conv-main">
-              <div class="conv-line">
-                <span class="conv-name">{{ item.nickname || '未知联系人' }}</span>
-                <el-tag v-if="item.teamName" size="small" type="info" effect="plain">
-                  {{ item.teamName }}
-                </el-tag>
-                <el-badge
-                  v-if="(item.unreadCount ?? 0) > 0"
-                  :value="(item.unreadCount ?? 0) > 99 ? '99+' : item.unreadCount"
-                  class="conv-badge"
-                />
-              </div>
-              <div class="conv-preview">
-                <span class="preview-text">{{ item.lastMessage || '还没有消息' }}</span>
-                <span class="preview-time">{{ item.lastMessageAt }}</span>
-              </div>
-            </div>
-          </div>
-        </template>
-
-        <!-- 好友：直接点人开聊 -->
-        <template v-else-if="activeTab === 'friends'">
-          <div
-            v-for="item in tabItems"
-            :key="item.userId"
-            class="conv-item"
-            @click="openWithUser(item.userId)"
-          >
-            <el-avatar :size="36" :src="item.avatar || undefined" class="conv-avatar">
-              {{ (item.nickname || '?').slice(0, 1) }}
-            </el-avatar>
-            <div class="conv-main">
-              <div class="conv-line">
-                <span class="conv-name">{{ item.nickname || '未设置昵称' }}</span>
-                <span class="conv-uid">{{ item.publicUid }}</span>
-              </div>
-            </div>
-          </div>
-        </template>
-
-        <!-- 同组成员：按课题组分组 -->
-        <template v-else>
-          <div v-for="group in memberGroups" :key="group.teamId" class="member-group">
-            <div class="member-group-title">
-              <el-tag size="small" type="info" effect="plain">{{ group.teamName }}</el-tag>
-            </div>
+        <div
+          v-if="listLoading && conversations.length === 0"
+          class="pg-skeleton side-skeleton"
+          aria-label="正在加载联系人"
+        >
+          <i v-for="n in 5" :key="n"></i>
+        </div>
+        <div v-else-if="tabItems.length === 0" class="side-empty">
+          <EmptyState
+            :icon="MessagesSquare"
+            tint="violet"
+            :title="`${activeTabMeta.hint}，暂无记录`"
+          />
+        </div>
+        <div v-else class="conv-list">
+          <!-- 最近聊天：会话列表 -->
+          <template v-if="activeTab === 'recent'">
             <div
-              v-for="item in group.items"
-              :key="`${group.teamId}-${item.userId}`"
+              v-for="item in tabItems"
+              :key="item.conversationId"
+              class="conv-item"
+              :class="{ 'is-active': item.conversationId === activeId }"
+              @click="openConversation(conversations.find((c) => c.id === item.conversationId)!)"
+            >
+              <AvatarFace :name="item.nickname || '?'" :avatar="item.avatar" :size="34" />
+              <div class="conv-main">
+                <div class="conv-line">
+                  <span class="conv-name">{{ item.nickname || '未知联系人' }}</span>
+                  <span v-if="item.teamName" class="conv-team">{{ item.teamName }}</span>
+                  <el-badge
+                    v-if="(item.unreadCount ?? 0) > 0"
+                    :value="(item.unreadCount ?? 0) > 99 ? '99+' : item.unreadCount"
+                    class="conv-badge"
+                  />
+                </div>
+                <div class="conv-preview">
+                  <span class="preview-text">{{ item.lastMessage || '还没有消息' }}</span>
+                  <span class="preview-time">{{ item.lastMessageAt }}</span>
+                </div>
+              </div>
+            </div>
+          </template>
+
+          <!-- 好友：直接点人开聊 -->
+          <template v-else-if="activeTab === 'friends'">
+            <div
+              v-for="item in tabItems"
+              :key="item.userId"
               class="conv-item"
               @click="openWithUser(item.userId)"
             >
-              <el-avatar :size="36" :src="item.avatar || undefined" class="conv-avatar">
-                {{ (item.nickname || '?').slice(0, 1) }}
-              </el-avatar>
+              <AvatarFace :name="item.nickname || '?'" :avatar="item.avatar" :size="34" />
               <div class="conv-main">
                 <div class="conv-line">
                   <span class="conv-name">{{ item.nickname || '未设置昵称' }}</span>
-                  <el-tag v-if="item.isFriend" size="small" type="success" effect="plain">
-                    好友
-                  </el-tag>
+                  <span v-if="item.publicUid" class="conv-uid">@{{ item.publicUid }}</span>
                 </div>
-                <div class="conv-uid">{{ item.publicUid }}</div>
               </div>
+            </div>
+          </template>
+
+          <!-- 同组成员：按课题组分组 -->
+          <template v-else>
+            <div v-for="group in memberGroups" :key="group.teamId" class="member-group">
+              <div class="member-group-title">{{ group.teamName }}</div>
+              <div
+                v-for="item in group.items"
+                :key="`${group.teamId}-${item.userId}`"
+                class="conv-item"
+                @click="openWithUser(item.userId)"
+              >
+                <AvatarFace :name="item.nickname || '?'" :avatar="item.avatar" :size="34" />
+                <div class="conv-main">
+                  <div class="conv-line">
+                    <span class="conv-name">{{ item.nickname || '未设置昵称' }}</span>
+                    <span v-if="item.isFriend" class="gx-chip gx-chip--teal">好友</span>
+                  </div>
+                  <div class="conv-uid">@{{ item.publicUid }}</div>
+                </div>
+              </div>
+            </div>
+          </template>
+        </div>
+      </section>
+
+      <!-- 右栏：聊天窗口 -->
+      <section class="panel gx-panel msg-main">
+        <template v-if="activeConversation">
+          <header class="msg-head">
+            <h2 class="msg-title">{{ activeConversation.title || '聊天' }}</h2>
+            <span v-if="activeConversation.teamName" class="msg-team">
+              {{ activeConversation.teamName }}
+            </span>
+            <span
+              class="rt"
+              :class="{ 'is-on': connected === 'connected' }"
+              :title="connected === 'connected' ? '实时连接' : '轮询降级'"
+            >
+              <i aria-hidden="true"></i>
+              {{ connected === 'connected' ? '实时' : '轮询' }}
+            </span>
+          </header>
+
+          <div ref="scrollRef" class="msg-scroll">
+            <div v-if="messagesLoading" class="pg-skeleton msg-skeleton" aria-label="正在加载消息">
+              <i v-for="n in 4" :key="n"></i>
+            </div>
+            <EmptyState
+              v-else-if="messages.length === 0"
+              :icon="MessageCircle"
+              tint="violet"
+              title="还没有消息，发第一条吧"
+            />
+            <TransitionGroup v-else name="list" tag="div" class="msg-flow">
+              <div
+                v-for="msg in messages"
+                :key="msg.id"
+                class="msg-row"
+                :class="{ 'is-mine': msg.senderId === myUserId }"
+              >
+                <UserLink
+                  :id="msg.senderId"
+                  :name="msg.senderName || '?'"
+                  :size="28"
+                  class="msg-avatar"
+                />
+                <div class="msg-body">
+                  <div class="msg-meta">
+                    <UserLink :id="msg.senderId" :name="msg.senderName">
+                      <b>{{ msg.senderName }}</b>
+                    </UserLink>
+                    <span class="msg-time">{{ msg.createdAt }}</span>
+                  </div>
+                  <div class="msg-zone">
+                    <div class="msg-content">{{ msg.content }}</div>
+                    <a
+                      v-if="msg.msgType === 'file' && msg.file"
+                      class="msg-file"
+                      :href="msg.file.url"
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      :download="msg.file.originalName"
+                    >
+                      <Paperclip :size="14" aria-hidden="true" />
+                      <span class="msg-file-name">{{ msg.file.originalName }}</span>
+                      <span class="msg-file-size">{{ formatFileSize(msg.file.size) }}</span>
+                    </a>
+                    <!-- 引用卡片（Issue #70 C-2） -->
+                    <MessageRefCard :message="msg" />
+                  </div>
+                </div>
+              </div>
+            </TransitionGroup>
+          </div>
+
+          <div class="msg-input">
+            <div v-if="pendingFile" class="msg-pending-file">
+              <Paperclip :size="14" aria-hidden="true" />
+              <span class="msg-file-name">{{ pendingFile.name }}</span>
+              <span class="msg-file-size">{{ formatFileSize(pendingFile.size) }}</span>
+              <el-button link type="danger" @click="handleFileRemove">移除</el-button>
+            </div>
+            <el-input
+              v-model="draft"
+              type="textarea"
+              :rows="2"
+              maxlength="2000"
+              placeholder="输入消息，Enter 发送，Shift+Enter 换行"
+              @keydown.enter.exact.prevent="handleSend"
+            />
+            <div class="msg-tools">
+              <el-upload
+                ref="uploadRef"
+                class="msg-upload"
+                :auto-upload="false"
+                :show-file-list="false"
+                :on-change="handleFileChange"
+              >
+                <el-button :disabled="!activeId">
+                  <Paperclip :size="14" aria-hidden="true" />
+                  <span class="msg-upload-text">附件</span>
+                </el-button>
+              </el-upload>
+              <!-- 引用选择器（Issue #70 C-2） -->
+              <MessageRefPicker v-model="pendingRef" :disabled="!activeId" />
+              <span class="tools-spacer"></span>
+              <el-button
+                type="primary"
+                :loading="sending"
+                :disabled="!draft.trim() || !activeId"
+                @click="handleSend"
+              >
+                发送
+              </el-button>
             </div>
           </div>
         </template>
-      </div>
-    </el-card>
-
-    <!-- 右栏：聊天窗口 -->
-    <el-card
-      shadow="never"
-      class="chat-card"
-      :body-style="{ padding: 0, display: 'flex', flexDirection: 'column', height: '100%' }"
-    >
-      <template #header>
-        <div class="chat-header">
-          <template v-if="activeConversation">
-            <span class="chat-name">{{ activeConversation.title || '聊天' }}</span>
-            <el-tag v-if="activeConversation.teamName" size="small" type="info" effect="plain">
-              {{ activeConversation.teamName }}
-            </el-tag>
-          </template>
-          <span v-else class="chat-name muted">选择左侧联系人开始聊天</span>
-          <span class="chat-hint">
-            <span v-if="connected === 'connected'" class="rt-online">● 实时</span>
-            <span v-else class="rt-offline">○ 轮询</span>
-          </span>
-        </div>
-      </template>
-
-      <div v-if="activeConversation" class="chat-body">
-        <div ref="scrollRef" v-loading="messagesLoading" class="msg-scroll">
-          <el-empty
-            v-if="messages.length === 0 && !messagesLoading"
-            description="还没有消息，发第一条吧"
-            :image-size="60"
-          />
-          <div
-            v-for="msg in messages"
-            :key="msg.id"
-            class="msg-row"
-            :class="{ 'is-mine': msg.senderId === myUserId }"
-          >
-            <div class="msg-bubble">
-              <div v-if="msg.senderId !== myUserId" class="msg-sender">{{ msg.senderName }}</div>
-              <div class="msg-content">{{ msg.content }}</div>
-              <a
-                v-if="msg.msgType === 'file' && msg.file"
-                class="msg-file"
-                :href="msg.file.url"
-                target="_blank"
-                rel="noopener noreferrer"
-                :download="msg.file.originalName"
-              >
-                <span class="msg-file-icon" aria-hidden="true">📎</span>
-                <span class="msg-file-name">{{ msg.file.originalName }}</span>
-                <span class="msg-file-size">{{ formatFileSize(msg.file.size) }}</span>
-              </a>
-              <!-- 引用卡片（Issue #70 C-2） -->
-              <MessageRefCard :message="msg" />
-              <div class="msg-time">{{ msg.createdAt }}</div>
-            </div>
-          </div>
-        </div>
-        <div class="msg-input">
-          <div v-if="pendingFile" class="msg-pending-file">
-            <span class="msg-file-icon" aria-hidden="true">📎</span>
-            <span class="msg-file-name">{{ pendingFile.name }}</span>
-            <span class="msg-file-size">{{ formatFileSize(pendingFile.size) }}</span>
-            <el-button link type="danger" @click="handleFileRemove">移除</el-button>
-          </div>
-          <el-input
-            v-model="draft"
-            type="textarea"
-            :rows="2"
-            maxlength="2000"
-            placeholder="输入消息，Enter 发送，Shift+Enter 换行"
-            @keydown.enter.exact.prevent="handleSend"
-          />
-          <el-upload
-            ref="uploadRef"
-            class="msg-upload"
-            :auto-upload="false"
-            :show-file-list="false"
-            :on-change="handleFileChange"
-          >
-            <el-button :disabled="!activeId">
-              <span aria-hidden="true">📎</span>
-              <span class="msg-upload-text">附件</span>
-            </el-button>
-          </el-upload>
-          <!-- 引用选择器（Issue #70 C-2） -->
-          <MessageRefPicker v-model="pendingRef" :disabled="!activeId" />
-          <el-button
-            type="primary"
-            :loading="sending"
-            :disabled="!draft.trim() || !activeId"
-            @click="handleSend"
-          >
-            发送
-          </el-button>
-        </div>
-      </div>
-      <div v-else class="chat-empty">
-        <el-empty description="从左侧选择好友或同组成员，点人即聊" />
-      </div>
-    </el-card>
+        <EmptyState
+          v-else
+          class="msg-none"
+          :icon="MessagesSquare"
+          tint="violet"
+          title="从左侧选择好友或同组成员，点人即聊"
+        />
+      </section>
+    </div>
   </div>
 </template>
 
 <style scoped>
-.chat-page {
+/* 两栏填满页头以下的空间，各自在内部滚动（外壳占视口，页面不再算高度） */
+.msg-layout {
   display: flex;
+  flex: 1;
   gap: 12px;
-  height: 100%;
   min-height: 0;
 }
-
-.conv-card {
-  width: 320px;
-  flex: none;
+.msg-side {
   display: flex;
+  flex: none;
   flex-direction: column;
+  width: 320px;
+  min-height: 0;
+  padding: 0;
+  overflow: hidden;
 }
-
-.conv-header {
+.msg-main {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
   padding: 0;
 }
 
-.conv-tabs {
+/* ---- 左栏：工具区（搜索 + 分组页签） ---- */
+.side-tools {
+  display: grid;
+  flex: none;
+  gap: 8px;
+  padding: 10px 12px;
+  border-bottom: 1px solid rgb(95 106 142 / 14%);
+}
+.type-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.type-chip {
+  height: 28px;
   padding: 0 12px;
+  border: 0;
+  border-radius: 999px;
+  font: inherit;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--gx-ink-2);
+  background: rgb(255 255 255 / 46%);
+  box-shadow: inset 0 0 0 1px rgb(255 255 255 / 70%);
+  cursor: pointer;
+  transition:
+    background-color 160ms ease,
+    box-shadow 160ms ease,
+    color 160ms ease;
+}
+.type-chip:hover {
+  background: rgb(255 255 255 / 66%);
+}
+.type-chip.is-on {
+  background: rgb(37 99 235 / 12%);
+  box-shadow: inset 0 0 0 1.5px var(--gx-cobalt);
+  color: var(--gx-ink);
 }
 
+/* ---- 左栏：联系人列表 ---- */
+.side-skeleton {
+  padding: 12px 14px;
+}
+.side-skeleton i {
+  height: 44px;
+  border-radius: 10px;
+}
+.side-empty {
+  padding: 12px;
+}
 .conv-list {
   flex: 1;
+  min-height: 0;
   overflow-y: auto;
   padding: 4px 0;
 }
-
 .conv-item {
   display: flex;
   gap: 10px;
-  padding: 10px 12px;
+  padding: 9px 12px;
+  border-bottom: 1px solid rgb(95 106 142 / 10%);
   cursor: pointer;
-  border-bottom: 1px solid #f0f2f5;
+  transition: background-color 160ms ease;
 }
-
 .conv-item:hover {
-  background: #f5f7fa;
+  background: rgb(255 255 255 / 50%);
 }
-
 .conv-item.is-active {
-  background: #ecf5ff;
+  background: rgb(37 99 235 / 8%);
+  box-shadow: inset 2px 0 0 var(--gx-cobalt);
 }
-
-.conv-avatar {
-  flex: none;
-}
-
 .conv-main {
   flex: 1;
   min-width: 0;
 }
-
 .conv-line {
   display: flex;
   align-items: center;
   gap: 6px;
+  min-width: 0;
 }
-
 .conv-name {
-  font-size: 14px;
-  color: #303133;
+  flex: 1;
+  min-width: 0;
   overflow: hidden;
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--gx-ink);
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-
-.conv-uid {
-  font-size: 12px;
-  color: #909399;
-}
-
-.conv-preview {
-  display: flex;
-  justify-content: space-between;
-  gap: 8px;
-  margin-top: 2px;
-  font-size: 12px;
-  color: #909399;
-}
-
-.preview-text {
+.conv-team {
+  flex: none;
+  max-width: 88px;
   overflow: hidden;
+  font-size: 12px;
+  color: var(--gx-ink-3);
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-
-.preview-time {
+.conv-badge {
   flex: none;
 }
-
+.conv-uid {
+  overflow: hidden;
+  margin-top: 2px;
+  font-size: 12px;
+  color: var(--gx-ink-3);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.conv-preview {
+  display: flex;
+  gap: 8px;
+  justify-content: space-between;
+  margin-top: 3px;
+  font-size: 12px;
+  color: var(--gx-ink-3);
+}
+.preview-text {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.preview-time {
+  flex: none;
+  color: var(--gx-ink-4);
+}
 .member-group-title {
-  padding: 6px 12px 2px;
+  padding: 8px 12px 2px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--gx-ink-3);
 }
 
-.chat-card {
+/* ---- 右栏：头部 ---- */
+.msg-head {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  padding: 12px 16px;
+  border-bottom: 1px solid rgb(95 106 142 / 14%);
+}
+.msg-title {
+  overflow: hidden;
+  margin: 0;
+  font-size: 15px;
+  font-weight: 700;
+  color: var(--gx-ink);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.msg-team {
+  flex: none;
+  overflow: hidden;
+  font-size: 12px;
+  color: var(--gx-ink-3);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+/* 实时 / 轮询：一粒状态点 + 一个词，不写解释 */
+.rt {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 5px;
+  margin-left: auto;
+  font-size: 12px;
+  color: var(--gx-ink-3);
+}
+.rt i {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--gx-amber);
+}
+.rt.is-on i {
+  background: var(--gx-teal);
+}
+
+/* ---- 右栏：消息流 ---- */
+.msg-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 14px 16px;
+}
+.msg-skeleton i {
+  height: 44px;
+  border-radius: 10px;
+}
+.msg-none {
+  flex: 1;
+  justify-items: center;
+  align-content: center;
+}
+.msg-flow {
+  display: grid;
+  gap: 14px;
+}
+.msg-row {
+  display: flex;
+  gap: 10px;
+  min-width: 0;
+}
+.msg-avatar {
+  flex: none;
+  margin-top: 2px;
+}
+.msg-body {
   flex: 1;
   min-width: 0;
 }
-
-.chat-header {
+.msg-meta {
   display: flex;
-  align-items: center;
+  align-items: baseline;
   gap: 8px;
 }
-
-.chat-name {
-  font-size: 15px;
-  color: #303133;
+.msg-meta b {
+  overflow: hidden;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--gx-ink-2);
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
-
-.chat-name.muted {
-  color: #909399;
-}
-
-.chat-hint {
-  margin-left: auto;
+.msg-time {
+  flex: none;
   font-size: 12px;
+  color: var(--gx-ink-4);
 }
-
-.rt-online {
-  color: #67c23a;
-}
-
-.rt-offline {
-  color: #e6a23c;
-}
-
-.chat-body {
-  flex: 1;
-  display: flex;
-  flex-direction: column;
-  min-height: 0;
-}
-
-.msg-scroll {
-  flex: 1;
-  overflow-y: auto;
-  padding: 12px;
-}
-
-.msg-row {
-  display: flex;
-  margin-bottom: 12px;
-}
-
-.msg-row.is-mine {
-  justify-content: flex-end;
-}
-
-.msg-bubble {
-  max-width: 70%;
+/* 自己发的消息用项目色浅浅铺一层；别人的就写在玻璃上 */
+.is-mine .msg-zone {
   padding: 8px 12px;
-  border-radius: 8px;
-  background: #f4f4f5;
+  border-radius: var(--gx-r-sm);
+  background: rgb(37 99 235 / 8%);
 }
-
-.msg-row.is-mine .msg-bubble {
-  background: #ecf5ff;
-}
-
-.msg-sender {
-  font-size: 12px;
-  color: #909399;
-  margin-bottom: 4px;
-}
-
 .msg-content {
-  font-size: 14px;
-  color: #303133;
+  font-size: 13.5px;
+  line-height: 1.6;
+  color: var(--gx-ink);
   white-space: pre-wrap;
   word-break: break-word;
 }
-
-.msg-time {
-  margin-top: 4px;
-  font-size: 11px;
-  color: #c0c4cc;
-  text-align: right;
-}
-
+/* 附件：一块带发丝边的浅色区，不是气泡里再套卡 */
 .msg-file {
-  display: flex;
+  display: inline-flex;
   align-items: center;
   gap: 6px;
+  max-width: 100%;
   margin-top: 6px;
-  padding: 6px 8px;
-  border: 1px solid #dcdfe6;
-  border-radius: 6px;
-  background: #fff;
+  padding: 6px 10px;
+  border-radius: var(--gx-r-sm);
+  background: rgb(255 255 255 / 55%);
+  box-shadow: inset 0 0 0 1px rgb(95 106 142 / 16%);
+  font-size: 12.5px;
+  color: var(--gx-indigo);
   text-decoration: none;
+  transition: box-shadow 160ms ease;
 }
-
+.msg-file:hover {
+  box-shadow: inset 0 0 0 1.5px rgb(79 70 229 / 45%);
+}
+.msg-file :deep(svg) {
+  flex: none;
+}
 .msg-file-name {
-  font-size: 13px;
-  color: #303133;
+  overflow: hidden;
+  max-width: 220px;
+  font-weight: 600;
+  color: var(--gx-ink);
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
-
 .msg-file-size {
-  font-size: 11px;
-  color: #909399;
+  flex: none;
+  font-size: 12px;
+  color: var(--gx-ink-3);
 }
 
+/* ---- 右栏：输入区 ---- */
 .msg-input {
-  border-top: 1px solid #ebeef5;
-  padding: 8px 10px;
   display: grid;
-  grid-template-columns: minmax(0, 1fr) auto auto auto;
-  align-items: end;
+  flex: none;
   gap: 8px;
+  padding: 10px 14px 12px;
+  border-top: 1px solid rgb(95 106 142 / 14%);
 }
-
-.msg-upload {
-  min-width: max-content;
-}
-
-.msg-input > :deep(.el-textarea) {
-  min-width: 0;
-}
-
-.msg-input > :deep(.el-textarea .el-textarea__inner) {
-  min-height: 40px !important;
-  max-height: 96px;
-  resize: vertical;
-}
-
-.msg-input > .msg-pending-file {
-  grid-column: 1 / -1;
-}
-
-@media (max-width: 640px) {
-  .msg-input {
-    grid-template-columns: minmax(0, 1fr) auto auto;
-  }
-
-  .msg-input > :deep(.el-textarea) {
-    grid-column: 1 / -1;
-  }
-}
-
 .msg-pending-file {
   display: flex;
   align-items: center;
-  gap: 6px;
-  padding: 6px 8px;
-  border: 1px dashed #dcdfe6;
-  border-radius: 6px;
+  gap: 8px;
+  padding: 6px 10px;
+  border-radius: var(--gx-r-sm);
+  background: rgb(255 255 255 / 55%);
+  box-shadow: inset 0 0 0 1px rgb(95 106 142 / 16%);
+  font-size: 12.5px;
 }
-
-.chat-empty {
-  flex: 1;
+.msg-tools {
   display: flex;
   align-items: center;
-  justify-content: center;
+  gap: 8px;
+}
+.msg-upload {
+  flex: none;
+}
+.msg-upload :deep(.el-button) {
+  margin-right: 0;
+}
+.msg-upload :deep(.el-button + .el-button) {
+  margin-left: 0;
+}
+.tools-spacer {
+  flex: 1;
+}
+.msg-input :deep(.el-textarea__inner) {
+  min-height: 44px;
+  resize: vertical;
+}
+
+@media (max-width: 900px) {
+  .msg-layout {
+    flex-direction: column;
+  }
+  .msg-side {
+    width: auto;
+    flex: none;
+    max-height: 40vh;
+  }
 }
 </style>

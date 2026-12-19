@@ -3,8 +3,12 @@ import { reactive, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import type { FormInstance, FormRules } from 'element-plus'
+import { ArrowLeft, LoaderCircle } from '@lucide/vue'
 import { authApi } from '@/api'
 import { useUserStore } from '@/store/user'
+import GlassBackdrop from '@/components/glass/GlassBackdrop.vue'
+import BrandMark from '@/components/glass/BrandMark.vue'
+import '@/styles/glass.css'
 
 /**
  * 忘记密码（Issue #117）：两步表单。
@@ -101,8 +105,8 @@ async function handleReset(): Promise<void> {
     userStore.setToken(result.token)
     userStore.setUserInfo(result.user)
     ElMessage.success('密码重置成功')
-    // 忘记密码是公开入口，通常不带 redirect；按卡面约定统一回概览页
-    await router.replace('/overview')
+    // 忘记密码是公开入口，通常不带 redirect；与登录 / 注册后的默认页一致，回个人工作台
+    await router.replace('/home')
   } catch {
     // 错误提示由 Axios 响应拦截器统一处理，此处无需重复提示
   } finally {
@@ -121,148 +125,255 @@ function backToUsername(): void {
 </script>
 
 <template>
-  <div class="login-page">
-    <div class="login-panel">
-      <h1 class="login-title">校园科研项目协作与成果管理平台</h1>
-      <p class="login-subtitle">
-        {{
-          step === 1
-            ? '输入用户名，我们将向绑定邮箱发送验证码'
-            : '请输入邮箱收到的验证码并设置新密码（10 分钟内有效）'
-        }}
-      </p>
+  <div class="gx auth">
+    <GlassBackdrop variant="auth" />
 
-      <el-form
-        v-if="step === 1"
-        ref="usernameFormRef"
-        :model="usernameForm"
-        :rules="usernameRules"
-        label-position="top"
-        size="large"
-        @submit.prevent
-      >
-        <el-form-item label="用户名" prop="username">
-          <el-input
-            v-model="usernameForm.username"
-            placeholder="请输入用户名"
-            maxlength="50"
-            clearable
-            @keyup.enter="handleSendCode"
-          />
-        </el-form-item>
+    <router-link class="auth-back gx-btn gx-btn--glass gx-btn--sm" to="/login">
+      <ArrowLeft :size="15" aria-hidden="true" />
+      返回登录
+    </router-link>
 
-        <el-button type="primary" class="login-submit" :loading="loading" @click="handleSendCode">
-          发送验证码
-        </el-button>
-      </el-form>
+    <span class="gx-script auth-word" aria-hidden="true">
+      {{ step === 1 ? 'reset,' : 'almost,' }}
+    </span>
 
-      <el-form
-        v-else
-        ref="resetFormRef"
-        :model="resetForm"
-        :rules="resetRules"
-        label-position="top"
-        size="large"
-        @submit.prevent
-      >
-        <el-form-item label="验证码" prop="code">
-          <el-input
-            v-model="resetForm.code"
-            placeholder="邮箱收到的 6 位验证码"
-            maxlength="6"
-            clearable
-          />
-        </el-form-item>
+    <main class="auth-wrap">
+      <div class="auth-card gx-panel gx-sheen">
+        <h1 class="auth-brand"><BrandMark :size="44" /></h1>
+        <header class="auth-head">
+          <h2>{{ step === 1 ? '重置密码' : '设置新密码' }}</h2>
+          <p>
+            {{
+              step === 1
+                ? '输入用户名，验证码将发送到绑定邮箱'
+                : '请输入邮箱收到的验证码并设置新密码（10 分钟内有效）'
+            }}
+          </p>
+        </header>
 
-        <el-form-item label="新密码" prop="newPassword">
-          <el-input
-            v-model="resetForm.newPassword"
-            type="password"
-            placeholder="请输入密码"
-            show-password
-          />
-        </el-form-item>
+        <el-form
+          v-if="step === 1"
+          ref="usernameFormRef"
+          :model="usernameForm"
+          :rules="usernameRules"
+          label-position="top"
+          @submit.prevent
+        >
+          <el-form-item label="用户名" prop="username">
+            <el-input
+              v-model="usernameForm.username"
+              placeholder="请输入用户名"
+              maxlength="50"
+              clearable
+              @keyup.enter="handleSendCode"
+            />
+          </el-form-item>
 
-        <el-form-item label="确认新密码" prop="confirmPassword" :error="confirmError">
-          <el-input
-            v-model="resetForm.confirmPassword"
-            type="password"
-            placeholder="请再次输入密码"
-            show-password
-            @input="confirmError = ''"
-            @keyup.enter="handleReset"
-          />
-        </el-form-item>
+          <button
+            type="button"
+            class="gx-btn gx-btn--primary auth-submit"
+            :disabled="loading"
+            @click="handleSendCode"
+          >
+            <LoaderCircle v-if="loading" :size="18" class="auth-spin" aria-hidden="true" />
+            <span>{{ loading ? '发送中…' : '发送验证码' }}</span>
+          </button>
+        </el-form>
 
-        <el-button type="primary" class="login-submit" :loading="loading" @click="handleReset">
-          重置密码
-        </el-button>
-      </el-form>
+        <el-form
+          v-else
+          ref="resetFormRef"
+          :model="resetForm"
+          :rules="resetRules"
+          label-position="top"
+          @submit.prevent
+        >
+          <el-form-item label="验证码" prop="code">
+            <el-input
+              v-model="resetForm.code"
+              placeholder="邮箱收到的 6 位验证码"
+              maxlength="6"
+              clearable
+            />
+          </el-form-item>
+          <el-form-item label="新密码" prop="newPassword">
+            <el-input
+              v-model="resetForm.newPassword"
+              type="password"
+              placeholder="请输入密码"
+              show-password
+            />
+          </el-form-item>
+          <el-form-item label="确认新密码" prop="confirmPassword" :error="confirmError">
+            <el-input
+              v-model="resetForm.confirmPassword"
+              type="password"
+              placeholder="请再次输入密码"
+              show-password
+              @input="confirmError = ''"
+              @keyup.enter="handleReset"
+            />
+          </el-form-item>
 
-      <div class="login-switch">
-        <template v-if="step === 1">
-          <span>想起密码了？</span>
-          <el-link type="primary" :underline="false" @click="router.push('/login')">
-            返回登录
-          </el-link>
-        </template>
-        <el-link v-else type="primary" :underline="false" @click="backToUsername">
-          返回上一步
-        </el-link>
+          <button
+            type="button"
+            class="gx-btn gx-btn--primary auth-submit"
+            :disabled="loading"
+            @click="handleReset"
+          >
+            <LoaderCircle v-if="loading" :size="18" class="auth-spin" aria-hidden="true" />
+            <span>{{ loading ? '重置中…' : '重置密码' }}</span>
+          </button>
+        </el-form>
+
+        <div v-if="step === 2" class="auth-links">
+          <el-link type="primary" :underline="false" @click="backToUsername">返回上一步</el-link>
+        </div>
       </div>
-    </div>
+    </main>
   </div>
 </template>
 
 <style scoped>
-.login-page {
-  height: 100%;
+.auth {
+  position: relative;
+  min-height: 100%;
+  overflow: hidden;
+}
+.auth-back {
+  position: fixed;
+  z-index: 5;
+  top: 22px;
+  left: 24px;
+  text-decoration: none;
+}
+/* 花体从卡片后面穿过 */
+.auth-word {
+  position: fixed;
+  z-index: 0;
+  left: 50%;
+  top: 50%;
+  translate: -50% -52%;
+  font-size: clamp(120px, 21vw, 300px);
+  white-space: nowrap;
+  pointer-events: none;
+  user-select: none;
+  opacity: 0.96;
+}
+.auth-wrap {
+  position: relative;
+  z-index: 2;
+  display: grid;
+  place-items: center;
+  min-height: 100dvh;
+  padding: 76px 20px 28px;
+}
+.auth-card {
+  width: min(452px, 100%);
+  padding: 26px 34px 24px;
+  border-radius: var(--gx-r-xl);
+  animation: auth-in 760ms var(--gx-ease) both;
+}
+@keyframes auth-in {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 30px, 0) scale(0.98);
+    filter: blur(12px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+    filter: blur(0);
+  }
+}
+.auth-brand {
   display: flex;
-  align-items: center;
   justify-content: center;
-  padding: 24px;
-  background:
-    radial-gradient(ellipse at 15% 15%, rgb(37 99 235 / 11%), transparent 32%),
-    radial-gradient(ellipse at 85% 85%, rgb(14 165 233 / 9%), transparent 30%), var(--app-bg);
+  margin: 0 0 20px;
+  line-height: 1;
 }
-
-.login-panel {
-  width: min(420px, 100%);
-  padding: 36px;
-  background: var(--app-surface);
-  border: 1px solid var(--app-border);
-  border-radius: 18px;
-  box-shadow: 0 20px 55px rgb(30 64 175 / 10%);
-}
-
-.login-title {
-  margin: 0 0 8px;
-  font-size: 21px;
-  font-weight: 700;
-  color: var(--app-text);
-  line-height: 1.5;
-}
-
-.login-subtitle {
-  margin: 0 0 24px;
-  font-size: 13px;
-  color: var(--app-text-muted);
-}
-
-.login-submit {
-  width: 100%;
-}
-
-.login-switch {
-  margin-top: 16px;
-  font-size: 13px;
-  color: var(--app-text-muted);
+.auth-head {
+  margin: 0 0 18px;
   text-align: center;
 }
+.auth-head h2 {
+  margin: 0 0 4px;
+  font-size: 26px;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+  line-height: 1.25;
+  color: var(--gx-ink);
+}
+.auth-head p {
+  margin: 0;
+  font-size: 13.5px;
+  color: var(--gx-ink-3);
+}
+/* Element Plus 表单在玻璃卡片里：与登录页同尺寸的圆角输入框 */
+.auth-card :deep(.el-form-item__label) {
+  height: 30px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--gx-ink-2);
+}
+.auth-card :deep(.el-input__wrapper) {
+  height: 48px;
+  padding: 0 14px;
+  border-radius: 14px;
+  background: rgb(255 255 255 / 62%);
+  box-shadow: inset 0 0 0 1px rgb(95 106 142 / 20%);
+}
+.auth-card :deep(.el-input__wrapper.is-focus) {
+  box-shadow:
+    inset 0 0 0 1.5px var(--gx-cobalt),
+    0 0 0 4px rgb(37 99 235 / 12%);
+}
+.auth-card :deep(.el-form-item.is-error .el-input__wrapper) {
+  box-shadow: inset 0 0 0 1.5px rgb(225 29 72 / 70%);
+}
+.auth-card :deep(.el-form-item__error) {
+  padding-top: 4px;
+  font-size: 12px;
+}
+.auth-submit {
+  width: 100%;
+  height: 50px;
+  margin-top: 4px;
+  font-size: 15.5px;
+}
+.auth-spin {
+  animation: auth-rotate 900ms linear infinite;
+}
+@keyframes auth-rotate {
+  to {
+    transform: rotate(360deg);
+  }
+}
+.auth-links {
+  margin-top: 16px;
+  text-align: center;
+}
+.auth-links :deep(.el-link) {
+  font-size: 13.5px;
+  font-weight: 600;
+}
 
+@media (max-width: 1100px) {
+  .auth-word {
+    font-size: 34vw;
+  }
+  .auth-wrap {
+    padding-top: 70px;
+  }
+}
 @media (max-width: 480px) {
-  .login-panel {
-    padding: 28px 22px;
+  .auth-card {
+    padding: 22px 20px 20px;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .auth-card {
+    animation: none;
   }
 }
 </style>

@@ -9,6 +9,8 @@ export interface MyTeamItem {
   /** 本人在该组的角色：owner / admin / member */
   role: string
   joinedAt: string
+  /** 在组成员数（GET /teams/my 返回；建组 / 入组返回里没有） */
+  memberCount?: number
 }
 
 /** 建组返回（组长之后可在成员管理页通过「查看邀请码」随时重看） */

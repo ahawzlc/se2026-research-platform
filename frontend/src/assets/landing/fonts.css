@@ -1,0 +1,39 @@
+/*
+ * 对外首页自托管字体，已按页面实际用字子集化（见同目录 fonts/LICENSE.md 的来源与许可）。
+ * 三款均为 SIL Open Font License 1.1：
+ *   LP Serif  ← Noto Serif SC（思源宋体）900 / 700，用于标题与印面
+ *   LP Kai    ← LXGW WenKai（霞鹜文楷）400，用于批注、免责与图注
+ *   LP Mono   ← Fragment Mono 400，用于编号、时间与数值
+ */
+
+@font-face {
+  font-family: 'LP Serif';
+  font-style: normal;
+  font-weight: 900;
+  font-display: swap;
+  src: url('./fonts/noto-serif-sc-900.woff2') format('woff2');
+}
+
+@font-face {
+  font-family: 'LP Serif';
+  font-style: normal;
+  font-weight: 700;
+  font-display: swap;
+  src: url('./fonts/noto-serif-sc-700.woff2') format('woff2');
+}
+
+@font-face {
+  font-family: 'LP Kai';
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+  src: url('./fonts/lxgw-wenkai-400.woff2') format('woff2');
+}
+
+@font-face {
+  font-family: 'LP Mono';
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+  src: url('./fonts/fragment-mono-400.woff2') format('woff2');
+}

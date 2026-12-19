@@ -1,8 +1,14 @@
 <script setup lang="ts">
 import { onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
+import type { Component } from 'vue'
+import { Bell, CalendarDays, Handshake, Heart, MessageCircle, Stamp } from '@lucide/vue'
 import { notificationsApi } from '@/api'
 import type { NotificationItem } from '@/api/notifications'
+import type { TileTint } from '@/shell/nav'
+import EmptyState from '@/shell/EmptyState.vue'
+import IconTile from '@/components/glass/IconTile.vue'
+import PageHead from '@/shell/PageHead.vue'
 
 /**
  * 通知中心页（卡 G-1，线①）。
@@ -16,6 +22,7 @@ const page = ref(1)
 const size = ref(20)
 const unreadOnly = ref(false)
 const loading = ref(false)
+const readAllLoading = ref(false)
 
 async function load() {
   loading.value = true
@@ -32,6 +39,20 @@ async function load() {
   } finally {
     loading.value = false
   }
+}
+
+/** 通知来源的图标底座：按 refType 上色 */
+const REF_FACE: Record<string, { icon: Component; tint: TileTint }> = {
+  community_post: { icon: Handshake, tint: 'coral' },
+  meeting: { icon: CalendarDays, tint: 'amber' },
+  conversation: { icon: MessageCircle, tint: 'violet' },
+  approval: { icon: Stamp, tint: 'amber' },
+  friendship: { icon: Heart, tint: 'coral' }
+}
+const FALLBACK_FACE = { icon: Bell, tint: 'amber' as TileTint }
+
+function faceOf(item: NotificationItem): { icon: Component; tint: TileTint } {
+  return REF_FACE[item.refType] ?? FALLBACK_FACE
 }
 
 function refTarget(item: NotificationItem): string {
@@ -65,17 +86,25 @@ async function handleClick(item: NotificationItem) {
     } catch {
       return
     }
+    // 「未读」筛选下，已读的行就地离场（160ms list 过渡），计数同步减一
+    if (unreadOnly.value) {
+      list.value = list.value.filter((row) => row.id !== item.id)
+      total.value = Math.max(0, total.value - 1)
+    }
   }
   const target = refTarget(item)
   if (target) void router.push(target)
 }
 
 async function handleReadAll() {
+  readAllLoading.value = true
   try {
     await notificationsApi.markAllNotificationsRead()
     await load()
   } catch {
     // 提示由拦截器统一处理
+  } finally {
+    readAllLoading.value = false
   }
 }
 
@@ -95,33 +124,46 @@ onMounted(() => {
 </script>
 
 <template>
-  <div class="notifications-page">
-    <el-card shadow="never">
-      <template #header>
-        <div class="page-actions">
-          <el-checkbox v-model="unreadOnly" @change="toggleUnread">仅看未读</el-checkbox>
-          <el-button size="small" :disabled="total === 0" @click="handleReadAll">
-            全部已读
-          </el-button>
-        </div>
+  <div class="pg">
+    <PageHead title="通知">
+      <template #actions>
+        <el-button :disabled="total === 0" :loading="readAllLoading" @click="handleReadAll">
+          全部已读
+        </el-button>
       </template>
+    </PageHead>
 
-      <div v-loading="loading" class="notice-list">
-        <div v-if="list.length === 0 && !loading" class="empty-tip">暂无通知</div>
-        <div
+    <div class="pg-toolbar">
+      <el-radio-group v-model="unreadOnly" @change="toggleUnread">
+        <el-radio-button :value="false">全部</el-radio-button>
+        <el-radio-button :value="true">未读</el-radio-button>
+      </el-radio-group>
+      <span class="pg-spacer"></span>
+      <span v-if="total > 0" class="meta gx-num">共 {{ total }} 条</span>
+    </div>
+
+    <section class="panel gx-panel">
+      <div v-if="loading && list.length === 0" class="pg-skeleton" aria-label="正在加载通知">
+        <i v-for="n in 6" :key="n"></i>
+      </div>
+      <EmptyState v-else-if="list.length === 0" :icon="Bell" tint="amber" title="暂无通知" />
+      <TransitionGroup v-else name="list" tag="div" class="notice-list list" aria-label="通知列表">
+        <button
           v-for="item in list"
           :key="item.id"
+          type="button"
           class="notice-item"
           :class="{ 'is-unread': !item.isRead }"
           @click="handleClick(item)"
         >
-          <div class="notice-title">
-            <span v-if="!item.isRead" class="notice-dot" />
-            <span>{{ item.title }}</span>
+          <span class="notice-dot" aria-hidden="true"></span>
+          <IconTile :icon="faceOf(item).icon" :tint="faceOf(item).tint" :size="32" />
+          <div class="notice-body">
+            <b>{{ item.title }}</b>
+            <em class="gx-num">{{ item.createdAt }}</em>
           </div>
-          <div class="notice-time">{{ item.createdAt }}</div>
-        </div>
-      </div>
+        </button>
+      </TransitionGroup>
 
       <div class="pager">
         <el-pagination
@@ -133,65 +175,36 @@ onMounted(() => {
           @current-change="changePage"
         />
       </div>
-    </el-card>
+    </section>
   </div>
 </template>
 
 <style scoped>
-.notifications-page {
-  max-width: 860px;
+.meta {
+  font-size: 12.5px;
+  color: var(--gx-ink-3);
 }
 
-.page-actions {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
+.notice-list {
+  padding: 2px 0 4px;
 }
 
-.empty-tip {
-  color: #909399;
-  text-align: center;
-  padding: 32px 0;
-}
-
+/* 行里多了图标底座：整行垂直居中，圆点不再顶格 */
 .notice-item {
-  padding: 12px 4px;
-  border-bottom: 1px dashed #ebeef5;
-  cursor: pointer;
-}
-
-.notice-item:hover {
-  background: #f5f7fa;
-}
-
-.notice-title {
-  display: flex;
   align-items: center;
-  gap: 6px;
-  color: #303133;
 }
-
-.is-unread .notice-title {
-  font-weight: 600;
+.notice-item .notice-dot {
+  margin-top: 0;
 }
-
-.notice-dot {
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  background: #f56c6c;
-  flex: none;
-}
-
-.notice-time {
-  margin-top: 4px;
-  font-size: 12px;
-  color: #909399;
+.notice-item em {
+  color: var(--gx-ink-3);
 }
 
 .pager {
-  margin-top: 12px;
   display: flex;
   justify-content: flex-end;
+  margin-top: 12px;
+  padding-top: 10px;
+  border-top: 1px solid rgb(95 106 142 / 16%);
 }
 </style>

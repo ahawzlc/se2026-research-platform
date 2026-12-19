@@ -143,6 +143,41 @@ export function evaluateActivities(
   });
 }
 
+/** 个人协作足迹的单日条目（docs/03 第十一节） */
+export interface FootprintDay {
+  date: string;
+  counts: Record<string, number>;
+  total: number;
+}
+
+/**
+ * 把 evaluateActivities 的明细按北京时间自然日分桶（docs/03 第十一节）。
+ *
+ * 只统计 counted 的有效行为；日期取明细 createdAt（已是北京时间）的前 10 位。
+ * 返回按日期升序，且只含有有效行为的日期；counts 固定输出六个维度键（键序同 DIMENSIONS）。
+ */
+export function bucketByDay(
+  details: ReturnType<typeof evaluateActivities>,
+): FootprintDay[] {
+  const days = new Map<string, number[]>();
+  for (const detail of details) {
+    if (!detail.counted || detail.dimension === null) continue;
+    const date = detail.createdAt.slice(0, 10);
+    const counts = days.get(date) ?? DIMENSIONS.map(() => 0);
+    const index = DIMENSIONS.findIndex((d) => d.key === detail.dimension);
+    counts[index]++;
+    days.set(date, counts);
+  }
+  return [...days.keys()].sort().map((date) => {
+    const counts = days.get(date)!;
+    return {
+      date,
+      counts: Object.fromEntries(DIMENSIONS.map((d, i) => [d.key, counts[i]])),
+      total: counts.reduce((sum, count) => sum + count, 0),
+    };
+  });
+}
+
 export function analyze(
   rows: ActivityRow[],
   members: Member[],

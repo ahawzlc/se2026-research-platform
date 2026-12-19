@@ -51,6 +51,43 @@ export function formatDate(
 }
 
 /**
+ * 把 `yyyy-MM-dd` 解析为北京时间自然日对应的 UTC 区间。
+ *
+ * 北京时间自然日 D 覆盖 [D-1 16:00 UTC, D 16:00 UTC)，两端口径见
+ * docs/01-接口规范.md 会议列表的 from/to 约定（含端点，按自然日切）。
+ * 不存在的日期（如 2026-02-30）返回 null，由调用方按参数错误处理。
+ */
+export function beijingDayRange(
+  dateText: string,
+): { start: Date; end: Date } | null {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(dateText)) {
+    return null;
+  }
+  const year = Number(dateText.slice(0, 4));
+  const month = Number(dateText.slice(5, 7));
+  const day = Number(dateText.slice(8, 10));
+  // 正午探测：2026-02-30 这类日期会被 Date 进位成 3 月，回读对不上即非法
+  const probe = new Date(Date.UTC(year, month - 1, day, 12));
+  if (
+    probe.getUTCFullYear() !== year ||
+    probe.getUTCMonth() !== month - 1 ||
+    probe.getUTCDate() !== day
+  ) {
+    return null;
+  }
+  // 北京零点 = 当天 00:00 北京时间 = 前一天 16:00 UTC
+  const start = new Date(
+    Date.UTC(year, month - 1, day) - CN_OFFSET_MINUTES * 60_000,
+  );
+  return { start, end: new Date(start.getTime() + 86_400_000) };
+}
+
+/** 北京时间「今天」的 `yyyy-MM-dd`，供统计类接口取自然日窗口 */
+export function beijingToday(now: Date = new Date()): string {
+  return formatDateTime(now).slice(0, 10);
+}
+
+/**
  * 把数据库里的 BigInt/字符串 id 统一成字符串（与 JSON 序列化结果一致）。
  * 便于业务代码在拼接前做类型统一。
  */

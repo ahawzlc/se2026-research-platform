@@ -3,6 +3,7 @@ import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import type { FormInstance, FormRules, UploadRequestOptions } from 'element-plus'
+import { Activity, Award, User, Users } from '@lucide/vue'
 import { conversationsApi, fileApi, friendsApi } from '@/api'
 import type {
   ProfileSections,
@@ -10,7 +11,9 @@ import type {
   ProfileVisibility,
   UserProfile
 } from '@/api/friends'
+import type { FootprintDay } from '@/api/stats'
 import UserAvatar from '@/components/UserAvatar.vue'
+import EmptyState from '@/shell/EmptyState.vue'
 import { useUserStore } from '@/store/user'
 
 /**
@@ -38,6 +41,51 @@ const profile = ref<UserProfile | null>(null)
 const sections = ref<ProfileSections | null>(null)
 const loading = ref(false)
 const notFound = ref(false)
+
+// ---------------------------------------------------------------- 参与足迹按日图
+
+/**
+ * 近 28 天的协作动作（仅本人主页有：按日接口只有自己的数据）。
+ *
+ * 模块用动态 import 懒加载：他人主页用不到它，也不必在页面上多常驻一个依赖；
+ * 拉取失败（模块加载或接口报错）就只展示维度分布，不打断页面。
+ */
+const footprint = ref<FootprintDay[] | null>(null)
+
+async function loadFootprint(): Promise<void> {
+  if (!isSelfView.value) return
+  try {
+    const { fetchFootprint } = await import('@/api/stats')
+    const data = await fetchFootprint(28)
+    footprint.value = data.list
+  } catch {
+    footprint.value = null
+  }
+}
+
+/** 近 28 天的连续日列（接口只含有动作的日子，这里补齐空白天） */
+const footprintDays = computed(() => {
+  if (!footprint.value) return []
+  const byDate = new Map(footprint.value.map((day) => [day.date, day.total]))
+  const columns: { date: string; total: number }[] = []
+  const cursor = new Date()
+  for (let i = 0; i < 28; i += 1) {
+    const date = `${cursor.getFullYear()}-${String(cursor.getMonth() + 1).padStart(2, '0')}-${String(cursor.getDate()).padStart(2, '0')}`
+    columns.unshift({ date, total: byDate.get(date) ?? 0 })
+    cursor.setDate(cursor.getDate() - 1)
+  }
+  return columns
+})
+
+const footprintMax = computed(() => Math.max(1, ...footprintDays.value.map((day) => day.total)))
+
+/** 六维 / 课题组分布条的最大值（画条形宽度用） */
+const dimMax = computed(() =>
+  Math.max(1, ...(sections.value?.stats?.dimensions.map((dim) => dim.count) ?? [1]))
+)
+const teamMax = computed(() =>
+  Math.max(1, ...(sections.value?.stats?.teams.map((team) => team.count) ?? [1]))
+)
 
 // ---------------------------------------------------------------- 资料编辑
 
@@ -169,7 +217,10 @@ async function loadProfile(): Promise<void> {
   }
 }
 
-onMounted(loadProfile)
+onMounted(() => {
+  void loadProfile()
+  void loadFootprint()
+})
 
 /**
  * 切换查看的用户时重新加载。
@@ -177,7 +228,10 @@ onMounted(loadProfile)
  * 从 /profile/1 点到 /profile/2 时，路由组件会被复用（不是重新挂载），
  * 只靠 onMounted 的话页面还停在上一个人的资料上。
  */
-watch(routeUserId, loadProfile)
+watch(routeUserId, () => {
+  void loadProfile()
+  void loadFootprint()
+})
 
 // ---------------------------------------------------------------- 编辑
 
@@ -311,17 +365,31 @@ function achievementTypeLabel(type: string): string {
   return ACHIEVEMENT_TYPE_LABELS[type] ?? type
 }
 
-/** 成果类型标签配色（与 AchievementsView TYPE_META 对齐，不得自造） */
-const ACHIEVEMENT_TYPE_TAGS: Record<string, '' | 'success' | 'warning' | 'danger' | 'info'> = {
-  paper: '',
-  patent: 'warning',
-  software: 'success',
-  award: 'danger',
-  other: 'info'
+/** 成果类型胶囊配色（映射到玻璃色板；原 el-tag 的语义色一一对应） */
+const ACHIEVEMENT_TYPE_CHIPS: Record<string, string> = {
+  paper: 'gx-chip--cobalt',
+  patent: 'gx-chip--amber',
+  software: 'gx-chip--teal',
+  award: 'gx-chip--coral',
+  other: 'gx-chip--neutral'
 }
 
-function achievementTypeTag(type: string): '' | 'success' | 'warning' | 'danger' | 'info' {
-  return ACHIEVEMENT_TYPE_TAGS[type] ?? 'info'
+function achievementTypeChip(type: string): string {
+  return ACHIEVEMENT_TYPE_CHIPS[type] ?? 'gx-chip--neutral'
+}
+
+/** 参与足迹六维在条形上的颜色：与活动分布共用玻璃色板令牌 */
+const DIM_COLORS: Record<string, string> = {
+  task: 'var(--gx-cobalt)',
+  achievement: 'var(--gx-amber)',
+  milestone: 'var(--gx-peach)',
+  meeting: 'var(--gx-teal)',
+  literature: 'var(--gx-sky)',
+  discussion: 'var(--gx-violet)'
+}
+
+function dimColor(key: string): string {
+  return DIM_COLORS[key] ?? 'var(--gx-cobalt)'
 }
 
 /**
@@ -341,6 +409,26 @@ const sectionVisibility = computed(() => {
   }
 })
 
+/** 资料卡里三个板块开关的展示态 */
+const sectionToggleRows = computed(() => [
+  { label: '课题组', on: sectionVisibility.value.teams },
+  { label: '成果', on: sectionVisibility.value.achievements },
+  { label: '参与足迹', on: sectionVisibility.value.stats }
+])
+
+const visibilityLabel = computed(
+  () =>
+    VISIBILITY_OPTIONS.find((opt) => opt.value === (profile.value?.profileVisibility ?? 'public'))
+      ?.label ?? ''
+)
+
+// ---------------------------------------------------------------- 头部文案
+
+/** 标题下的句柄：本人是登录名；他人视角拿不到登录名，退到 UID */
+const handleText = computed(() =>
+  profile.value?.isSelf ? (profile.value.username ?? '') : (profile.value?.publicUid ?? '')
+)
+
 // ---------------------------------------------------------------- 关系文案
 
 const relationText = computed(() => {
@@ -355,6 +443,14 @@ const relationText = computed(() => {
       return ''
   }
 })
+
+const relationChipTint = computed(() =>
+  profile.value?.relation === 'friends'
+    ? 'gx-chip--teal'
+    : profile.value?.relation === 'pending_received'
+      ? 'gx-chip--amber'
+      : 'gx-chip--neutral'
+)
 
 /** 能否给对方发私信：不能对自己发 */
 const canSendMessage = computed(() => !!profile.value && !profile.value.isSelf)
@@ -385,66 +481,65 @@ async function copyUid(): Promise<void> {
 </script>
 
 <template>
-  <div class="profile-page">
-    <el-skeleton v-if="loading" :rows="6" animated />
+  <div class="pg me-page">
+    <div v-if="loading" class="pg-skeleton" aria-label="正在加载主页">
+      <i v-for="n in 6" :key="n"></i>
+    </div>
 
-    <el-result
-      v-else-if="notFound"
-      icon="warning"
-      title="主页不可见"
-      sub-title="该用户可能设置了「仅好友可见」或「仅自己可见」，或账号不存在"
-    >
-      <template #extra>
+    <section v-else-if="notFound" class="panel gx-panel">
+      <EmptyState
+        :icon="User"
+        tint="coral"
+        title="主页不可见"
+        hint="该用户可能设置了「仅好友可见」或「仅自己可见」，或账号不存在"
+      >
         <el-button @click="router.back()">返回</el-button>
-      </template>
-    </el-result>
+      </EmptyState>
+    </section>
 
     <template v-else-if="profile">
-      <!-- 头部卡片 -->
-      <el-card class="profile-header" shadow="never">
-        <div class="profile-header__top">
-          <UserAvatar
-            :src="profile.avatar"
-            :nickname="profile.nickname"
-            :public-uid="profile.publicUid"
-            :size="88"
-          />
-          <div class="profile-header__info">
-            <div class="profile-header__name">
-              <span class="profile-header__nickname">
-                {{ profile.nickname || profile.publicUid }}
-              </span>
-              <el-tag v-if="profile.isSelf" size="small" type="info">这是你</el-tag>
-            </div>
-            <div class="profile-header__uid">
-              <span class="profile-header__uid-label">UID</span>
-              <code class="profile-header__uid-value">{{ profile.publicUid || '未分配' }}</code>
-              <el-button v-if="profile.publicUid" link type="primary" size="small" @click="copyUid">
-                复制
-              </el-button>
-            </div>
-            <div v-if="profile.createdAt" class="profile-header__meta">加入于 {{ profile.createdAt }}</div>
+      <!-- 页面头：大头像 + 名字句柄 + 动作 -->
+      <header class="pg-head me-head">
+        <UserAvatar
+          class="me-avatar"
+          :src="profile.avatar"
+          :nickname="profile.nickname"
+          :public-uid="profile.publicUid"
+          :size="64"
+        />
+        <div class="me-id">
+          <div class="me-name">
+            <h1 class="pg-title">{{ profile.nickname || profile.publicUid }}</h1>
+            <span v-if="profile.isSelf" class="gx-chip gx-chip--cobalt">这是你</span>
+            <span v-else-if="relationText" class="gx-chip" :class="relationChipTint">
+              {{ relationText }}
+            </span>
+          </div>
+          <div class="me-sub">
+            <span v-if="handleText" class="me-handle">@{{ handleText }}</span>
+            <span v-if="profile.createdAt" class="me-joined">加入于 {{ profile.createdAt }}</span>
           </div>
         </div>
-
-        <p v-if="profile.bio" class="profile-header__bio">{{ profile.bio }}</p>
-        <p v-else-if="!profile.isSelf && profile.relation === 'none'" class="profile-header__bio profile-header__bio--empty">
-          简介仅对好友与同课题组可见
-        </p>
-        <p v-else class="profile-header__bio profile-header__bio--empty">
-          {{ profile.isSelf ? '还没有填写简介' : '该用户还没有填写简介' }}
-        </p>
-
-        <div class="profile-header__actions">
+        <div class="pg-actions">
           <template v-if="profile.isSelf">
-            <el-button type="primary" @click="openEditor">编辑资料</el-button>
             <el-button @click="router.push('/profile/settings')">账号与安全</el-button>
+            <el-button type="primary" @click="openEditor">编辑资料</el-button>
           </template>
-          <template v-else>
+          <template v-else-if="canAddFriend">
             <el-tooltip :content="noUidTip" :disabled="peerHasUid" placement="top">
               <span>
                 <el-button
-                  v-if="canAddFriend"
+                  :loading="friendLoading"
+                  :disabled="!peerHasUid"
+                  @click="handleSendMessage"
+                >
+                  发私信
+                </el-button>
+              </span>
+            </el-tooltip>
+            <el-tooltip :content="noUidTip" :disabled="peerHasUid" placement="top">
+              <span>
+                <el-button
                   type="primary"
                   :loading="friendLoading"
                   :disabled="!peerHasUid"
@@ -454,151 +549,183 @@ async function copyUid(): Promise<void> {
                 </el-button>
               </span>
             </el-tooltip>
-            <el-button
-              v-if="profile.relation === 'friends'"
-              :loading="friendLoading"
-              @click="handleRemoveFriend"
-            >
-              删除好友
+          </template>
+          <template v-else-if="canSendMessage && profile.relation === 'friends'">
+            <el-button :loading="friendLoading" @click="handleRemoveFriend">删除好友</el-button>
+            <el-button type="primary" :loading="friendLoading" @click="handleSendMessage">
+              发私信
             </el-button>
-            <el-tooltip :content="noUidTip" :disabled="peerHasUid" placement="top">
-              <span>
-                <el-button
-                  v-if="canSendMessage"
-                  type="primary"
-                  plain
-                  :loading="friendLoading"
-                  :disabled="!peerHasUid"
-                  @click="handleSendMessage"
-                >
-                  发私信
-                </el-button>
-              </span>
-            </el-tooltip>
           </template>
         </div>
+      </header>
 
-        <el-alert
-          v-if="relationText && !profile.isSelf"
-          class="profile-header__relation"
-          :title="relationText"
-          type="info"
-          :closable="false"
-          show-icon
-        />
-      </el-card>
+      <!-- 资料卡：简介 / UID 复制 / 可见范围与板块开关（板块开关仅在编辑弹窗里改） -->
+      <section class="panel gx-panel me-card">
+        <header class="panel-head">
+          <h2>资料卡</h2>
+          <span v-if="profile.isSelf" class="gx-chip gx-chip--sky">{{ visibilityLabel }}</span>
+        </header>
+        <p v-if="profile.bio" class="me-bio">{{ profile.bio }}</p>
+        <p v-else-if="!profile.isSelf && profile.relation === 'none'" class="me-bio is-empty-bio">
+          简介仅对好友与同课题组可见
+        </p>
+        <p v-else class="me-bio is-empty-bio">
+          {{ profile.isSelf ? '还没有填写简介' : '该用户还没有填写简介' }}
+        </p>
+
+        <div class="me-uid">
+          <span class="me-label">UID</span>
+          <code class="me-uid-value">{{ profile.publicUid || '未分配' }}</code>
+          <el-button v-if="profile.publicUid" link type="primary" size="small" @click="copyUid">
+            复制
+          </el-button>
+        </div>
+
+        <div v-if="profile.isSelf" class="me-toggles">
+          <div v-for="row in sectionToggleRows" :key="row.label" class="me-toggle">
+            <span class="me-toggle-label">{{ row.label }}</span>
+            <span class="gx-chip" :class="row.on ? 'gx-chip--teal' : 'gx-chip--neutral'">
+              {{ row.on ? '他人可见' : '已对他人隐藏' }}
+            </span>
+          </div>
+        </div>
+      </section>
 
       <!-- 内容板块（Issue #132）：接口返回了该板块才渲染 -->
       <template v-if="sections">
-        <el-card v-if="sections.teams" class="profile-section" shadow="never">
-          <template #header>
-            <div class="profile-section__header">
-              <span class="profile-section__title">加入的课题组</span>
-              <el-tag
-                v-if="profile.isSelf && !sectionVisibility.teams"
-                size="small"
-                type="info"
-              >
-                已对他人隐藏
-              </el-tag>
-            </div>
-          </template>
-          <div v-if="sections.teams.length === 0" class="profile-section__empty">
-            还没有加入任何课题组
-          </div>
-          <ul v-else class="profile-section__list">
-            <li v-for="team in sections.teams" :key="team.id" class="profile-section__row">
-              <span class="profile-section__main">{{ team.name }}</span>
-              <el-tag size="small">{{ roleLabel(team.role) }}</el-tag>
-              <span class="profile-section__meta">{{ team.joinedAt }} 加入</span>
-            </li>
-          </ul>
-        </el-card>
-
-        <el-card v-if="sections.achievements" class="profile-section" shadow="never">
-          <template #header>
-            <div class="profile-section__header">
-              <span class="profile-section__title">取得的成果</span>
-              <span class="profile-section__count">共 {{ sections.achievements.total }} 项</span>
-              <el-tag
-                v-if="profile.isSelf && !sectionVisibility.achievements"
-                size="small"
-                type="info"
-              >
-                已对他人隐藏
-              </el-tag>
-            </div>
-          </template>
-          <div
-            v-if="sections.achievements.list.length === 0"
-            class="profile-section__empty"
-          >
-            还没有登记的成果
-          </div>
-          <ul v-else class="profile-section__list">
-            <li
-              v-for="item in sections.achievements.list"
-              :key="item.id"
-              class="profile-section__row"
+        <section v-if="sections.teams" class="panel gx-panel profile-section">
+          <header class="panel-head">
+            <h2>加入的课题组</h2>
+            <span
+              v-if="profile.isSelf && !sectionVisibility.teams"
+              class="gx-chip gx-chip--neutral"
             >
-              <span class="profile-section__main">{{ item.title }}</span>
-              <el-tag size="small" :type="achievementTypeTag(item.type)">{{ achievementTypeLabel(item.type) }}</el-tag>
-              <span class="profile-section__meta">{{ item.projectName }}</span>
-              <span class="profile-section__meta">{{ item.createdAt }}</span>
+              已对他人隐藏
+            </span>
+          </header>
+          <EmptyState
+            v-if="sections.teams.length === 0"
+            :icon="Users"
+            tint="violet"
+            title="还没有加入任何课题组"
+          />
+          <ul v-else class="me-list">
+            <li v-for="team in sections.teams" :key="team.id" class="row">
+              <span class="row-body">
+                <b>{{ team.name }}</b>
+                <span>{{ team.joinedAt }} 加入</span>
+              </span>
+              <span
+                class="gx-chip"
+                :class="team.role === 'owner' ? 'gx-chip--amber' : 'gx-chip--neutral'"
+              >
+                {{ roleLabel(team.role) }}
+              </span>
             </li>
           </ul>
-        </el-card>
+        </section>
 
-        <el-card v-if="sections.stats" class="profile-section" shadow="never">
-          <template #header>
-            <div class="profile-section__header">
-              <span class="profile-section__title">参与足迹</span>
-              <el-tag
-                v-if="profile.isSelf && !sectionVisibility.stats"
-                size="small"
-                type="info"
-              >
-                已对他人隐藏
-              </el-tag>
-            </div>
-          </template>
-          <div class="profile-stats__overview">
-            <span>总活跃天数：{{ sections.stats.activeDays }} 天</span>
-            <span>总事件数：{{ sections.stats.totalEvents }}</span>
+        <section v-if="sections.achievements" class="panel gx-panel profile-section">
+          <header class="panel-head">
+            <h2>取得的成果</h2>
+            <span class="me-count gx-num">共 {{ sections.achievements.total }} 项</span>
+            <span
+              v-if="profile.isSelf && !sectionVisibility.achievements"
+              class="gx-chip gx-chip--neutral"
+            >
+              已对他人隐藏
+            </span>
+          </header>
+          <EmptyState
+            v-if="sections.achievements.list.length === 0"
+            :icon="Award"
+            tint="peach"
+            title="还没有登记的成果"
+          />
+          <ul v-else class="me-list">
+            <li v-for="item in sections.achievements.list" :key="item.id" class="row">
+              <span class="row-body">
+                <b>{{ item.title }}</b>
+                <span>{{ item.projectName }} · {{ item.createdAt }}</span>
+              </span>
+              <span class="gx-chip" :class="achievementTypeChip(item.type)">
+                {{ achievementTypeLabel(item.type) }}
+              </span>
+            </li>
+          </ul>
+        </section>
+
+        <section v-if="sections.stats" class="panel gx-panel profile-section">
+          <header class="panel-head">
+            <h2>参与足迹</h2>
+            <span
+              v-if="profile.isSelf && !sectionVisibility.stats"
+              class="gx-chip gx-chip--neutral"
+            >
+              已对他人隐藏
+            </span>
+          </header>
+          <!-- 数字与文案必须同行（测试按 textContent 匹配「总活跃天数：2 天」） -->
+          <!-- prettier-ignore -->
+          <div class="me-stats-overview">
+            <span>总活跃天数：<b class="gx-num">{{ sections.stats.activeDays }}</b> 天</span>
+            <span>总事件数：<b class="gx-num">{{ sections.stats.totalEvents }}</b></span>
           </div>
-          <div v-if="sections.stats.totalEvents === 0" class="profile-section__empty">
-            还没有参与记录
-          </div>
+          <EmptyState
+            v-if="sections.stats.totalEvents === 0"
+            :icon="Activity"
+            tint="sky"
+            title="还没有参与记录"
+          />
           <template v-else>
-            <div class="profile-stats__group">
-              <div class="profile-stats__group-title">六维分类</div>
-              <div class="profile-stats__grid">
-                <div
-                  v-for="dim in sections.stats.dimensions"
-                  :key="dim.key"
-                  class="profile-stats__item"
-                >
-                  <span class="profile-stats__label">{{ dim.label }}</span>
-                  <span class="profile-stats__value">{{ dim.count }}</span>
-                </div>
+            <div v-if="isSelfView && footprintDays.length" class="me-days">
+              <div class="me-days-head">
+                <span>近 28 天</span>
+                <span class="me-days-axis">
+                  <i class="gx-num">{{ footprintDays[0]?.date.slice(5) }}</i>
+                  <i class="gx-num">{{ footprintDays[footprintDays.length - 1]?.date.slice(5) }}</i>
+                </span>
+              </div>
+              <div class="me-day-chart">
+                <i
+                  v-for="day in footprintDays"
+                  :key="day.date"
+                  :class="{ 'is-zero': day.total === 0 }"
+                  :style="{ height: `${Math.max(8, (day.total / footprintMax) * 100)}%` }"
+                  :title="`${day.date} · ${day.total} 次`"
+                ></i>
               </div>
             </div>
-            <div v-if="sections.stats.teams.length" class="profile-stats__group">
-              <div class="profile-stats__group-title">按课题组</div>
-              <div class="profile-stats__grid">
-                <div
-                  v-for="team in sections.stats.teams"
-                  :key="team.name"
-                  class="profile-stats__item"
-                >
-                  <span class="profile-stats__label">{{ team.name }}</span>
-                  <span class="profile-stats__value">{{ team.count }}</span>
-                </div>
+            <div class="me-bars">
+              <div v-for="dim in sections.stats.dimensions" :key="dim.key" class="me-bar-row">
+                <span class="me-bar-label">{{ dim.label }}</span>
+                <span class="me-bar">
+                  <i
+                    :style="{
+                      width: `${(dim.count / dimMax) * 100}%`,
+                      background: dimColor(dim.key)
+                    }"
+                  ></i>
+                </span>
+                <b class="gx-num">{{ dim.count }}</b>
+              </div>
+            </div>
+            <div v-if="sections.stats.teams.length" class="me-bars me-bars--teams">
+              <div v-for="team in sections.stats.teams" :key="team.name" class="me-bar-row">
+                <span class="me-bar-label">{{ team.name }}</span>
+                <span class="me-bar">
+                  <i
+                    :style="{
+                      width: `${(team.count / teamMax) * 100}%`,
+                      background: 'var(--gx-cobalt)'
+                    }"
+                  ></i>
+                </span>
+                <b class="gx-num">{{ team.count }}</b>
               </div>
             </div>
           </template>
-          <p class="profile-section__disclaimer">数据仅呈现协作过程，不用于评价贡献</p>
-        </el-card>
+        </section>
       </template>
 
       <!-- 编辑资料弹窗 -->
@@ -648,7 +775,7 @@ async function copyUid(): Promise<void> {
                 {{ opt.label }}
               </el-radio>
             </el-radio-group>
-            <div class="visibility-hint">
+            <div class="form-hint">
               {{ VISIBILITY_OPTIONS.find((o) => o.value === editForm.profileVisibility)?.hint }}
             </div>
           </el-form-item>
@@ -680,12 +807,12 @@ async function copyUid(): Promise<void> {
                 />
               </div>
             </div>
-            <div class="visibility-hint">关闭后该板块仅你自己可见，他人查看主页时不展示</div>
+            <div class="form-hint">关闭后该板块仅你自己可见，他人查看主页时不展示</div>
           </el-form-item>
 
           <el-form-item label="UID">
             <span class="fixed-value">{{ profile.publicUid || '未分配' }}</span>
-            <div class="visibility-hint">UID 创建后不可修改，用于被他人搜索与添加</div>
+            <div class="form-hint">UID 创建后不可修改，用于被他人搜索与添加</div>
           </el-form-item>
 
           <el-form-item label="用户名">
@@ -704,226 +831,247 @@ async function copyUid(): Promise<void> {
 </template>
 
 <style scoped>
-.profile-page {
-  max-width: 760px;
-  margin: 0 auto;
+.me-page {
+  max-width: 880px;
 }
 
-.profile-header__top {
-  display: flex;
-  gap: 20px;
-  align-items: center;
+/* ---- 页面头 ---- */
+.me-head {
+  padding-top: 2px;
 }
-
-.profile-header__info {
+.me-avatar {
+  box-shadow:
+    0 0 0 3px rgb(255 255 255 / 70%),
+    0 12px 26px -14px rgb(30 41 92 / 45%);
+}
+.me-id {
+  display: grid;
   flex: 1;
   min-width: 0;
+  gap: 2px;
 }
-
-.profile-header__name {
+.me-name {
   display: flex;
   align-items: center;
   gap: 8px;
-  margin-bottom: 6px;
+  min-width: 0;
 }
-
-.profile-header__nickname {
-  font-size: 20px;
-  font-weight: 600;
-  color: #303133;
+.me-name :deep(.pg-title) {
+  font-size: 22px;
 }
-
-.profile-header__uid {
+.me-sub {
   display: flex;
+  overflow: hidden;
+  gap: 12px;
   align-items: center;
-  gap: 6px;
-  margin-bottom: 4px;
+  font-size: 12.5px;
+  color: var(--gx-ink-3);
+  white-space: nowrap;
+}
+.me-handle {
+  font-weight: 600;
+  color: var(--gx-ink-2);
 }
 
-.profile-header__uid-label {
-  font-size: 12px;
-  color: #909399;
+/* ---- 资料卡 ---- */
+.me-card {
+  padding-bottom: 14px;
 }
-
-.profile-header__uid-value {
-  font-family: 'SFMono-Regular', Consolas, monospace;
-  font-size: 13px;
-  color: #409eff;
-  background: #ecf5ff;
-  padding: 1px 6px;
-  border-radius: 4px;
-}
-
-.profile-header__meta {
-  font-size: 12px;
-  color: #909399;
-}
-
-.profile-header__bio {
-  margin: 16px 0 0;
-  font-size: 14px;
-  line-height: 1.6;
-  color: #606266;
+.me-bio {
+  margin: 0;
+  font-size: 13.5px;
+  line-height: 1.7;
+  color: var(--gx-ink-2);
   white-space: pre-wrap;
   word-break: break-word;
 }
-
-.profile-header__bio--empty {
-  color: #c0c4cc;
-  font-style: italic;
+.me-bio.is-empty-bio {
+  color: var(--gx-ink-4);
 }
-
-.profile-header__actions {
-  margin-top: 20px;
+.me-uid {
   display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 12px;
+}
+.me-label {
+  flex: none;
+  font-size: 12px;
+  color: var(--gx-ink-3);
+}
+.me-uid-value {
+  padding: 2px 10px;
+  border-radius: 8px;
+  background: rgb(37 99 235 / 8%);
+  font-family: var(--gx-font-display);
+  font-size: 13px;
+  font-weight: 700;
+  letter-spacing: 0.05em;
+  color: var(--gx-ink);
+}
+.me-toggles {
+  display: grid;
+  gap: 6px;
+  margin-top: 12px;
+  padding-top: 10px;
+  border-top: 1px solid rgb(95 106 142 / 16%);
+}
+.me-toggle {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
   gap: 10px;
-  flex-wrap: wrap;
+  font-size: 13px;
+  color: var(--gx-ink-2);
+}
+.me-toggle .gx-chip {
+  height: 22px;
+  font-size: 12px;
 }
 
-.profile-header__relation {
-  margin-top: 16px;
+/* ---- 板块列表 ---- */
+.me-list {
+  display: grid;
+  gap: 2px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.me-count {
+  font-size: 12.5px;
+  color: var(--gx-ink-3);
 }
 
+/* ---- 参与足迹 ---- */
+.me-stats-overview {
+  display: flex;
+  gap: 24px;
+  margin-bottom: 12px;
+  font-size: 13px;
+  color: var(--gx-ink-2);
+}
+.me-stats-overview b {
+  margin: 0 1px;
+  font-size: 15px;
+  color: var(--gx-ink);
+}
+.me-days-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+  font-size: 12px;
+  color: var(--gx-ink-3);
+}
+.me-days-axis {
+  display: inline-flex;
+  gap: 10px;
+  font-style: normal;
+}
+/* 柱状图：基线是一根发丝线，柱子按当日动作数取高 */
+.me-day-chart {
+  display: flex;
+  align-items: flex-end;
+  gap: 3px;
+  height: 64px;
+  margin-top: 6px;
+  border-bottom: 1px solid rgb(95 106 142 / 18%);
+}
+.me-day-chart i {
+  flex: 1;
+  min-height: 3px;
+  border-radius: 3px 3px 0 0;
+  background: linear-gradient(180deg, var(--gx-cobalt), var(--gx-indigo));
+}
+.me-day-chart i.is-zero {
+  min-height: 2px;
+  background: rgb(95 106 142 / 14%);
+}
+.me-bars {
+  display: grid;
+  gap: 4px;
+  margin-top: 12px;
+}
+.me-bar-row {
+  display: grid;
+  grid-template-columns: minmax(72px, 96px) minmax(0, 1fr) 28px;
+  align-items: center;
+  gap: 10px;
+  height: 23px;
+  font-size: 12.5px;
+  color: var(--gx-ink-2);
+}
+.me-bar-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.me-bar {
+  height: 8px;
+  overflow: hidden;
+  border-radius: 4px;
+  background: rgb(95 106 142 / 10%);
+}
+.me-bar i {
+  display: block;
+  height: 100%;
+  border-radius: 4px;
+}
+.me-bar-row b {
+  font-size: 12.5px;
+  color: var(--gx-ink);
+}
+
+/* ---- 编辑弹窗 ---- */
 .avatar-editor {
   display: flex;
   align-items: center;
   gap: 16px;
 }
-
 .avatar-editor__actions {
   display: flex;
   flex-direction: column;
   gap: 6px;
   align-items: flex-start;
 }
-
-.visibility-hint {
-  font-size: 12px;
-  color: #909399;
-  line-height: 1.5;
+.form-hint {
   margin-top: 4px;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--gx-ink-3);
 }
-
 .fixed-value {
-  color: #909399;
+  color: var(--gx-ink-3);
 }
-
-.profile-section {
-  margin-top: 16px;
-}
-
-.profile-section__header {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-
-.profile-section__title {
-  font-size: 15px;
-  font-weight: 600;
-  color: #303133;
-}
-
-.profile-section__count {
-  font-size: 12px;
-  color: #909399;
-}
-
-.profile-section__empty {
-  font-size: 13px;
-  color: #c0c4cc;
-  font-style: italic;
-}
-
-.profile-section__list {
-  list-style: none;
-  margin: 0;
-  padding: 0;
-}
-
-.profile-section__row {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  flex-wrap: wrap;
-  padding: 8px 0;
-  border-bottom: 1px solid #f0f2f5;
-}
-
-.profile-section__row:last-child {
-  border-bottom: none;
-}
-
-.profile-section__main {
-  font-size: 14px;
-  color: #303133;
-}
-
-.profile-section__meta {
-  font-size: 12px;
-  color: #909399;
-}
-
-.profile-stats__overview {
-  display: flex;
-  gap: 24px;
-  font-size: 14px;
-  color: #303133;
-  margin-bottom: 12px;
-}
-
-.profile-stats__group {
-  margin-top: 12px;
-}
-
-.profile-stats__group-title {
-  font-size: 12px;
-  color: #909399;
-  margin-bottom: 6px;
-}
-
-.profile-stats__grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(130px, 1fr));
-  gap: 8px;
-}
-
-.profile-stats__item {
-  display: flex;
-  justify-content: space-between;
-  padding: 6px 10px;
-  background: #f5f7fa;
-  border-radius: 4px;
-  font-size: 13px;
-}
-
-.profile-stats__label {
-  color: #606266;
-}
-
-.profile-stats__value {
-  color: #303133;
-  font-weight: 600;
-}
-
-.profile-section__disclaimer {
-  margin: 12px 0 0;
-  font-size: 12px;
-  color: #909399;
-}
-
 .section-toggles {
   display: flex;
   flex-direction: column;
   gap: 8px;
   width: 100%;
 }
-
 .section-toggles__row {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  font-size: 14px;
-  color: #606266;
+  font-size: 13.5px;
+  color: var(--gx-ink-2);
+}
+
+@media (max-width: 900px) {
+  .me-name {
+    flex-wrap: wrap;
+  }
+  .me-name :deep(.pg-title) {
+    font-size: 18px;
+  }
+  .me-sub {
+    flex-wrap: wrap;
+    gap: 4px 12px;
+    white-space: normal;
+  }
+  .me-bar-row {
+    grid-template-columns: minmax(64px, 84px) minmax(0, 1fr) 24px;
+    gap: 8px;
+  }
 }
 </style>

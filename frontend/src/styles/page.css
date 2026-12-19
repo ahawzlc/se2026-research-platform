@@ -1,0 +1,418 @@
+/*
+ * 登录后的功能页（看板、会议、成果……）与页面交接的样式，全部挂在 .dsh 下，
+ * 与 dash.css 共用同一套面板语言（.panel / .panel-head / .row / .gx-chip）。
+ */
+.dsh {
+  /* ---- 主列与页面根 ---- */
+  .shell-view {
+    position: relative;
+    min-width: 0;
+  }
+  &.is-fill .home-main {
+    min-height: calc(100dvh - 40px);
+  }
+  .shell-view.is-fill {
+    display: flex;
+    flex: 1;
+    flex-direction: column;
+    min-height: 0;
+  }
+  /* 页面根：一列玻璃块，块间 16px；满高页面自己滚 */
+  .pg {
+    display: grid;
+    /* 单列钉为容器宽：行内不换行的花体字、按钮组才不会把整列撑歪 */
+    grid-template-columns: minmax(0, 1fr);
+    gap: 16px;
+    align-content: start;
+    min-width: 0;
+  }
+  /* 三个 dashboard：块之间 18px；用 flex 而不是 grid，免得面板的 .panel--N 跨列规则落到了页面根上 */
+  .pg--dash {
+    display: flex;
+    flex-direction: column;
+    gap: 18px;
+    min-width: 0;
+  }
+  .pg--fill {
+    display: flex;
+    flex: 1;
+    flex-direction: column;
+    gap: 12px;
+    min-height: 0;
+  }
+  .pg--fill > * {
+    min-height: 0;
+  }
+  .pg-grow {
+    flex: 1;
+    min-height: 0;
+  }
+
+  /* ---- 页面头：色块图标 + 标题 + 作用域 + 动作 ---- */
+  .pg-head {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    min-width: 0;
+    padding: 4px 6px 0;
+  }
+  .pg-title {
+    margin: 0;
+    overflow: hidden;
+    font-size: 20px;
+    font-weight: 800;
+    letter-spacing: -0.01em;
+    line-height: 1.2;
+    color: var(--gx-ink);
+    white-space: nowrap;
+    text-overflow: ellipsis;
+  }
+  .pg-scope {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    min-width: 0;
+  }
+  .pg-actions {
+    display: flex;
+    flex: none;
+    align-items: center;
+    gap: 8px;
+    margin-left: auto;
+  }
+  .pg-actions .el-button + .el-button {
+    margin-left: 0;
+  }
+
+  /* 作用域胶囊：一颗所属课题组的色点 + 名称，点开切换，右侧可回 dashboard */
+  .scope-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    min-width: 0;
+  }
+  .scope-select .el-select__wrapper {
+    height: 30px;
+    min-height: 30px;
+    padding: 2px 10px;
+    border-radius: 999px;
+    background: rgb(255 255 255 / 56%);
+    box-shadow: 0 0 0 1px rgb(95 106 142 / 20%) inset;
+    font-size: 12.5px;
+    font-weight: 600;
+  }
+  .scope-select .el-select__wrapper::before {
+    content: '';
+    flex: none;
+    width: 8px;
+    height: 8px;
+    margin-right: 6px;
+    border-radius: 50%;
+    background: var(--tint, transparent);
+  }
+  .scope-select .el-select__selected-item,
+  .scope-select .el-select__placeholder.is-transparent {
+    font-size: 12.5px;
+    font-weight: 600;
+    color: var(--gx-ink-2);
+  }
+  .scope-select .el-select__caret {
+    font-size: 12px;
+    color: var(--gx-ink-3);
+  }
+  .scope-home {
+    display: inline-grid;
+    flex: none;
+    place-items: center;
+    width: 30px;
+    height: 30px;
+    border-radius: 999px;
+    background: rgb(255 255 255 / 46%);
+    color: var(--gx-ink-3);
+    text-decoration: none;
+    transition:
+      background-color 160ms ease,
+      color 160ms ease;
+  }
+  .scope-home:hover {
+    background: rgb(255 255 255 / 76%);
+    color: var(--gx-indigo);
+  }
+
+  /* ---- 工具条：页面头下面的一行筛选 ---- */
+  .pg-toolbar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+    min-width: 0;
+  }
+  .pg-toolbar > .pg-spacer {
+    flex: 1;
+  }
+  .pg-toolbar .pg-search {
+    width: min(280px, 100%);
+  }
+
+  /* ---- 空态：一块色块图标、一句话、一个动作 ---- */
+  .pg-empty {
+    display: grid;
+    justify-items: center;
+    gap: 4px;
+    padding: 36px 16px;
+    text-align: center;
+  }
+  .pg-empty b {
+    margin-top: 8px;
+    font-size: 14px;
+    font-weight: 700;
+    color: var(--gx-ink-2);
+  }
+  .pg-empty span {
+    max-width: 46ch;
+    font-size: 12.5px;
+    line-height: 1.55;
+    color: var(--gx-ink-3);
+  }
+  .pg-empty-action {
+    margin-top: 10px;
+  }
+
+  /* ---- 加载：一排排骨架条，不用转圈 ---- */
+  .pg-skeleton {
+    display: grid;
+    gap: 12px;
+    /* 数据很快就回来时不闪骨架：300ms 内加载完，骨架根本没露面（页面交接最长等到 450ms） */
+    opacity: 0;
+    animation: pg-skeleton-show 1ms linear 300ms forwards;
+  }
+  .pg-skeleton i {
+    display: block;
+    height: 14px;
+    border-radius: 7px;
+    background: linear-gradient(
+      90deg,
+      rgb(255 255 255 / 38%) 25%,
+      rgb(255 255 255 / 74%) 37%,
+      rgb(255 255 255 / 38%) 63%
+    );
+    background-size: 400% 100%;
+    animation: pg-shimmer 1.4s ease infinite;
+  }
+  .pg-skeleton i:nth-child(3n) {
+    width: 72%;
+  }
+  .pg-skeleton i:nth-child(3n + 1) {
+    width: 92%;
+  }
+
+  /* ---- 列表反馈：增删一条时的 160ms 进出 ---- */
+  .list {
+    position: relative;
+  }
+  .list-enter-active,
+  .list-leave-active {
+    transition:
+      opacity 160ms ease,
+      transform 160ms ease;
+  }
+  .list-enter-from,
+  .list-leave-to {
+    opacity: 0;
+    transform: translateY(-4px);
+  }
+  .list-leave-active {
+    position: absolute;
+    width: 100%;
+  }
+  .list-move {
+    transition: transform 200ms var(--gx-ease);
+  }
+
+  /* ---- 顶栏浮层：通知面板与跳转列表压在内容上，用最实的一档玻璃保证可读 ---- */
+  .notice,
+  .jump-list {
+    background: linear-gradient(135deg, rgb(255 255 255 / 97%), rgb(255 255 255 / 92%));
+    -webkit-backdrop-filter: blur(28px) saturate(165%);
+    backdrop-filter: blur(28px) saturate(165%);
+  }
+
+  /* ---- 顶栏通知面板 ---- */
+  button.top-link {
+    padding: 0 12px;
+    border: 0;
+    background: none;
+    font-family: inherit;
+    cursor: pointer;
+  }
+  .notice {
+    position: absolute;
+    top: calc(100% + 10px);
+    right: 10px;
+    z-index: 30;
+    width: min(360px, calc(100vw - 32px));
+    padding: 12px 8px 8px;
+    border-radius: var(--gx-r-md);
+    transform-origin: top right;
+    animation: pg-pop 160ms var(--gx-ease);
+  }
+  .notice-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    margin-bottom: 4px;
+    padding: 2px 10px 8px;
+    border-bottom: 1px solid rgb(95 106 142 / 16%);
+  }
+  .notice-head b {
+    font-size: 13.5px;
+    font-weight: 700;
+    color: var(--gx-ink);
+  }
+  .notice-list {
+    display: grid;
+    gap: 2px;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+  .notice-item {
+    display: flex;
+    gap: 10px;
+    width: 100%;
+    padding: 8px 10px;
+    border: 0;
+    border-radius: 12px;
+    background: none;
+    text-align: left;
+    cursor: pointer;
+    transition: background-color 160ms ease;
+  }
+  .notice-item:hover {
+    background: rgb(37 99 235 / 8%);
+  }
+  .notice-dot {
+    flex: none;
+    width: 7px;
+    height: 7px;
+    margin-top: 6px;
+    border-radius: 50%;
+    background: transparent;
+  }
+  .notice-item.is-unread .notice-dot {
+    background: var(--gx-cobalt);
+  }
+  .notice-body {
+    display: grid;
+    min-width: 0;
+    line-height: 1.35;
+  }
+  .notice-body b {
+    overflow: hidden;
+    font-size: 13px;
+    font-weight: 600;
+    color: var(--gx-ink);
+    white-space: nowrap;
+    text-overflow: ellipsis;
+  }
+  .notice-item:not(.is-unread) .notice-body b {
+    font-weight: 500;
+    color: var(--gx-ink-2);
+  }
+  .notice-body em {
+    font-style: normal;
+    font-size: 12px;
+    color: var(--gx-ink-3);
+  }
+
+  /* 站内跳回 dashboard 时面板不再逐个入场（否则每次都整片闪一遍）；只有冷启动那一次保留 */
+  &.is-warm .gx-enter {
+    animation: none;
+  }
+
+  @media (max-width: 900px) {
+    .pg {
+      gap: 12px;
+    }
+    .pg-head {
+      flex-wrap: wrap;
+      gap: 8px 10px;
+      padding-top: 2px;
+    }
+    .pg-title {
+      font-size: 17px;
+    }
+    /* 动作换到第二行靠右，标题与作用域占第一行 */
+    .pg-actions {
+      order: 4;
+      width: 100%;
+      justify-content: flex-end;
+    }
+    .pg-actions .el-button {
+      flex: 1;
+    }
+    .pg-scope {
+      order: 3;
+    }
+    .pg-empty {
+      padding: 28px 12px;
+    }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .list-enter-active,
+    .list-leave-active,
+    .list-move {
+      transition: opacity 120ms linear;
+    }
+    .list-enter-from,
+    .list-leave-to {
+      transform: none;
+    }
+    .notice {
+      animation: none;
+    }
+    .pg-skeleton i {
+      animation: none;
+    }
+  }
+}
+
+/* 作用域下拉的选项挂在 body 下（在 .dsh 之外），色点要全局生效 */
+.scope-option {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+.scope-dot {
+  flex: none;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+}
+
+@keyframes pg-skeleton-show {
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes pg-shimmer {
+  from {
+    background-position: 100% 50%;
+  }
+  to {
+    background-position: 0 50%;
+  }
+}
+
+@keyframes pg-pop {
+  from {
+    opacity: 0;
+    transform: translateY(-6px) scale(0.98);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}

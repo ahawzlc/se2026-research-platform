@@ -4,7 +4,11 @@ import { PrismaService } from '../prisma/prisma.service';
 import { ActivityService } from '../activity/activity.service';
 import { ActivityType } from '../activity/activity.constants';
 import { BizException } from '../common/result';
-import { formatDateTime, toIdString } from '../common/datetime';
+import {
+  beijingDayRange,
+  formatDateTime,
+  toIdString,
+} from '../common/datetime';
 import {
   parseId,
   requireId,
@@ -163,6 +167,11 @@ export class MeetingsService {
       const projectId = parseId(query.projectId);
       where.projectId = projectId === null ? BigInt(-1) : projectId;
     }
+    // from/to 按北京时间自然日过滤 heldAt（docs/01 会议列表口径，含端点）
+    if (query.from || query.to) {
+      where.heldAt = this.heldAtRange(query.from, query.to);
+    }
+    const order = query.order ?? 'desc';
 
     const [total, rows] = await Promise.all([
       this.prisma.meeting.count({ where }),
@@ -185,8 +194,8 @@ export class MeetingsService {
             orderBy: { createdAt: 'asc' },
           },
         },
-        // MySQL 里 DESC 排序时 NULL 排最后，未填时间的会议排在最后
-        orderBy: [{ heldAt: 'desc' }, { id: 'desc' }],
+        // MySQL 里 DESC 排序时 NULL 排最后，未填时间的会议排在最后（ASC 时排最前）
+        orderBy: [{ heldAt: order }, { id: order }],
         skip: (page - 1) * size,
         take: size,
       }),
@@ -422,6 +431,31 @@ export class MeetingsService {
   }
 
   // ---------------------------------------------------------------- 内部
+
+  /**
+   * 把 from/to（北京时间 yyyy-MM-dd）换成 heldAt 的查询区间。
+   *
+   * 一个北京自然日覆盖 [前一天 16:00 UTC, 当天 16:00 UTC)；from/to 都是含端点的闭区间。
+   * 不存在的日期（如 2026-02-30）或 from 晚于 to 直接 400，不静默截成空列表。
+   */
+  private heldAtRange(
+    fromParam?: string,
+    toParam?: string,
+  ): Prisma.DateTimeFilter {
+    const from = fromParam ? beijingDayRange(fromParam) : null;
+    const to = toParam ? beijingDayRange(toParam) : null;
+    if ((fromParam && !from) || (toParam && !to)) {
+      throw BizException.param('from/to 必须为有效的日期（yyyy-MM-dd）');
+    }
+    if (from && to && from.start.getTime() > to.start.getTime()) {
+      throw BizException.param('from 不能晚于 to');
+    }
+    return {
+      ...(from ? { gte: from.start } : {}),
+      // end 是「下一自然日的起点」，用 lt 恰好把 to 当天整日包含进来
+      ...(to ? { lt: to.end } : {}),
+    };
+  }
 
   /** 取会议并校验访问权限（红线 9） */
   private async requireMeeting(idParam: string, userId: string) {
