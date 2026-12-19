@@ -139,6 +139,8 @@ export interface ProfileSectionPortrait {
 /** 标签候选（本人设置面板） */
 export interface ProfileTagCandidates {
   available: { tag: string; count: number }[]
+  /** 预设研究方向（只作可选清单，不自动填充） */
+  presets: string[]
   selected: string[]
   defaults: string[]
 }

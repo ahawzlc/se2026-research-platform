@@ -62,6 +62,34 @@ export type ProfilePortraitVisibility =
 export const PROFILE_TAG_MAX = 12;
 
 /**
+ * 预设研究方向标签（2026-12-19）。
+ *
+ * 用途：**只作可选清单**，绝不自动填充。
+ * 理由：画像是自我声明——替用户挂上他没做过的方向，别人会据此误判他的研究领域。
+ * 所以没有文献标签的人看到的是「一份可以挑的清单 + 引导」，而不是被凑满 12 个。
+ *
+ * 取值刻意与站内已有的标签体系（community_tag 的 course/competition 类）错开：
+ * 那套是「竞赛 / 课程」，这里要的是「研究领域」。
+ */
+export const PRESET_RESEARCH_TAGS = [
+  '机器学习',
+  '大语言模型',
+  '数据挖掘',
+  '知识图谱',
+  '计算机视觉',
+  '自然语言处理',
+  '推荐系统',
+  '软件工程',
+  '分布式系统',
+  '网络安全',
+  '人机交互',
+  '量化分析',
+] as const;
+
+/** 自定义 / 预设标签的单个长度上限（与 user_profile_tag.tag VARCHAR(50) 对齐） */
+export const PROFILE_TAG_LENGTH_MAX = 50;
+
+/**
  * 对外 UID 的字符集：U 前缀 + 10 位数字。
  *
  * 选数字段而非纯随机串的原因：便于人工口述与核对（形如 U0000000123），

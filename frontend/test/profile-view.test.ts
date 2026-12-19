@@ -116,11 +116,13 @@ beforeEach(() => {
       { tag: 'LLM', count: 9 },
       { tag: 'CSV', count: 4 }
     ],
+    presets: ['机器学习', '知识图谱'],
     selected: [],
     defaults: ['LLM', 'CSV']
   })
   friendsApi.updateProfileTags.mockResolvedValue({
     available: [],
+    presets: [],
     selected: ['LLM'],
     defaults: []
   })
@@ -372,9 +374,10 @@ describe('ProfileView 个人画像', () => {
     expect(wrapper.findAll('.profile-section')).toHaveLength(3)
   })
 
-  it('没有可用标签：本人视角给引导文案', async () => {
+  it('没有文献也没有已选：给引导文案，并且仍能挑预设标签', async () => {
     friendsApi.fetchProfileTagCandidates.mockResolvedValue({
       available: [],
+      presets: ['机器学习', '知识图谱'],
       selected: [],
       defaults: []
     })
@@ -386,10 +389,14 @@ describe('ProfileView 个人画像', () => {
     const wrapper = mountView()
     await flushPromises()
 
-    expect(wrapper.text()).toContain('还没有可用的方向标签')
+    expect(wrapper.text()).toContain('还没有选择方向标签')
+    // 预设清单照常可挑（不自动填充）
+    expect(wrapper.text()).toContain('机器学习')
+    expect(wrapper.text()).toContain('知识图谱')
+    expect(friendsApi.updateProfileTags).not.toHaveBeenCalled()
   })
 
-  it('本人视角点标签：未勾选过时以 defaults 为底，保存后回填', async () => {
+  it('本人视角点可添加的标签：追加到已选并保存', async () => {
     friendsApi.fetchProfileSections.mockResolvedValue({
       ...SECTIONS_ALL,
       portrait: PORTRAIT_FULL
@@ -403,8 +410,31 @@ describe('ProfileView 个人画像', () => {
     await tag!.trigger('click')
     await flushPromises()
 
-    // defaults 是 ['LLM','CSV']，点上 CSV 等于取消它
-    expect(friendsApi.updateProfileTags).toHaveBeenCalledWith(['LLM'])
+    // 已选本来是空，点 CSV 就是只选它
+    expect(friendsApi.updateProfileTags).toHaveBeenCalledWith(['CSV'])
+  })
+
+  it('自定义标签：输入后回车提交，保存并清空输入框', async () => {
+    friendsApi.fetchProfileSections.mockResolvedValue({
+      ...SECTIONS_ALL,
+      portrait: PORTRAIT_FULL
+    })
+
+    const wrapper = mountView()
+    await flushPromises()
+
+    const input = wrapper.find('.me-tag-custom input')
+    expect(input.exists()).toBe(true)
+    await input.setValue('图神经网络')
+
+    const addBtn = wrapper
+      .findAll('.me-tag-custom button')
+      .find((button) => button.text().trim() === '添加')
+    expect(addBtn).toBeTruthy()
+    await addBtn!.trigger('click')
+    await flushPromises()
+
+    expect(friendsApi.updateProfileTags).toHaveBeenCalledWith(['图神经网络'])
   })
 
   it('他人视角标签只读：不可点击、不调保存接口', async () => {

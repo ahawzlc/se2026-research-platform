@@ -106,6 +106,8 @@ const portraitVisibility = computed<ProfilePortraitVisibility>(() => {
 /** 标签候选（只在本人视角拉） */
 const tagCandidates = ref<ProfileTagCandidates | null>(null)
 const tagSaving = ref(false)
+/** 自定义标签输入框 */
+const tagInput = ref('')
 
 async function loadTagCandidates(): Promise<void> {
   if (!isSelfView.value) return
@@ -116,42 +118,95 @@ async function loadTagCandidates(): Promise<void> {
   }
 }
 
+/** 已展示的标签（本人视角以候选接口为准，他人视角用画像板块返回的） */
+const shownTags = computed(() => {
+  if (!isSelfView.value || !tagCandidates.value) {
+    return sections.value?.portrait?.tags ?? []
+  }
+  const { selected, available } = tagCandidates.value
+  const countOf = new Map(available.map((row) => [row.tag, row.count]))
+  return selected.map((tag) => ({ tag, count: countOf.get(tag) ?? 0, selected: true }))
+})
+
+/** 可添加的标签：我的文献标签 + 预设清单，去掉已选的 */
+const addableTags = computed(() => {
+  if (!tagCandidates.value) return []
+  const { available, presets, selected } = tagCandidates.value
+  const chosen = new Set(selected)
+  const rows = [
+    ...available.map((row) => ({ tag: row.tag, count: row.count })),
+    ...presets.map((tag) => ({ tag, count: 0 }))
+  ]
+  const seen = new Set<string>()
+  return rows.filter((row) => {
+    if (chosen.has(row.tag) || seen.has(row.tag)) return false
+    seen.add(row.tag)
+    return true
+  })
+})
+
+/** 还能再加几个 */
+const tagRemaining = computed(() => 12 - (tagCandidates.value?.selected.length ?? 0))
+
 /**
- * 勾选 / 取消一个标签。
+ * 保存一组标签并刷新候选。
  *
- * 空白时展示的是 defaults（未勾选过），勾第一个就以 defaults 为底，
- * 否则用户点一下会突然只剩那一个标签。
+ * 返回 false 表示没保存（超限或请求失败），调用方据此决定是否清输入框。
  */
-async function toggleTag(tag: string): Promise<void> {
-  if (!tagCandidates.value || tagSaving.value) return
-  const current =
-    tagCandidates.value.selected.length > 0
-      ? tagCandidates.value.selected
-      : tagCandidates.value.defaults
-  const next = current.includes(tag) ? current.filter((item) => item !== tag) : [...current, tag]
+async function saveTags(next: string[]): Promise<boolean> {
+  if (tagSaving.value) return false
+  if (next.length > 12) {
+    ElMessage.warning('最多展示 12 个标签')
+    return false
+  }
   tagSaving.value = true
   try {
     tagCandidates.value = await friendsApi.updateProfileTags(next)
-    // 画像板块立刻反映（无需整页重拉）
-    if (sections.value?.portrait) {
-      const selected = new Set(tagCandidates.value.selected)
-      sections.value = {
-        ...sections.value,
-        portrait: {
-          ...sections.value.portrait,
-          tags: sections.value.portrait.tags.map((item) => ({
-            ...item,
-            selected: selected.has(item.tag)
-          }))
-        }
+    // 画像板块里的标签也一起刷新（后端按已选集合重新聚合）
+    if (profile.value) {
+      try {
+        sections.value = await friendsApi.fetchProfileSections(profile.value.id)
+      } catch {
+        // 板块刷新失败不影响标签本身已保存
       }
     }
     ElMessage.success('方向标签已更新')
+    return true
   } catch {
     // 提示由拦截器统一处理
+    return false
   } finally {
     tagSaving.value = false
   }
+}
+
+/** 加一个标签（预设 / 文献标签 / 自定义） */
+async function addTag(tag: string): Promise<void> {
+  if (!tagCandidates.value) return
+  const done = await saveTags([...tagCandidates.value.selected, tag])
+  if (done) tagInput.value = ''
+}
+
+/** 去掉一个标签 */
+async function removeTag(tag: string): Promise<void> {
+  if (!tagCandidates.value) return
+  await saveTags(tagCandidates.value.selected.filter((item) => item !== tag))
+}
+
+/** 提交自定义标签：去空白、长度与去重检查 */
+async function submitCustomTag(): Promise<void> {
+  const tag = tagInput.value.trim()
+  if (!tag) return
+  if (tag.length > 50) {
+    ElMessage.warning('单个标签最长 50 个字符')
+    return
+  }
+  if (tagCandidates.value?.selected.includes(tag)) {
+    ElMessage.warning('这个标签已经在展示列表里了')
+    tagInput.value = ''
+    return
+  }
+  await addTag(tag)
 }
 
 /** 六维 / 课题组分布条的最大值（画条形宽度用） */
@@ -852,30 +907,76 @@ async function copyUid(): Promise<void> {
             <div class="me-portrait-tags__head">
               <span class="me-label">研究方向</span>
               <span v-if="profile.isSelf && tagCandidates" class="me-portrait-tags__hint">
-                点标签切换展示（最多 12 个）
+                最多 12 个，可以自己填
               </span>
             </div>
-            <div v-if="sections.portrait.tags.length" class="me-tag-cloud">
+
+            <!-- 已展示：本人可点掉，他人只读 -->
+            <div v-if="shownTags.length" class="me-tag-cloud">
               <button
-                v-for="item in sections.portrait.tags"
+                v-for="item in shownTags"
                 :key="item.tag"
                 type="button"
                 class="me-tag"
                 :class="{ 'is-on': item.selected, 'is-static': !profile.isSelf }"
                 :disabled="!profile.isSelf || tagSaving"
-                @click="profile.isSelf && toggleTag(item.tag)"
+                :title="profile.isSelf ? '点击取消展示' : undefined"
+                @click="profile.isSelf && removeTag(item.tag)"
               >
                 {{ item.tag }}
-                <i class="gx-num">{{ item.count }}</i>
+                <!-- 预设 / 自定义标签背后没有文献，计数 0 时不显示数字 -->
+                <i v-if="item.count > 0" class="gx-num">{{ item.count }}</i>
+                <i v-else-if="profile.isSelf" class="me-tag-cross">×</i>
               </button>
             </div>
             <p v-else class="me-portrait-empty">
               {{
                 profile.isSelf
-                  ? '还没有可用的方向标签——上传带标签的文献后会自动出现在这里'
+                  ? '还没有选择方向标签——从下面挑几个，或者自己填一个'
                   : '暂无研究方向标签'
               }}
             </p>
+
+            <template v-if="profile.isSelf && tagCandidates">
+              <!-- 可添加：我的文献标签 + 预设清单（不自动填充，由用户自己挑） -->
+              <div v-if="addableTags.length" class="me-tag-add">
+                <span class="me-tag-add__label">可添加</span>
+                <div class="me-tag-cloud">
+                  <button
+                    v-for="row in addableTags"
+                    :key="row.tag"
+                    type="button"
+                    class="me-tag me-tag--ghost"
+                    :disabled="tagSaving || tagRemaining <= 0"
+                    @click="addTag(row.tag)"
+                  >
+                    {{ row.tag }}
+                    <i v-if="row.count > 0" class="gx-num">{{ row.count }}</i>
+                  </button>
+                </div>
+              </div>
+
+              <!-- 自定义：预设里没有的方向也能填 -->
+              <div class="me-tag-custom">
+                <el-input
+                  v-model="tagInput"
+                  size="small"
+                  maxlength="50"
+                  placeholder="自定义方向，如 图神经网络"
+                  :disabled="tagSaving || tagRemaining <= 0"
+                  @keyup.enter="submitCustomTag"
+                />
+                <el-button
+                  size="small"
+                  type="primary"
+                  :loading="tagSaving"
+                  :disabled="!tagInput.trim() || tagRemaining <= 0"
+                  @click="submitCustomTag"
+                >
+                  添加
+                </el-button>
+              </div>
+            </template>
           </div>
         </section>
       </template>
@@ -1205,6 +1306,39 @@ async function copyUid(): Promise<void> {
   margin: 0;
   font-size: 12.5px;
   color: var(--gx-ink-3);
+}
+/* 已展示标签上的删除叉（计数 0 时替代数字） */
+.me-tag-cross {
+  font-style: normal;
+  opacity: 0.72;
+}
+/* 可添加：描边幽灵样式，与已展示的实心标签区分 */
+.me-tag--ghost {
+  background: transparent;
+  box-shadow: inset 0 0 0 1px rgb(95 106 142 / 22%);
+  color: var(--gx-ink-2);
+  font-weight: 500;
+}
+.me-tag--ghost:hover:not(:disabled) {
+  background: rgb(37 99 235 / 10%);
+  box-shadow: inset 0 0 0 1px rgb(37 99 235 / 28%);
+  color: var(--gx-cobalt-deep);
+}
+.me-tag-add {
+  display: grid;
+  gap: 6px;
+  margin-top: 12px;
+}
+.me-tag-add__label {
+  font-size: 12px;
+  color: var(--gx-ink-3);
+}
+.me-tag-custom {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  max-width: 380px;
+  margin-top: 12px;
 }
 
 /* ---- 参与足迹 ---- */

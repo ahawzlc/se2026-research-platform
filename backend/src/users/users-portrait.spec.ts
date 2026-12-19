@@ -258,7 +258,7 @@ describe('UsersService.getProfileSections 个人画像', () => {
 });
 
 describe('UsersService 画像标签自选', () => {
-  it('候选：我的文献标签按计数降序 + 已勾选 + 默认前 6 个', async () => {
+  it('候选：我的文献标签按计数降序 + 预设清单 + 已勾选 + 默认前 6 个', async () => {
     const { service, prisma } = createService();
     prisma.literatureTag.groupBy.mockResolvedValue([
       { tag: 'LLM', _count: { _all: 9 } },
@@ -274,11 +274,23 @@ describe('UsersService 画像标签自选', () => {
     ]);
     expect(result.selected).toEqual(['CSV']);
     expect(result.defaults).toEqual(['LLM', 'CSV']);
+    // 预设清单可挑，但不自动填充；已在我的文献标签里的不重复列出
+    expect(result.presets).toContain('机器学习');
+    expect(result.presets).not.toContain('LLM');
+    expect(result.presets).not.toContain('CSV');
     // 只查自己的文献标签
     const groupByCalls = prisma.literatureTag.groupBy.mock.calls as [
       { where: { literature: { uploaderId: bigint } } },
     ][];
     expect(groupByCalls[0][0].where.literature.uploaderId).toBe(1n);
+  });
+
+  it('没有任何文献：available 为空，但预设清单仍在（不是空手）', async () => {
+    const { service } = createService();
+    const result = await service.getProfileTagCandidates('1');
+    expect(result.available).toEqual([]);
+    expect(result.defaults).toEqual([]);
+    expect(result.presets.length).toBeGreaterThan(0);
   });
 
   it('保存：全量覆盖（旧的软删、新的按顺序 upsert）', async () => {
@@ -326,6 +338,24 @@ describe('UsersService 画像标签自选', () => {
       { code: 400 },
     );
     expect(prisma.userProfileTag.updateMany).not.toHaveBeenCalled();
+  });
+
+  it('保存：自定义标签超长（>50）→ 400 且不写库', async () => {
+    const { service, prisma } = createService();
+    await expect(
+      service.updateProfileTags('1', ['x'.repeat(51)]),
+    ).rejects.toMatchObject({ code: 400 });
+    expect(prisma.userProfileTag.updateMany).not.toHaveBeenCalled();
+  });
+
+  it('保存：自定义标签（不在文献里）也能存', async () => {
+    const { service, prisma } = createService();
+    await service.updateProfileTags('1', ['图神经网络']);
+    expect(prisma.userProfileTag.upsert).toHaveBeenCalledWith(
+      expect.objectContaining({
+        create: { userId: 1n, tag: '图神经网络', sortOrder: 0 },
+      }),
+    );
   });
 
   it('保存空数组：全部取消（仍是覆盖语义）', async () => {

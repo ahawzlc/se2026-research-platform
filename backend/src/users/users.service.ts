@@ -19,6 +19,8 @@ import {
   PROFILE_SECTION_KEYS,
   PROFILE_SECTION_TOGGLE_VALUES,
   PROFILE_TAG_MAX,
+  PROFILE_TAG_LENGTH_MAX,
+  PRESET_RESEARCH_TAGS,
   PROFILE_VISIBILITIES,
   type ProfilePortraitVisibility,
   type ProfileSectionToggle,
@@ -165,6 +167,8 @@ export interface ProfileSectionPortrait {
 export interface ProfileTagCandidates {
   /** 我所有文献标签及计数，按计数降序 */
   available: { tag: string; count: number }[];
+  /** 预设研究方向（只作可选清单，不自动填充；已在我的文献标签里的不重复列出） */
+  presets: string[];
   /** 已勾选展示的标签 */
   selected: string[];
   /** 未勾选过时前端预览用的默认值（计数最高的前几个） */
@@ -606,11 +610,14 @@ export class UsersService {
     ];
   }
 
-  /** 标签候选：我的文献标签 + 已勾选 + 默认值（本人设置面板用） */
+  /** 标签候选：文献标签 + 预设清单 + 已勾选 + 默认值（本人设置面板用） */
   async getProfileTagCandidates(userId: string): Promise<ProfileTagCandidates> {
     const [available, selected] = await this.loadTagData(BigInt(userId));
+    // 预设清单：已在我的文献标签里的不重复列出（避免同一标签出现两次）
+    const mine = new Set(available.map((row) => row.tag));
     return {
       available,
+      presets: PRESET_RESEARCH_TAGS.filter((tag) => !mine.has(tag)),
       selected,
       defaults: available.slice(0, 6).map((row) => row.tag),
     };
@@ -634,6 +641,15 @@ export class UsersService {
     ];
     if (normalized.length > PROFILE_TAG_MAX) {
       throw BizException.param(`最多展示 ${PROFILE_TAG_MAX} 个标签`);
+    }
+    // 自定义标签也要有长度上限（VARCHAR(50)），超长在写库前先拦掉
+    const tooLong = normalized.find(
+      (tag) => tag.length > PROFILE_TAG_LENGTH_MAX,
+    );
+    if (tooLong !== undefined) {
+      throw BizException.param(
+        `单个标签最长 ${PROFILE_TAG_LENGTH_MAX} 个字符：${tooLong}`,
+      );
     }
 
     await this.prisma.$transaction(async (tx) => {
