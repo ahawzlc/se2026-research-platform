@@ -1,0 +1,300 @@
+.side {
+  position: sticky;
+  top: 16px;
+  display: flex;
+  flex-direction: column;
+  height: calc(100vh - 32px);
+  min-height: 520px;
+  border-radius: var(--gx-r-xl);
+  overflow: hidden;
+}
+.side-brand {
+  display: flex;
+  align-items: center;
+  flex: none;
+  height: 58px;
+  padding: 0 20px;
+  text-decoration: none;
+}
+
+/* ---- 树：行以导航为定位基准，高亮块垫在行下面 ---- */
+.side-nav {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  padding: 4px 12px 8px;
+  overflow-x: hidden;
+  overflow-y: auto;
+  scrollbar-width: thin;
+}
+.side-nav::-webkit-scrollbar {
+  width: 6px;
+}
+.side-nav::-webkit-scrollbar-thumb {
+  background: rgb(95 106 142 / 28%);
+  border: 0;
+}
+.side-mark {
+  position: absolute;
+  top: 0;
+  left: 0;
+  z-index: 0;
+  border-radius: 10px;
+  background: linear-gradient(135deg, rgb(37 99 235 / 14%), rgb(79 70 229 / 13%));
+  box-shadow: inset 0 0 0 1px rgb(79 70 229 / 28%);
+  pointer-events: none;
+  transition:
+    transform 320ms var(--gx-ease),
+    width 320ms var(--gx-ease),
+    height 320ms var(--gx-ease),
+    opacity 160ms ease;
+}
+.side-mark.is-hidden {
+  opacity: 0;
+}
+/* 行整体重排后直接落位，不从旧位置飞过来 */
+.side-mark.is-jump {
+  transition: opacity 160ms ease;
+}
+.side-item {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 32px;
+  padding: 0 10px 0 var(--pad, 12px);
+  border-radius: 10px;
+  font-size: 13.5px;
+  color: var(--gx-ink-2);
+  text-decoration: none;
+  transition:
+    background-color 160ms ease,
+    color 160ms ease;
+}
+.side-item span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.side-item em {
+  flex: none;
+  margin-left: auto;
+  font-style: normal;
+  font-size: 12px;
+  color: var(--gx-ink-3);
+}
+.side-item svg {
+  flex: none;
+  color: var(--gx-ink-3);
+  transition: color 160ms ease;
+}
+.side-item:hover {
+  background: rgb(255 255 255 / 52%);
+  color: var(--gx-ink);
+}
+.side-item.is-on,
+.side-item.is-on svg {
+  color: var(--gx-indigo);
+}
+.side-item.is-on {
+  color: var(--gx-ink);
+  font-weight: 600;
+}
+
+/* 节点行（首页 / 课题组 / 项目）：箭头 + 图标 + 名字 */
+.side-node {
+  padding-right: 6px;
+}
+.side-node.is-current {
+  color: var(--gx-ink);
+  font-weight: 600;
+}
+.side-node.is-root {
+  min-height: 36px;
+  font-size: 14px;
+}
+/* 课题组、项目与上一块内容之间留一口气 */
+.side-node:not(.is-root) {
+  margin-top: 6px;
+}
+.side-link {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: 1;
+  min-width: 0;
+  align-self: stretch;
+  color: inherit;
+  text-decoration: none;
+}
+/* 节点的名字是「我在哪个课题组 / 项目里」，不截断：放不下就换一行 */
+.side-link > span {
+  flex: 1;
+  overflow: visible;
+  padding: 6px 0;
+  line-height: 1.3;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.side-twist {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 20px;
+  height: 20px;
+  margin-left: -4px;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: none;
+  color: var(--gx-ink-4);
+  cursor: pointer;
+  transition:
+    transform 200ms var(--gx-ease),
+    background-color 160ms ease,
+    color 160ms ease;
+}
+.side-twist:hover {
+  background: rgb(255 255 255 / 60%);
+  color: var(--gx-ink);
+}
+.side-node.is-open .side-twist {
+  transform: rotate(90deg);
+}
+
+/* 账号区不做卡片套卡片：一条虚线分隔，靠留白归组 */
+.side-user {
+  flex: none;
+  margin: 2px 12px 10px;
+  padding: 12px 6px 2px;
+  border-top: 1px dashed rgb(95 106 142 / 24%);
+}
+.side-me {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  text-decoration: none;
+}
+.side-me-text {
+  display: grid;
+  min-width: 0;
+  line-height: 1.25;
+}
+.side-me-text b {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 14px;
+  font-weight: 700;
+  color: var(--gx-ink);
+}
+.side-me-text em {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-style: normal;
+  font-size: 12px;
+  color: var(--gx-ink-3);
+}
+/* 在自己的主页 / 账号设置里，底部的账号入口也亮着 */
+.side-me.router-link-active .side-me-text b {
+  color: var(--gx-indigo);
+}
+.side-action.router-link-active {
+  font-weight: 700;
+  color: var(--gx-indigo);
+}
+.side-me-arrow {
+  margin-left: auto;
+  color: var(--gx-ink-4);
+}
+.side-actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-top: 8px;
+  padding: 0 2px;
+}
+.side-action {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 0;
+  border: 0;
+  background: none;
+  font-size: 12px;
+  color: var(--gx-ink-3);
+  text-decoration: none;
+  cursor: pointer;
+}
+.side-action:hover {
+  color: var(--gx-ink);
+}
+.side-logout:hover {
+  color: #be123c;
+}
+
+@media (max-width: 900px) {
+  /* 窄屏：侧栏压成一条可横滑的导航条，树摊平成一排胶囊 */
+  .side {
+    position: static;
+    height: auto;
+    min-height: 0;
+    border-radius: var(--gx-r-lg);
+  }
+  .side-brand {
+    height: 46px;
+    padding: 0 16px;
+  }
+  .side-nav {
+    display: flex;
+    flex: none;
+    gap: 6px;
+    padding: 0 12px 10px;
+    overflow-x: auto;
+    overflow-y: hidden;
+    scrollbar-width: none;
+  }
+  .side-nav::-webkit-scrollbar {
+    display: none;
+  }
+  .side-mark {
+    display: none;
+  }
+  .side-item,
+  .side-item.is-root {
+    flex: none;
+    min-height: 34px;
+    padding: 0 12px 0 8px;
+    border-radius: 999px;
+    font-size: 13px;
+    white-space: nowrap;
+  }
+  .side-item.is-on {
+    background: rgb(37 99 235 / 12%);
+    box-shadow: inset 0 0 0 1px rgb(79 70 229 / 28%);
+  }
+  .side-node:not(.is-root) {
+    margin-top: 0;
+  }
+  .side-twist {
+    display: none;
+  }
+  .side-item em {
+    margin-left: 2px;
+  }
+  .side-user {
+    margin-top: 8px;
+  }
+}
+
+/* 减少动态：高亮块直接落位，不做滑动 */
+@media (prefers-reduced-motion: reduce) {
+  .side-mark {
+    transition: opacity 120ms linear;
+  }
+  .side-twist {
+    transition: none;
+  }
+}

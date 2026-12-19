@@ -64,7 +64,17 @@ export interface MeetingUpdatePayload {
 }
 
 /** 会议列表（分页，可按项目过滤，按 heldAt 倒序） */
-export function fetchMeetings(query?: PageQuery & { projectId?: string }) {
+export function fetchMeetings(
+  query?: PageQuery & {
+    projectId?: string
+    /** yyyy-MM-dd（北京时间，含端点），限定 heldAt 所在日期 */
+    from?: string
+    /** yyyy-MM-dd（北京时间，含端点），限定 heldAt 所在日期 */
+    to?: string
+    /** asc 按 heldAt 正序；默认倒序 */
+    order?: 'asc' | 'desc'
+  }
+) {
   return http.get<PageResult<MeetingItem>>('/api/v1/meetings', { params: query })
 }
 
