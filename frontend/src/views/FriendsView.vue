@@ -2,31 +2,33 @@
 import { computed, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
+import { UserPlus, Users } from '@lucide/vue'
 import { conversationsApi, friendsApi } from '@/api'
 import type { FriendItem, FriendRequestItem } from '@/api/friends'
+import PageHead from '@/shell/PageHead.vue'
+import EmptyState from '@/shell/EmptyState.vue'
 import UserAvatar from '@/components/UserAvatar.vue'
 import { useUserStore } from '@/store/user'
 
 /**
  * 好友页（线③ 卡 E-3）。
  *
- * 三个页签：
- *   - 好友：已互为好友的用户卡片，可发私信 / 删除好友；
- *   - 收到的申请：对方申请我，可同意 / 拒绝；
- *   - 发出的申请：我申请对方（等待处理），可撤回。
+ * 两个页签：
+ *   - 好友：已互为好友的用户，可发私信 / 移除；
+ *   - 申请：收到的申请（可接受 / 拒绝）与我发出的申请（可撤回）。
  *
- * 「通过 UID 添加好友」在页签顶部，输入对方 UID 即可发起申请。
+ * 「添加好友」在页面头，弹窗里输入对方 UID 即可发起申请。
  *
  * ## 从通知跳转（评审意见 E3）
  *
- * 铃铛点「好友申请」通知要落到「收到的申请」页签，
+ * 铃铛点「好友申请」通知要落到「申请」页签，
  * 所以挂载时要读 `route.query.tab`（铃铛跳的是 `/friends?tab=requests`）。
  */
 const route = useRoute()
 const router = useRouter()
 const userStore = useUserStore()
 
-type TabName = 'friends' | 'requests' | 'outgoing'
+type TabName = 'friends' | 'requests'
 
 const activeTab = ref<TabName>('friends')
 
@@ -37,8 +39,13 @@ const loading = ref(false)
 
 // ---------------------------------------------------------------- 加好友
 
+const addVisible = ref(false)
 const addUid = ref('')
 const adding = ref(false)
+
+function openAdd(): void {
+  addVisible.value = true
+}
 
 async function handleAddFriend(): Promise<void> {
   const uid = addUid.value.trim()
@@ -51,6 +58,7 @@ async function handleAddFriend(): Promise<void> {
     await friendsApi.createFriendRequest(uid)
     ElMessage.success('好友申请已发送')
     addUid.value = ''
+    addVisible.value = false
     await loadRequests()
   } catch {
     // 提示由拦截器统一处理
@@ -202,110 +210,141 @@ onMounted(loadAll)
  *
  * 铃铛点「好友申请」通知跳的是 `/friends?tab=requests`，
  * 若不读这个 query，用户会落在默认的「好友」页签，还得自己点一次。
+ * 旧链接里的 `tab=outgoing` 并入「申请」页签展示。
  */
-const TAB_NAMES: TabName[] = ['friends', 'requests', 'outgoing']
-
 function syncTabFromQuery(): void {
   const tab = route.query.tab
-  if (typeof tab === 'string' && TAB_NAMES.includes(tab as TabName)) {
-    activeTab.value = tab as TabName
+  if (tab === 'friends' || tab === 'requests') {
+    activeTab.value = tab
+  } else if (tab === 'outgoing') {
+    activeTab.value = 'requests'
   }
 }
 
 watch(() => route.query.tab, syncTabFromQuery, { immediate: true })
+
+/** 页签写回地址栏：分享出去的链接停在同一个页签 */
+function switchTab(tab: TabName): void {
+  activeTab.value = tab
+  void router.replace({ query: { ...route.query, tab } })
+}
 
 /** 待处理申请数（给页签角标） */
 const pendingCount = computed(() => incoming.value.length)
 </script>
 
 <template>
-  <div class="friends-page">
-    <el-card class="friends-add" shadow="never">
-      <div class="friends-add__row">
-        <el-input
-          v-model="addUid"
-          placeholder="输入对方 UID（如 U0000000123）添加好友"
-          clearable
-          @keyup.enter="handleAddFriend"
+  <div class="pg friends-page">
+    <PageHead>
+      <template #actions>
+        <el-button type="primary" @click="openAdd">添加好友</el-button>
+      </template>
+    </PageHead>
+
+    <!-- 页签：两颗胶囊，申请带待处理数 -->
+    <div class="pg-toolbar">
+      <button
+        type="button"
+        class="tab-chip"
+        :class="{ 'is-on': activeTab === 'friends' }"
+        @click="switchTab('friends')"
+      >
+        好友
+        <em v-if="friends.length > 0" class="gx-num">{{ friends.length }}</em>
+      </button>
+      <button
+        type="button"
+        class="tab-chip"
+        :class="{ 'is-on': activeTab === 'requests' }"
+        @click="switchTab('requests')"
+      >
+        申请
+        <span v-if="pendingCount > 0" class="gx-chip gx-chip--coral">{{ pendingCount }}</span>
+      </button>
+    </div>
+
+    <section class="panel gx-panel">
+      <div v-if="loading" class="pg-skeleton" aria-label="正在加载好友">
+        <i v-for="n in 4" :key="n"></i>
+      </div>
+
+      <!-- 好友 -->
+      <template v-else-if="activeTab === 'friends'">
+        <EmptyState
+          v-if="friends.length === 0"
+          :icon="Users"
+          tint="coral"
+          title="还没有好友，去加一个吧"
         >
-          <template #prepend>UID</template>
-        </el-input>
-        <el-button type="primary" :loading="adding" @click="handleAddFriend">加好友</el-button>
-      </div>
-      <div class="friends-add__hint">
-        UID 在对方的个人主页上可以看到。我的 UID：
-        <code>{{ userStore.userInfo?.publicUid || '未分配' }}</code>
-      </div>
-    </el-card>
+          <el-button type="primary" @click="openAdd">添加好友</el-button>
+        </EmptyState>
+        <TransitionGroup v-else name="list" tag="ul" class="friend-list list">
+          <li v-for="item in friends" :key="item.id" class="row friend-row">
+            <UserAvatar
+              :src="item.avatar"
+              :nickname="item.nickname"
+              :public-uid="item.publicUid"
+              :size="40"
+              :user-id="item.id"
+            />
+            <button type="button" class="row-body friend-body" @click="openProfile(item)">
+              <b>{{ displayName(item) }}</b>
+              <span>
+                @{{ item.publicUid }}
+                <template v-if="item.bio">· {{ item.bio }}</template>
+              </span>
+            </button>
+            <el-button
+              type="primary"
+              size="small"
+              :loading="actionLoading === item.id"
+              @click="handleChat(item)"
+            >
+              私信
+            </el-button>
+            <el-button
+              size="small"
+              :loading="actionLoading === item.id"
+              @click="handleRemove(item)"
+            >
+              移除
+            </el-button>
+          </li>
+        </TransitionGroup>
+      </template>
 
-    <el-tabs v-model="activeTab" class="friends-tabs">
-      <el-tab-pane label="好友" name="friends">
-        <el-skeleton v-if="loading" :rows="3" animated />
-        <el-empty v-else-if="friends.length === 0" description="还没有好友，去加一个吧" />
-        <div v-else class="friend-grid">
-          <div v-for="item in friends" :key="item.id" class="friend-card">
-            <div class="friend-card__head" @click="openProfile(item)">
+      <!-- 申请：收到的在上面，发出的在下面 -->
+      <template v-else>
+        <EmptyState
+          v-if="incoming.length === 0 && outgoing.length === 0"
+          :icon="UserPlus"
+          tint="amber"
+          title="没有待处理的申请"
+        >
+          <el-button type="primary" @click="openAdd">添加好友</el-button>
+        </EmptyState>
+        <template v-else>
+          <div v-if="incoming.length === 0" class="is-empty">没有待处理的申请</div>
+          <TransitionGroup v-else name="list" tag="ul" class="request-list list">
+            <li v-for="item in incoming" :key="item.requestId" class="row request-row">
               <UserAvatar
                 :src="item.avatar"
                 :nickname="item.nickname"
                 :public-uid="item.publicUid"
-                :size="48"
+                :size="36"
+                :user-id="item.id"
               />
-              <div class="friend-card__name">
-                <div class="friend-card__nickname">{{ displayName(item) }}</div>
-                <div class="friend-card__uid">{{ item.publicUid }}</div>
-              </div>
-            </div>
-            <p v-if="item.bio" class="friend-card__bio">{{ item.bio }}</p>
-            <div class="friend-card__actions">
-              <el-button
-                type="primary"
-                size="small"
-                :loading="actionLoading === item.id"
-                @click="handleChat(item)"
-              >
-                发私信
-              </el-button>
-              <el-button
-                size="small"
-                :loading="actionLoading === item.id"
-                @click="handleRemove(item)"
-              >
-                删除
-              </el-button>
-            </div>
-          </div>
-        </div>
-      </el-tab-pane>
-
-      <el-tab-pane name="requests">
-        <template #label>
-          <span>收到的申请</span>
-          <el-badge v-if="pendingCount > 0" :value="pendingCount" class="tab-badge" />
-        </template>
-        <el-empty v-if="incoming.length === 0" description="没有待处理的申请" />
-        <div v-else class="request-list">
-          <div v-for="item in incoming" :key="item.requestId" class="request-card">
-            <div class="request-card__head" @click="openProfile(item)">
-              <UserAvatar
-                :src="item.avatar"
-                :nickname="item.nickname"
-                :public-uid="item.publicUid"
-                :size="44"
-              />
-              <div class="request-card__name">
-                <div class="request-card__nickname">{{ displayName(item) }}</div>
-                <div class="request-card__time">{{ item.createdAt }}</div>
-              </div>
-            </div>
-            <div class="request-card__actions">
+              <button type="button" class="row-body friend-body" @click="openProfile(item)">
+                <b>{{ displayName(item) }}</b>
+                <span>@{{ item.publicUid }} · {{ item.createdAt }}</span>
+              </button>
               <el-button
                 type="primary"
                 size="small"
                 :loading="actionLoading === item.requestId"
                 @click="handleAccept(item)"
               >
-                同意
+                接受
               </el-button>
               <el-button
                 size="small"
@@ -314,172 +353,179 @@ const pendingCount = computed(() => incoming.value.length)
               >
                 拒绝
               </el-button>
-            </div>
-          </div>
-        </div>
-      </el-tab-pane>
+            </li>
+          </TransitionGroup>
 
-      <el-tab-pane label="发出的申请" name="outgoing">
-        <el-empty v-if="outgoing.length === 0" description="没有待处理的申请" />
-        <div v-else class="request-list">
-          <div v-for="item in outgoing" :key="item.requestId" class="request-card">
-            <div class="request-card__head" @click="openProfile(item)">
-              <UserAvatar
-                :src="item.avatar"
-                :nickname="item.nickname"
-                :public-uid="item.publicUid"
-                :size="44"
-              />
-              <div class="request-card__name">
-                <div class="request-card__nickname">{{ displayName(item) }}</div>
-                <div class="request-card__time">{{ item.createdAt }} · 等待对方处理</div>
-              </div>
-            </div>
-            <div class="request-card__actions">
-              <el-button
-                size="small"
-                :loading="actionLoading === item.requestId"
-                @click="handleWithdraw(item)"
-              >
-                撤回
-              </el-button>
-            </div>
-          </div>
-        </div>
-      </el-tab-pane>
-    </el-tabs>
+          <template v-if="outgoing.length > 0">
+            <div class="out-head">我发出的申请</div>
+            <TransitionGroup name="list" tag="ul" class="request-list list">
+              <li v-for="item in outgoing" :key="item.requestId" class="row request-row">
+                <UserAvatar
+                  :src="item.avatar"
+                  :nickname="item.nickname"
+                  :public-uid="item.publicUid"
+                  :size="36"
+                  :user-id="item.id"
+                />
+                <button type="button" class="row-body friend-body" @click="openProfile(item)">
+                  <b>{{ displayName(item) }}</b>
+                  <span>@{{ item.publicUid }} · {{ item.createdAt }} · 等待对方处理</span>
+                </button>
+                <el-button
+                  size="small"
+                  :loading="actionLoading === item.requestId"
+                  @click="handleWithdraw(item)"
+                >
+                  撤回
+                </el-button>
+              </li>
+            </TransitionGroup>
+          </template>
+        </template>
+      </template>
+    </section>
+
+    <!-- 添加好友：按 UID 找人 -->
+    <el-dialog v-model="addVisible" title="添加好友" width="440px">
+      <el-form @submit.prevent>
+        <el-form-item label="对方 UID">
+          <el-input
+            v-model="addUid"
+            placeholder="如 U0000000123"
+            clearable
+            @keyup.enter="handleAddFriend"
+          />
+        </el-form-item>
+      </el-form>
+      <p class="add-hint">
+        UID 在对方的个人主页上可以看到。我的 UID：
+        <code>{{ userStore.userInfo?.publicUid || '未分配' }}</code>
+      </p>
+      <template #footer>
+        <el-button @click="addVisible = false">取消</el-button>
+        <el-button type="primary" :loading="adding" @click="handleAddFriend">加好友</el-button>
+      </template>
+    </el-dialog>
   </div>
 </template>
 
 <style scoped>
 .friends-page {
   max-width: 860px;
-  margin: 0 auto;
 }
 
-.friends-add {
-  margin-bottom: 12px;
-}
-
-.friends-add__row {
-  display: flex;
-  gap: 10px;
-}
-
-.friends-add__hint {
-  margin-top: 8px;
-  font-size: 12px;
-  color: #909399;
-}
-
-.friends-add__hint code {
-  font-family: 'SFMono-Regular', Consolas, monospace;
-  color: #409eff;
-}
-
-.friends-tabs {
-  background: #fff;
-  padding: 0 16px 16px;
-  border-radius: 8px;
-}
-
-.tab-badge {
-  margin-left: 6px;
-}
-
-.friend-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
-  gap: 12px;
-}
-
-.friend-card {
-  border: 1px solid var(--app-border);
-  border-radius: 8px;
-  padding: 14px;
-}
-
-.friend-card__head {
-  display: flex;
+/* ---- 页签胶囊 ---- */
+.tab-chip {
+  display: inline-flex;
   align-items: center;
-  gap: 10px;
+  gap: 7px;
+  height: 32px;
+  padding: 0 14px;
+  border: 0;
+  border-radius: 999px;
+  background: rgb(255 255 255 / 46%);
+  box-shadow:
+    0 1px 0 rgb(255 255 255 / 90%) inset,
+    0 0 0 1px rgb(255 255 255 / 70%);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--gx-ink-2);
   cursor: pointer;
+  transition:
+    background-color 160ms ease,
+    box-shadow 160ms ease,
+    color 160ms ease;
+}
+.tab-chip em {
+  font-style: normal;
+  font-size: 12.5px;
+  color: var(--gx-ink-3);
+}
+.tab-chip .gx-chip {
+  height: 20px;
+  padding: 0 8px;
+  font-size: 11.5px;
+}
+.tab-chip.is-on {
+  background: rgb(37 99 235 / 10%);
+  box-shadow: inset 0 0 0 1.5px var(--gx-cobalt);
+  color: var(--gx-ink);
+}
+.tab-chip.is-on em {
+  color: var(--gx-ink-2);
 }
 
-.friend-card__name {
-  min-width: 0;
-}
-
-.friend-card__nickname {
-  font-size: 14px;
-  font-weight: 500;
-  color: #303133;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.friend-card__uid {
-  font-size: 12px;
-  color: #909399;
-  font-family: 'SFMono-Regular', Consolas, monospace;
-}
-
-.friend-card__bio {
-  margin: 10px 0 0;
-  font-size: 12px;
-  color: #909399;
-  line-height: 1.5;
-  display: -webkit-box;
-  -webkit-line-clamp: 2;
-  -webkit-box-orient: vertical;
-  overflow: hidden;
-}
-
-.friend-card__actions {
-  margin-top: 12px;
-  display: flex;
-  gap: 8px;
-}
-
+/* ---- 列表行 ---- */
+.friend-list,
 .request-list {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
+  position: relative;
+  display: grid;
+  gap: 2px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
 }
-
-.request-card {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  border: 1px solid var(--app-border);
-  border-radius: 8px;
-  padding: 12px 14px;
+.friend-row,
+.request-row {
+  border-bottom: 1px solid rgb(95 106 142 / 12%);
+  border-radius: 0;
 }
-
-.request-card__head {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  cursor: pointer;
+.friend-list .friend-row:last-child,
+.request-list .request-row:last-child {
+  border-bottom: none;
+}
+.friend-row .el-button + .el-button,
+.request-row .el-button + .el-button {
+  margin-left: 0;
+}
+.friend-body {
+  flex: 1;
   min-width: 0;
+  padding: 4px 6px;
+  border: 0;
+  border-radius: 10px;
+  background: none;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition: background-color 160ms ease;
+}
+.friend-body:hover {
+  background: rgb(255 255 255 / 55%);
+}
+.out-head {
+  margin: 14px 0 4px;
+  padding-top: 12px;
+  border-top: 1px dashed rgb(95 106 142 / 24%);
+  font-size: 12.5px;
+  font-weight: 700;
+  color: var(--gx-ink-3);
 }
 
-.request-card__nickname {
-  font-size: 14px;
-  font-weight: 500;
-  color: #303133;
-}
-
-.request-card__time {
+/* ---- 添加好友弹窗 ---- */
+.add-hint {
+  margin: 4px 0 0;
   font-size: 12px;
-  color: #909399;
+  color: var(--gx-ink-3);
+}
+.add-hint code {
+  padding: 1px 8px;
+  border-radius: 7px;
+  background: rgb(37 99 235 / 8%);
+  font-family: var(--gx-font-display);
+  font-weight: 700;
+  letter-spacing: 0.05em;
+  color: var(--gx-ink);
 }
 
-.request-card__actions {
-  display: flex;
-  gap: 8px;
-  flex-shrink: 0;
+@media (max-width: 900px) {
+  .friend-row,
+  .request-row {
+    flex-wrap: wrap;
+  }
+  .friend-body {
+    flex-basis: calc(100% - 96px);
+  }
 }
 </style>

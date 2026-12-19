@@ -2,22 +2,28 @@
 import { computed, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
+import { ArrowLeft, Handshake } from '@lucide/vue'
 import { communityApi } from '@/api'
 import type { ApplicationStatus, CommunityPostItem, PostStatus } from '@/api/community'
 import { displayNickname } from '@/utils/display'
+import AvatarFace from '@/components/glass/AvatarFace.vue'
+import UserLink from '@/components/glass/UserLink.vue'
+import EmptyState from '@/shell/EmptyState.vue'
+import PageHead from '@/shell/PageHead.vue'
 import PostFormDialog from '@/components/community/PostFormDialog.vue'
 import ApplicationsPanel from '@/components/community/ApplicationsPanel.vue'
 
 /**
  * 招募帖详情（卡 E-1 / E-2，线②）：全站登录用户可见。
  * 发帖人在此管理帖子（编辑 / 停止招募 / 删除）并处理申请；其他人可以「申请加入」与「私信 TA」。
+ * 页签（帖子内容 / 申请管理）随 URL 保存，铃铛的「有人申请」通知可直达申请管理。
  */
 
-/** 状态中文名与标签配色（与广场页同一口径） */
-const STATUS_META: Record<PostStatus, { label: string; tag: 'success' | 'warning' | 'info' }> = {
-  recruiting: { label: '招募中', tag: 'success' },
-  full: { label: '已满员', tag: 'warning' },
-  closed: { label: '已停止', tag: 'info' }
+/** 状态中文名与玻璃胶囊配色（与广场页同一口径） */
+const STATUS_META: Record<PostStatus, { label: string; chip: string }> = {
+  recruiting: { label: '招募中', chip: 'gx-chip--teal' },
+  full: { label: '已满员', chip: 'gx-chip--amber' },
+  closed: { label: '已停止', chip: 'gx-chip--neutral' }
 }
 
 /** 申请状态文案：按钮置灰时说明当前进度 */
@@ -27,7 +33,7 @@ const MY_APPLICATION_LABELS: Record<ApplicationStatus, string> = {
   rejected: '已被拒绝'
 }
 
-/** 发帖人可见的页签；页签随 URL 保存，铃铛的「有人申请」通知可直达申请管理 */
+/** 发帖人可见的页签 */
 type PageTab = 'detail' | 'applications'
 const APPLICATIONS_TAB = 'applications'
 
@@ -184,50 +190,118 @@ onMounted(() => {
 </script>
 
 <template>
-  <div class="post-page">
-    <el-button link class="back-link" @click="backToSquare">← 返回广场</el-button>
+  <div class="pg">
+    <PageHead title="招募帖">
+      <!-- 其他人：私信 + 申请加入；发帖人：停止招募 + 编辑 -->
+      <template v-if="post" #actions>
+        <template v-if="post.isAuthor">
+          <el-button :disabled="post.status === 'closed'" @click="handleClose">停止招募</el-button>
+          <el-button
+            type="primary"
+            :disabled="post.status !== 'recruiting'"
+            @click="editVisible = true"
+          >
+            编辑
+          </el-button>
+        </template>
+        <template v-else>
+          <el-button :disabled="post.isAuthor" @click="chatWithAuthor">私信 TA</el-button>
+          <el-button type="primary" :disabled="!canApply" @click="openApply">
+            {{ joinLabel }}
+          </el-button>
+        </template>
+      </template>
+    </PageHead>
 
-    <el-card v-if="notFound" shadow="never">
-      <el-empty description="帖子不存在或已被删除" :image-size="80">
+    <!-- 发布人一行：头像 + 昵称 + 发布时间 -->
+    <div v-if="post" class="post-byline">
+      <UserLink
+        :id="post.author.id"
+        :name="displayNickname(post.author.nickname)"
+        :avatar="post.author.avatar"
+        :size="24"
+      >
+        <AvatarFace
+          :name="displayNickname(post.author.nickname)"
+          :avatar="post.author.avatar"
+          :size="24"
+        />
+        <b>{{ displayNickname(post.author.nickname) }}</b>
+      </UserLink>
+      <em>发布人</em>
+      <em>发布于 {{ post.createdAt }}</em>
+    </div>
+
+    <div class="pg-toolbar">
+      <el-button link class="back-link" @click="backToSquare">
+        <ArrowLeft :size="14" />
+        返回广场
+      </el-button>
+      <!-- 发帖人：帖子内容 / 申请管理 两个页签（胶囊式），随 URL 保存 -->
+      <template v-if="post?.isAuthor">
+        <span class="pg-spacer"></span>
+        <button
+          type="button"
+          class="tab-chip"
+          :class="{ 'is-on': activeTab === 'detail' }"
+          @click="syncTab('detail')"
+        >
+          帖子内容
+        </button>
+        <button
+          type="button"
+          class="tab-chip"
+          :class="{ 'is-on': activeTab === 'applications' }"
+          @click="syncTab(APPLICATIONS_TAB)"
+        >
+          申请管理
+          <span v-if="post.pendingCount > 0" class="tab-count gx-num">{{ post.pendingCount }}</span>
+        </button>
+      </template>
+    </div>
+
+    <!-- 帖子不存在或已被删除 -->
+    <section v-if="notFound" class="panel gx-panel">
+      <EmptyState :icon="Handshake" tint="coral" title="帖子不存在或已被删除">
         <el-button @click="backToSquare">返回广场</el-button>
-      </el-empty>
-    </el-card>
+      </EmptyState>
+    </section>
 
     <template v-else>
-      <!-- 发帖人：招募详情 / 申请管理 两个页签 -->
-      <!-- 上下内边距为 0：页签头自身比外层高 1px，靠它默认的下外边距吸收（清掉会多出滚动条） -->
-      <el-card
-        v-if="post?.isAuthor"
-        shadow="never"
-        class="tabs-card"
-        :body-style="{ padding: '0 20px' }"
-      >
-        <el-tabs v-model="activeTab" @tab-change="syncTab">
-          <el-tab-pane label="招募详情" name="detail" />
-          <el-tab-pane name="applications">
-            <template #label>
-              <span>申请管理</span>
-              <span v-if="post.pendingCount > 0" class="tab-badge">{{ post.pendingCount }}</span>
-            </template>
-          </el-tab-pane>
-        </el-tabs>
-      </el-card>
+      <!-- 帖子内容：标题 / 标签 / 说明 / 名额进度 -->
+      <section v-show="activeTab === 'detail'" class="panel gx-panel">
+        <div v-if="loading && !post" class="pg-skeleton" aria-label="正在加载招募帖">
+          <i></i>
+          <i></i>
+          <i></i>
+          <i></i>
+          <i></i>
+        </div>
+        <template v-else-if="post">
+          <div class="post-heading">
+            <h2 class="post-title">{{ post.title }}</h2>
+            <span class="gx-chip" :class="STATUS_META[post.status].chip">
+              {{ STATUS_META[post.status].label }}
+            </span>
+            <span v-if="post.isAuthor" class="gx-chip gx-chip--neutral">我发布的</span>
+          </div>
 
-      <div v-show="activeTab === 'detail'" v-loading="loading" class="post-layout">
-        <el-card v-if="post" shadow="never" class="post-main">
-          <div class="post-head">
-            <div class="post-heading">
-              <h2 class="post-title">{{ post.title }}</h2>
-              <el-tag :type="STATUS_META[post.status].tag" effect="light">
-                {{ STATUS_META[post.status].label }}
-              </el-tag>
-            </div>
-            <el-tag v-if="post.isAuthor" type="info" effect="plain">我发布的</el-tag>
+          <div v-if="post.tags.length > 0" class="post-tags">
+            <span
+              v-for="tag in post.tags"
+              :key="tag.id"
+              class="gx-chip"
+              :class="tag.category === 'competition' ? 'gx-chip--coral' : 'gx-chip--cobalt'"
+            >
+              {{ tag.name }}
+            </span>
           </div>
 
           <div class="post-progress">
             <span class="progress-text">
-              已招 {{ post.recruitedCount }} / {{ post.recruitTotal }} 人
+              已招
+              <b class="gx-num">{{ post.recruitedCount }} / {{ post.recruitTotal }}</b>
+              人
             </span>
             <el-progress
               :percentage="percent"
@@ -236,78 +310,28 @@ onMounted(() => {
             />
           </div>
 
-          <div v-if="post.tags.length > 0" class="post-tags">
-            <el-tag
-              v-for="tag in post.tags"
-              :key="tag.id"
-              :type="tag.category === 'competition' ? 'danger' : 'primary'"
-              size="small"
-              effect="plain"
-            >
-              {{ tag.name }}
-            </el-tag>
-          </div>
-
           <div class="post-content">{{ post.content || '（发布人暂未填写项目说明）' }}</div>
 
           <div class="post-foot">
-            <span>发布于 {{ post.createdAt }}</span>
-            <span v-if="post.team" class="foot-team">已组建课题组：{{ post.team.name }}</span>
-          </div>
-        </el-card>
-
-        <aside v-if="post" class="post-aside">
-          <el-card shadow="never" class="author-card">
-            <div class="author-line">
-              <el-avatar :size="40" :src="post.author.avatar">
-                {{ displayNickname(post.author.nickname).charAt(0) }}
-              </el-avatar>
-              <div class="author-meta">
-                <span class="author-name">{{ displayNickname(post.author.nickname) }}</span>
-                <span class="author-role">发布人</span>
-              </div>
-            </div>
-            <el-button class="chat-button" :disabled="post.isAuthor" @click="chatWithAuthor">
-              私信 TA
+            <span v-if="post.team">已组建课题组：{{ post.team.name }}</span>
+            <el-button
+              v-if="post.isAuthor"
+              link
+              type="danger"
+              size="small"
+              class="remove-link"
+              @click="handleRemove"
+            >
+              删除
             </el-button>
-          </el-card>
+          </div>
 
-          <el-card shadow="never" class="manage-card">
-            <template #header>
-              <span class="card-title">{{ post.isAuthor ? '管理帖子' : '加入团队' }}</span>
-            </template>
-            <!-- 发帖人：编辑（仅招募中）/ 停止招募 / 删除 -->
-            <div v-if="post.isAuthor" class="author-actions">
-              <el-button
-                type="primary"
-                :disabled="post.status !== 'recruiting'"
-                @click="editVisible = true"
-              >
-                编辑
-              </el-button>
-              <el-button :disabled="post.status === 'closed'" @click="handleClose">
-                停止招募
-              </el-button>
-              <el-button type="danger" plain @click="handleRemove">删除</el-button>
-            </div>
-            <!-- 其他人：申请加入；已申请 / 已满员 / 已停止时置灰并说明原因 -->
-            <template v-else>
-              <el-button
-                type="primary"
-                size="large"
-                class="join-button"
-                :disabled="!canApply"
-                @click="openApply"
-              >
-                {{ joinLabel }}
-              </el-button>
-              <p v-if="post.myApplication?.status === 'approved'" class="join-hint">
-                你已加入课题组「{{ post.team?.name }}」，可在「课题组成员」中查看
-              </p>
-            </template>
-          </el-card>
-        </aside>
-      </div>
+          <!-- 已通过的申请人看到的状态说明（按钮置灰的原因） -->
+          <p v-if="!post.isAuthor && post.myApplication?.status === 'approved'" class="join-hint">
+            你已加入课题组「{{ post.team?.name }}」，可在「课题组成员」中查看
+          </p>
+        </template>
+      </section>
 
       <!-- 申请管理：处理后会改变帖子进度与待处理数，组件通过 changed 通知本页重新拉取 -->
       <ApplicationsPanel
@@ -323,7 +347,9 @@ onMounted(() => {
     <el-dialog v-model="applyVisible" title="申请加入" width="480px" :close-on-click-modal="false">
       <p v-if="post" class="apply-hint">
         向
-        <b>{{ displayNickname(post.author.nickname) }}</b>
+        <UserLink :id="post.author.id" :name="displayNickname(post.author.nickname)">
+          <b>{{ displayNickname(post.author.nickname) }}</b>
+        </UserLink>
         说明你能贡献什么，发帖人会在「申请管理」里处理。
       </p>
       <el-input
@@ -343,59 +369,83 @@ onMounted(() => {
 </template>
 
 <style scoped>
-.post-page {
-  max-width: 1080px;
+/* 发布人一行：页面标题下的小字元信息 */
+.post-byline {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  padding: 0 6px;
+  margin-top: -10px;
+}
+.post-byline b {
+  overflow: hidden;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--gx-ink-2);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.post-byline em {
+  flex: none;
+  font-style: normal;
+  font-size: 12px;
+  color: var(--gx-ink-3);
 }
 
 .back-link {
-  margin-bottom: 10px;
   padding-left: 0;
-  color: #606266;
+}
+.back-link :deep(svg) {
+  margin-right: 4px;
 }
 
-.tabs-card {
-  margin-bottom: 14px;
+/* 页签胶囊（仅发帖人可见） */
+.tab-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 28px;
+  padding: 0 14px;
+  border: 0;
+  border-radius: 999px;
+  background: rgb(255 255 255 / 50%);
+  box-shadow:
+    0 1px 0 rgb(255 255 255 / 90%) inset,
+    0 0 0 1px rgb(255 255 255 / 70%);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--gx-ink-3);
+  cursor: pointer;
+  white-space: nowrap;
+  transition:
+    background-color 160ms ease,
+    box-shadow 160ms ease,
+    color 160ms ease;
 }
-
-.tab-badge {
-  display: inline-block;
+.tab-chip:hover {
+  background: rgb(255 255 255 / 72%);
+  color: var(--gx-ink);
+}
+.tab-chip.is-on {
+  background: rgb(37 99 235 / 12%);
+  box-shadow: inset 0 0 0 1.5px var(--gx-cobalt);
+  color: var(--gx-cobalt-deep);
+}
+.tab-count {
   min-width: 18px;
-  margin-left: 6px;
+  height: 18px;
   padding: 0 5px;
-  font-size: 12px;
+  border-radius: 999px;
+  background: var(--gx-coral);
+  font-size: 11px;
   line-height: 18px;
   text-align: center;
-  color: #ffffff;
-  background: var(--el-color-danger);
-  border-radius: 9px;
+  color: #fff;
 }
 
-.post-layout {
-  display: flex;
-  align-items: flex-start;
-  gap: 14px;
-}
-
-.post-main {
-  flex: 1;
-  min-width: 0;
-}
-
-.post-aside {
-  width: 280px;
-  flex: none;
-  display: flex;
-  flex-direction: column;
-  gap: 14px;
-}
-
-.post-head {
-  display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: 12px;
-}
-
+/* 帖子正文面板 */
 .post-heading {
   display: flex;
   align-items: center;
@@ -403,40 +453,42 @@ onMounted(() => {
   gap: 10px;
   min-width: 0;
 }
-
 .post-title {
   margin: 0;
-  font-size: 20px;
-  font-weight: 600;
+  font-size: 16px;
+  font-weight: 700;
   line-height: 1.4;
-  color: #303133;
+  color: var(--gx-ink);
   overflow-wrap: anywhere;
-}
-
-.post-progress {
-  margin: 14px 0 16px;
-}
-
-.progress-text {
-  display: block;
-  margin-bottom: 6px;
-  font-size: 13px;
-  color: #606266;
 }
 
 .post-tags {
   display: flex;
   flex-wrap: wrap;
   gap: 6px;
-  margin-bottom: 12px;
+  margin-top: 10px;
+}
+.post-tags .gx-chip {
+  height: 22px;
+}
+
+.post-progress {
+  margin: 14px 0 4px;
+}
+.progress-text {
+  display: block;
+  margin-bottom: 6px;
+  font-size: 13px;
+  color: var(--gx-ink-2);
 }
 
 .post-content {
+  margin-top: 12px;
   padding: 14px 0 18px;
-  border-top: 1px solid var(--app-border);
+  border-top: 1px solid rgb(95 106 142 / 14%);
   font-size: 14px;
   line-height: 1.8;
-  color: #303133;
+  color: var(--gx-ink-2);
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
@@ -444,84 +496,29 @@ onMounted(() => {
 .post-foot {
   display: flex;
   flex-wrap: wrap;
+  align-items: center;
   gap: 16px;
   padding-top: 12px;
-  border-top: 1px solid var(--app-border);
+  border-top: 1px solid rgb(95 106 142 / 14%);
   font-size: 12px;
-  color: #909399;
+  color: var(--gx-ink-3);
 }
-
-.author-line {
-  display: flex;
-  align-items: center;
-  gap: 12px;
+.remove-link {
+  margin-left: auto;
 }
-
-.author-meta {
-  display: flex;
-  flex-direction: column;
-  min-width: 0;
-}
-
-.author-name {
-  font-size: 15px;
-  font-weight: 500;
-  color: #303133;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.author-role {
-  font-size: 12px;
-  color: #909399;
-}
-
-.chat-button {
-  width: 100%;
-  margin-top: 14px;
-}
-
-.card-title {
-  font-weight: 600;
-  color: #303133;
-}
-
-.author-actions {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 4px;
-}
-
-.author-actions .el-button {
-  margin-left: 0;
-}
-
-.join-button {
-  width: 100%;
-}
-
 .join-hint {
   margin: 10px 0 0;
+  padding-top: 10px;
+  border-top: 1px dashed rgb(95 106 142 / 24%);
   font-size: 12px;
   line-height: 1.6;
-  color: #909399;
+  color: var(--gx-ink-3);
 }
 
 .apply-hint {
   margin: 0 0 10px;
   font-size: 13px;
   line-height: 1.7;
-  color: #606266;
-}
-
-@media (max-width: 860px) {
-  .post-layout {
-    flex-direction: column;
-  }
-
-  .post-aside {
-    width: 100%;
-  }
+  color: var(--gx-ink-2);
 }
 </style>

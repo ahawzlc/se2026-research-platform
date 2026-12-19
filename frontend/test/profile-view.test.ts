@@ -66,9 +66,7 @@ const SELF_PROFILE = {
 
 const SECTIONS_ALL = {
   showSettings: { teams: true, achievements: false, stats: true },
-  teams: [
-    { id: '7', name: '智能感知组', role: 'owner', joinedAt: '2026-11-01 10:00:00' }
-  ],
+  teams: [{ id: '7', name: '智能感知组', role: 'owner', joinedAt: '2026-11-01 10:00:00' }],
   achievements: {
     total: 2,
     list: [
@@ -144,7 +142,8 @@ describe('ProfileView 主页板块（Issue #132）', () => {
     expect(cards[2].text()).toContain('总事件数：6')
     expect(cards[2].text()).toContain('任务推进')
     expect(cards[2].text()).toContain('智能感知组')
-    expect(cards[2].text()).toContain('数据仅呈现协作过程，不用于评价贡献')
+    // 主视觉里不放解释性文字（负责人 2026-12-18 的要求：不写「不用于评价贡献」这类说明）
+    expect(cards[2].text()).not.toContain('不用于评价贡献')
     expect(cards[2].text()).not.toContain('已对他人隐藏')
   })
 
@@ -214,9 +213,7 @@ describe('ProfileView 主页板块（Issue #132）', () => {
     const wrapper = mountView()
     await flushPromises()
 
-    const editBtn = wrapper
-      .findAll('button')
-      .find((button) => button.text().trim() === '编辑资料')
+    const editBtn = wrapper.findAll('button').find((button) => button.text().trim() === '编辑资料')
     expect(editBtn).toBeTruthy()
     await editBtn!.trigger('click')
     await flushPromises()

@@ -2,8 +2,13 @@
 import { computed, onMounted, reactive, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import type { FormInstance, FormRules } from 'element-plus'
+import { Users } from '@lucide/vue'
 import { teamsApi } from '@/api'
 import type { AssignableRole, CreatedTeam, MyTeamItem, TeamMemberItem } from '@/api/teams'
+import UserLink from '@/components/glass/UserLink.vue'
+import EmptyState from '@/shell/EmptyState.vue'
+import PageHead from '@/shell/PageHead.vue'
+import { refreshScope, useSyncedScope } from '@/shell/useScope'
 
 /** 我的课题组列表与当前选中组 */
 const teams = ref<MyTeamItem[]>([])
@@ -11,6 +16,8 @@ const currentTeamId = ref('')
 const currentTeam = computed(() => teams.value.find((team) => team.id === currentTeamId.value))
 /** 是否组长：控制角色修改、转让组长与移除成员入口的显隐 */
 const isOwner = computed(() => currentTeam.value?.role === 'owner')
+// 当前课题组跟地址栏的 ?teamId= 同步：侧栏入口、页面头胶囊、深链都指向同一个组
+useSyncedScope('team', currentTeamId, handleTeamChange)
 
 /** 成员表格状态（组规模小，固定每页 50，翻页仍走分页接口） */
 const members = ref<TeamMemberItem[]>([])
@@ -26,6 +33,8 @@ const isSoleOwner = computed(() => isOwner.value && !loading.value && total.valu
 
 async function loadTeams(): Promise<void> {
   teams.value = await teamsApi.fetchMyTeams()
+  // 侧栏的课题组列表与本页同一份名单
+  refreshScope()
   if (!teams.value.some((team) => team.id === currentTeamId.value)) {
     currentTeamId.value = teams.value[0]?.id ?? ''
     page.value = 1
@@ -289,70 +298,84 @@ onMounted(() => {
 </script>
 
 <template>
-  <el-card shadow="never">
-    <template #header>
-      <div class="toolbar">
-        <el-select
-          v-model="currentTeamId"
-          placeholder="选择课题组"
-          class="team-select"
-          :disabled="teams.length === 0"
-          @change="handleTeamChange"
-        >
-          <el-option
-            v-for="team in teams"
-            :key="team.id"
-            :label="`${team.name}（${ROLE_LABELS[team.role] ?? team.role}）`"
-            :value="team.id"
-          />
-        </el-select>
-        <span v-if="currentTeam" class="team-meta">入组时间：{{ currentTeam.joinedAt }}</span>
-        <div class="toolbar-actions">
-          <el-button v-if="isOwner" :loading="inviteCodeLoading" @click="handleViewInviteCode">
-            查看邀请码
-          </el-button>
-          <el-button
-            v-if="currentTeam"
-            type="danger"
-            plain
-            :loading="leaveLoading"
-            :disabled="loading"
-            @click="handleLeave"
-          >
-            {{ isSoleOwner ? '退出并解散' : '退出课题组' }}
-          </el-button>
-          <el-button @click="joinVisible = true">凭邀请码入组</el-button>
-          <el-button type="primary" @click="createVisible = true">创建课题组</el-button>
-        </div>
+  <div class="pg">
+    <PageHead>
+      <template #actions>
+        <el-button v-if="teams.length > 0" type="primary" @click="createVisible = true">
+          创建课题组
+        </el-button>
+      </template>
+    </PageHead>
+
+    <div v-if="teams.length > 0" class="pg-toolbar">
+      <span v-if="currentTeam" class="meta gx-num">入组时间 {{ currentTeam.joinedAt }}</span>
+      <span class="pg-spacer"></span>
+      <el-button link @click="joinVisible = true">凭邀请码入组</el-button>
+      <el-button
+        v-if="isOwner"
+        link
+        type="primary"
+        :loading="inviteCodeLoading"
+        @click="handleViewInviteCode"
+      >
+        查看邀请码
+      </el-button>
+      <el-button
+        v-if="currentTeam"
+        link
+        type="danger"
+        :loading="leaveLoading"
+        :disabled="loading"
+        @click="handleLeave"
+      >
+        {{ isSoleOwner ? '退出并解散' : '退出课题组' }}
+      </el-button>
+    </div>
+
+    <section v-if="teams.length === 0" class="panel gx-panel">
+      <EmptyState :icon="Users" tint="violet" title="还没有加入课题组">
+        <el-button @click="joinVisible = true">凭邀请码入组</el-button>
+        <el-button type="primary" @click="createVisible = true">创建课题组</el-button>
+      </EmptyState>
+    </section>
+
+    <section v-else class="panel gx-panel">
+      <div v-if="loading && members.length === 0" class="pg-skeleton" aria-label="正在加载成员">
+        <i v-for="n in 4" :key="n"></i>
       </div>
-    </template>
-
-    <el-empty v-if="teams.length === 0" description="还没有课题组">
-      <p class="empty-hint">创建一个课题组，或向组长索要邀请码加入已有课题组</p>
-    </el-empty>
-
-    <template v-else>
-      <el-table v-loading="loading" :data="members">
-        <el-table-column label="成员">
+      <el-table v-else :data="members">
+        <el-table-column label="成员" min-width="220">
           <template #default="{ row }">
-            <span class="member-name">{{ row.nickname || row.username }}</span>
-            <span class="member-username">@{{ row.username }}</span>
+            <span class="member">
+              <UserLink
+                :id="row.userId"
+                :name="row.nickname || row.username"
+                :avatar="row.avatar"
+                :size="26"
+              >
+                <b>{{ row.nickname || row.username }}</b>
+              </UserLink>
+              <em>@{{ row.username }}</em>
+            </span>
           </template>
         </el-table-column>
         <el-table-column prop="email" label="邮箱" min-width="180" />
-        <el-table-column label="角色" width="140">
+        <el-table-column label="角色" width="150">
           <template #default="{ row }">
-            <el-tag v-if="row.role === 'owner'" type="warning" size="small">组长</el-tag>
+            <span v-if="row.role === 'owner'" class="gx-chip gx-chip--amber">组长</span>
             <el-select
               v-else-if="isOwner"
               :model-value="row.role"
+              class="role-select"
               size="small"
               @change="(role: AssignableRole) => handleRoleChange(row, role)"
             >
               <el-option label="管理员" value="admin" />
               <el-option label="成员" value="member" />
             </el-select>
-            <el-tag v-else size="small">{{ ROLE_LABELS[row.role] ?? row.role }}</el-tag>
+            <span v-else class="gx-chip gx-chip--neutral">
+              {{ ROLE_LABELS[row.role] ?? row.role }}
+            </span>
           </template>
         </el-table-column>
         <el-table-column prop="joinedAt" label="加入时间" width="180" />
@@ -378,12 +401,12 @@ onMounted(() => {
                 移除
               </el-button>
             </template>
-            <span v-else class="owner-self-hint">—</span>
+            <span v-else class="self-hint">—</span>
           </template>
         </el-table-column>
       </el-table>
 
-      <div class="pager">
+      <div v-if="total > size" class="pager">
         <el-pagination
           layout="total, prev, pager, next"
           :total="total"
@@ -392,7 +415,7 @@ onMounted(() => {
           @current-change="handlePageChange"
         />
       </div>
-    </template>
+    </section>
 
     <!-- 建组 -->
     <el-dialog v-model="createVisible" title="创建课题组" width="460px">
@@ -470,88 +493,73 @@ onMounted(() => {
         <el-button type="primary" :loading="joinLoading" @click="handleJoin">加入</el-button>
       </template>
     </el-dialog>
-  </el-card>
+  </div>
 </template>
 
 <style scoped>
-.toolbar {
-  display: flex;
-  flex-wrap: wrap;
+.meta {
+  font-size: 13px;
+  color: var(--gx-ink-3);
+}
+.pg-toolbar :deep(.el-button + .el-button) {
+  margin-left: 0;
+}
+.member {
+  display: inline-flex;
   align-items: center;
-  gap: 12px;
-  width: 100%;
-}
-
-.team-select {
-  width: min(280px, 100%);
-}
-
-.team-meta {
-  font-size: 13px;
-  color: var(--app-text-muted);
-}
-
-.toolbar-actions {
-  margin-left: auto;
-  display: flex;
-  flex-wrap: wrap;
   gap: 8px;
+  min-width: 0;
 }
-
-.empty-hint {
-  margin: 4px 0 0;
-  font-size: 13px;
-  color: var(--app-text-muted);
+.member b {
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--gx-ink);
 }
-
-.member-name {
-  font-weight: 500;
-  color: var(--app-text);
-}
-
-.member-username {
-  margin-left: 6px;
+.member em {
+  overflow: hidden;
+  font-style: normal;
   font-size: 12px;
-  color: #909399;
+  color: var(--gx-ink-3);
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
-
-.owner-self-hint {
-  color: var(--app-text-subtle);
+.role-select {
+  width: 104px;
 }
-
+.self-hint {
+  color: var(--gx-ink-4);
+}
 .pager {
-  margin-top: 18px;
-  padding-top: 12px;
-  border-top: 1px solid var(--app-border);
   display: flex;
   justify-content: flex-end;
+  margin-top: 12px;
+  padding-top: 10px;
+  border-top: 1px solid rgb(95 106 142 / 16%);
 }
 
 .invite-tip {
   margin: 0 0 12px;
   font-size: 13px;
-  color: var(--app-text-secondary);
   line-height: 1.8;
+  color: var(--gx-ink-2);
 }
-
+/* 邀请码：面板里的一块浅色区，不是卡片套卡片 */
 .invite-code {
   padding: 14px;
-  text-align: center;
   font-size: 24px;
+  font-weight: 700;
   letter-spacing: 6px;
-  font-weight: 600;
-  color: var(--app-text);
-  background: var(--app-surface-soft);
-  border: 1px dashed var(--app-border-strong);
-  border-radius: var(--app-radius-md);
+  text-align: center;
+  color: var(--gx-ink);
   cursor: pointer;
   user-select: all;
+  background: rgb(37 99 235 / 8%);
+  border-radius: var(--gx-r-sm);
 }
-
 .invite-hint {
   margin: 8px 0 0;
   font-size: 12px;
-  color: var(--app-text-muted);
   text-align: center;
+  color: var(--gx-ink-3);
 }
 </style>
