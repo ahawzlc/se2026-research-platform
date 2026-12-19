@@ -38,16 +38,24 @@ function typeLabel(type: string): string {
   return TYPE_LABEL[type] ?? '引用'
 }
 
-/** 目标模块的路由（新标签页打开）；目标已删除时为空串 */
+/**
+ * 目标模块的路由（新标签页打开）；目标已删除时为空串。
+ *
+ * ⚠️ 必须用 **query 深链**口径（`/achievements?id=…`），不是 REST 风格的子路径：
+ * 路由表里只有 `/projects/:projectId`（项目 dashboard），
+ * `/achievements/:id` 与 `/literatures/:id` 根本没有对应路由，
+ * 拼成子路径会直接落到末尾的 catch-all「页面不存在」。
+ * 各页的深链入口见 AchievementsView / LiteraturesView / ProjectsView 的 onMounted。
+ */
 function targetPath(ref: MessageRef): string {
   if (ref.deleted) return ''
   switch (ref.type) {
     case 'project':
-      return `/projects/${ref.id}`
+      return `/projects?id=${encodeURIComponent(ref.id)}`
     case 'achievement':
-      return `/achievements/${ref.id}`
+      return `/achievements?id=${encodeURIComponent(ref.id)}`
     case 'literature':
-      return `/literatures/${ref.id}`
+      return `/literatures?id=${encodeURIComponent(ref.id)}`
     default:
       return ''
   }
@@ -79,6 +87,12 @@ function targetPath(ref: MessageRef): string {
         <ArrowUpRight :size="12" aria-hidden="true" />
       </span>
     </a>
+
+    <!-- 类型未知（没有对应模块）：给提示，不静默消失 -->
+    <div v-else class="ref-zone is-deleted">
+      <span class="ref-type">{{ typeLabel(ref.type) }}</span>
+      <span class="ref-title">引用内容不可用</span>
+    </div>
   </template>
 </template>
 
