@@ -41,6 +41,7 @@ CREATE TABLE `user` (
   `profile_show_teams`  TINYINT UNSIGNED NOT NULL DEFAULT 1    COMMENT '个人主页板块展示开关：1 展示 / 0 仅本人可见（Issue #132）',
   `profile_show_achievements` TINYINT UNSIGNED NOT NULL DEFAULT 1 COMMENT '个人主页板块展示开关：1 展示 / 0 仅本人可见（Issue #132）',
   `profile_show_stats`  TINYINT UNSIGNED NOT NULL DEFAULT 1    COMMENT '个人主页板块展示开关：1 展示 / 0 仅本人可见（Issue #132）',
+  `profile_portrait_visibility` VARCHAR(20) NOT NULL DEFAULT 'full' COMMENT '个人画像可见度：full 完全可见 / coarse 仅粗粒度 / hidden 不可见',
   `created_at`          DATETIME        NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间',
   `updated_at`          DATETIME        NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP COMMENT '更新时间',
   `deleted`             TINYINT UNSIGNED NOT NULL DEFAULT 0     COMMENT '逻辑删除：0 正常，1 已删除',
@@ -551,9 +552,25 @@ CREATE TABLE `password_reset_code` (
   CONSTRAINT `password_reset_code_user_id_fkey` FOREIGN KEY (`user_id`) REFERENCES `user` (`id`) ON DELETE RESTRICT ON UPDATE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='密码重置验证码';
 
+DROP TABLE IF EXISTS `user_profile_tag`;
+CREATE TABLE `user_profile_tag` (
+  `id`         BIGINT UNSIGNED NOT NULL AUTO_INCREMENT COMMENT '主键',
+  `user_id`    BIGINT UNSIGNED NOT NULL                COMMENT '用户 user.id',
+  `tag`        VARCHAR(50)     NOT NULL                COMMENT '展示的研究方向标签（取自本人文献标签原文）',
+  `sort_order` INT             NOT NULL DEFAULT 0      COMMENT '展示顺序，升序',
+  `created_at` DATETIME        NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间',
+  `updated_at` DATETIME        NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP COMMENT '更新时间',
+  `deleted`    TINYINT UNSIGNED NOT NULL DEFAULT 0     COMMENT '逻辑删除：0 正常，1 已删除',
+  PRIMARY KEY (`id`),
+  UNIQUE KEY `uk_user_profile_tag` (`user_id`, `tag`),
+  KEY `idx_user_profile_tag_user` (`user_id`),
+  CONSTRAINT `user_profile_tag_user_id_fkey` FOREIGN KEY (`user_id`) REFERENCES `user` (`id`) ON DELETE RESTRICT ON UPDATE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='个人画像展示标签';
+
 SET FOREIGN_KEY_CHECKS = 1;
 
 -- ==============================================================================
--- 完成。共 27 张表：
+-- 完成。共 28 张表：
 --   账号 3 + 支撑 1 + 业务 11 + 沟通 3 + 统计 1 + 社区与通知 6 + 审批 1 + 密码重置 1
+--   + 个人画像 1
 -- ==============================================================================

@@ -19,6 +19,8 @@ const mocks = vi.hoisted(() => ({
     fetchUserProfile: vi.fn(),
     fetchProfileSections: vi.fn(),
     updateMyProfile: vi.fn(),
+    fetchProfileTagCandidates: vi.fn(),
+    updateProfileTags: vi.fn(),
     createFriendRequest: vi.fn(),
     removeFriend: vi.fn()
   },
@@ -109,6 +111,19 @@ beforeEach(() => {
   friendsApi.fetchMyProfile.mockResolvedValue(SELF_PROFILE)
   friendsApi.fetchProfileSections.mockResolvedValue(SECTIONS_ALL)
   friendsApi.updateMyProfile.mockResolvedValue(SELF_PROFILE)
+  friendsApi.fetchProfileTagCandidates.mockResolvedValue({
+    available: [
+      { tag: 'LLM', count: 9 },
+      { tag: 'CSV', count: 4 }
+    ],
+    selected: [],
+    defaults: ['LLM', 'CSV']
+  })
+  friendsApi.updateProfileTags.mockResolvedValue({
+    available: [],
+    selected: ['LLM'],
+    defaults: []
+  })
 })
 
 describe('ProfileView 主页板块（Issue #132）', () => {
@@ -250,6 +265,205 @@ describe('ProfileView 主页板块（Issue #132）', () => {
         profileShowAchievements: 0,
         profileShowStats: 0
       })
+    )
+  })
+})
+
+// ---------------------------------------------------------------- 个人画像
+
+/** 造 371 天的方格：只有指定下标有活动 */
+function buildDays(activeIndexes: number[], level = 2) {
+  return Array.from({ length: 371 }, (_, i) => {
+    const date = new Date(Date.UTC(2025, 11, 15) + i * 86_400_000).toISOString().slice(0, 10)
+    return activeIndexes.includes(i)
+      ? { date, level, count: 3, counts: { task: 3 } }
+      : { date, level: 0, count: 0 }
+  })
+}
+
+const PORTRAIT_FULL = {
+  mode: 'full',
+  days: buildDays([0, 370]),
+  months: [
+    { column: 0, label: '12月' },
+    { column: 4, label: '1月' }
+  ],
+  tags: [
+    { tag: 'LLM', count: 9, selected: true },
+    { tag: 'CSV', count: 4, selected: false }
+  ],
+  totalEvents: 47,
+  activeDays: 12,
+  streak: 3,
+  bestDay: { date: '2026-12-14', count: 9 }
+}
+
+const PORTRAIT_COARSE = {
+  mode: 'coarse',
+  days: buildDays([0, 370]),
+  months: [{ column: 0, label: '12月' }],
+  tags: []
+}
+
+describe('ProfileView 个人画像', () => {
+  it('full 档：渲染方格、统计数字、图例与方向标签', async () => {
+    friendsApi.fetchProfileSections.mockResolvedValue({
+      ...SECTIONS_ALL,
+      showSettings: { teams: true, achievements: true, stats: true, portrait: 'full' },
+      portrait: PORTRAIT_FULL
+    })
+
+    const wrapper = mountView()
+    await flushPromises()
+
+    const text = wrapper.text()
+    expect(text).toContain('最近活跃')
+    expect(text).toContain('过去一年共 47 次活跃')
+    expect(text).toContain('连续活跃')
+    expect(text).toContain('LLM')
+
+    // 371 格 + 图例 5 格
+    const grid = wrapper.find('.heatmap-grid')
+    expect(grid.findAll('.heatmap-cell')).toHaveLength(371)
+    expect(wrapper.find('.heatmap-legend').exists()).toBe(true)
+    expect(wrapper.find('.heatmap--full').exists()).toBe(true)
+  })
+
+  it('coarse 档：同样的 371 格，但没有任何数字、图例与标签', async () => {
+    mocks.route.params = { userId: '2' }
+    friendsApi.fetchUserProfile.mockResolvedValue({
+      id: '2',
+      nickname: '李四',
+      avatar: '',
+      publicUid: 'U0000000002',
+      relation: 'none',
+      isSelf: false
+    })
+    friendsApi.fetchProfileSections.mockResolvedValue({
+      stats: SECTIONS_ALL.stats,
+      portrait: PORTRAIT_COARSE
+    })
+
+    const wrapper = mountView()
+    await flushPromises()
+
+    expect(wrapper.find('.heatmap-grid').findAll('.heatmap-cell')).toHaveLength(371)
+    expect(wrapper.find('.heatmap-legend').exists()).toBe(false)
+    expect(wrapper.find('.heatmap--coarse').exists()).toBe(true)
+    // 没有 tooltip 内容
+    expect(wrapper.html()).not.toContain('个事件')
+    const text = wrapper.text()
+    expect(text).toContain('仅展示活跃概况')
+    expect(text).not.toContain('过去一年共')
+    expect(text).not.toContain('连续活跃')
+    expect(text).not.toContain('LLM')
+  })
+
+  it('hidden 档：后端不返回 portrait，板块整块不渲染', async () => {
+    friendsApi.fetchProfileSections.mockResolvedValue({
+      ...SECTIONS_ALL,
+      showSettings: { teams: true, achievements: true, stats: true, portrait: 'hidden' }
+    })
+
+    const wrapper = mountView()
+    await flushPromises()
+
+    expect(wrapper.text()).not.toContain('最近活跃')
+    expect(wrapper.findAll('.profile-section')).toHaveLength(3)
+  })
+
+  it('没有可用标签：本人视角给引导文案', async () => {
+    friendsApi.fetchProfileTagCandidates.mockResolvedValue({
+      available: [],
+      selected: [],
+      defaults: []
+    })
+    friendsApi.fetchProfileSections.mockResolvedValue({
+      ...SECTIONS_ALL,
+      portrait: { ...PORTRAIT_FULL, tags: [] }
+    })
+
+    const wrapper = mountView()
+    await flushPromises()
+
+    expect(wrapper.text()).toContain('还没有可用的方向标签')
+  })
+
+  it('本人视角点标签：未勾选过时以 defaults 为底，保存后回填', async () => {
+    friendsApi.fetchProfileSections.mockResolvedValue({
+      ...SECTIONS_ALL,
+      portrait: PORTRAIT_FULL
+    })
+
+    const wrapper = mountView()
+    await flushPromises()
+
+    const tag = wrapper.findAll('.me-tag').find((node) => node.text().includes('CSV'))
+    expect(tag).toBeTruthy()
+    await tag!.trigger('click')
+    await flushPromises()
+
+    // defaults 是 ['LLM','CSV']，点上 CSV 等于取消它
+    expect(friendsApi.updateProfileTags).toHaveBeenCalledWith(['LLM'])
+  })
+
+  it('他人视角标签只读：不可点击、不调保存接口', async () => {
+    mocks.route.params = { userId: '2' }
+    friendsApi.fetchUserProfile.mockResolvedValue({
+      id: '2',
+      nickname: '李四',
+      avatar: '',
+      publicUid: 'U0000000002',
+      relation: 'none',
+      isSelf: false
+    })
+    friendsApi.fetchProfileSections.mockResolvedValue({
+      stats: SECTIONS_ALL.stats,
+      portrait: PORTRAIT_FULL
+    })
+
+    const wrapper = mountView()
+    await flushPromises()
+
+    const tag = wrapper.findAll('.me-tag')[0]
+    expect(tag.attributes('disabled')).toBeDefined()
+    await tag.trigger('click')
+    await flushPromises()
+    expect(friendsApi.updateProfileTags).not.toHaveBeenCalled()
+    // 他人视角不拉标签候选
+    expect(friendsApi.fetchProfileTagCandidates).not.toHaveBeenCalled()
+  })
+
+  it('编辑弹窗：画像三档单选，保存 payload 携带 profilePortraitVisibility', async () => {
+    const wrapper = mountView()
+    await flushPromises()
+
+    const editBtn = wrapper.findAll('button').find((button) => button.text().trim() === '编辑资料')
+    await editBtn!.trigger('click')
+    await flushPromises()
+
+    const dialog = wrapper.findAllComponents({ name: 'ElDialog' })[0]
+    expect(dialog.text()).toContain('画像可见度')
+    expect(dialog.text()).toContain('完全可见')
+    expect(dialog.text()).toContain('仅粗粒度')
+    expect(dialog.text()).toContain('完全不可见')
+
+    const radios = dialog.findAllComponents({ name: 'ElRadio' })
+    // 3 个可见范围 + 3 个画像档位
+    const portraitRadios = radios.slice(3)
+    expect(portraitRadios).toHaveLength(3)
+    // 改值要打在 radio-group 上（el-radio 的 update 不会冒泡成 v-model 的更新）
+    const groups = dialog.findAllComponents({ name: 'ElRadioGroup' })
+    expect(groups).toHaveLength(2)
+    await groups[1].vm.$emit('update:modelValue', 'coarse')
+    await flushPromises()
+
+    const saveBtn = dialog.findAll('button').find((button) => button.text().trim() === '保存')
+    await saveBtn!.trigger('click')
+    await flushPromises()
+
+    expect(friendsApi.updateMyProfile).toHaveBeenCalledWith(
+      expect.objectContaining({ profilePortraitVisibility: 'coarse' })
     )
   })
 })

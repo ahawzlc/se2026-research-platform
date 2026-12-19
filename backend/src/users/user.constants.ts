@@ -40,6 +40,28 @@ export const PROFILE_SECTION_KEYS = [
 export type ProfileSectionKey = (typeof PROFILE_SECTION_KEYS)[number];
 
 /**
+ * 个人画像可见度（2026-12-19）。
+ *
+ * 三档，仅约束**他人视角**（本人永远看到全量，与 profile_show_* 规则一致）：
+ *   - full   完全可见：日粒度方格 + 数字 + 方向标签明细；
+ *   - coarse 仅粗粒度：同样的方格形状，但不给任何数字、hover 提示与图例；
+ *   - hidden 完全不可见：画像板块整体不返回。
+ *
+ * 取值与 user.profile_portrait_visibility 列注释一致。
+ */
+export const PROFILE_PORTRAIT_VISIBILITIES = [
+  'full',
+  'coarse',
+  'hidden',
+] as const;
+
+export type ProfilePortraitVisibility =
+  (typeof PROFILE_PORTRAIT_VISIBILITIES)[number];
+
+/** 画像标签最多展示几个（超出由前端折叠，后端硬上限） */
+export const PROFILE_TAG_MAX = 12;
+
+/**
  * 对外 UID 的字符集：U 前缀 + 10 位数字。
  *
  * 选数字段而非纯随机串的原因：便于人工口述与核对（形如 U0000000123），

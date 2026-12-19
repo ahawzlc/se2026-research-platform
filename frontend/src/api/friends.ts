@@ -43,9 +43,14 @@ export interface UserProfile {
   profileShowTeams?: ProfileSectionToggle
   profileShowAchievements?: ProfileSectionToggle
   profileShowStats?: ProfileSectionToggle
+  /** 个人画像可见度（仅本人视角返回）：full / coarse / hidden */
+  profilePortraitVisibility?: ProfilePortraitVisibility
   relation: UserRelation
   isSelf: boolean
 }
+
+/** 个人画像三档可见度 */
+export type ProfilePortraitVisibility = 'full' | 'coarse' | 'hidden'
 
 export interface UpdateProfilePayload {
   nickname?: string
@@ -55,6 +60,7 @@ export interface UpdateProfilePayload {
   profileShowTeams?: ProfileSectionToggle
   profileShowAchievements?: ProfileSectionToggle
   profileShowStats?: ProfileSectionToggle
+  profilePortraitVisibility?: ProfilePortraitVisibility
 }
 
 /** 主页「加入的课题组」板块条目 */
@@ -98,10 +104,51 @@ export interface ProfileSectionStats {
   teams: ProfileSectionTeamStat[]
 }
 
+/** 画像热力图里的一格 */
+export interface ProfilePortraitDay {
+  date: string
+  /** 0-4 档位 */
+  level: number
+  /** 当日事件数：coarse 档不返回 */
+  count?: number
+  /** 六维拆分：coarse 档不返回 */
+  counts?: Record<string, number>
+}
+
+/** 画像里的方向标签 */
+export interface ProfilePortraitTag {
+  tag: string
+  count: number
+  selected: boolean
+}
+
+/** 个人画像板块 */
+export interface ProfileSectionPortrait {
+  /** 他人视角的粒度；本人恒为 full */
+  mode: 'full' | 'coarse'
+  days: ProfilePortraitDay[]
+  months: { column: number; label: string }[]
+  tags: ProfilePortraitTag[]
+  /** 以下仅 full 档返回 */
+  totalEvents?: number
+  activeDays?: number
+  streak?: number
+  bestDay?: { date: string; count: number }
+}
+
+/** 标签候选（本人设置面板） */
+export interface ProfileTagCandidates {
+  available: { tag: string; count: number }[]
+  selected: string[]
+  defaults: string[]
+}
+
 export interface ProfileShowSettings {
   teams: boolean
   achievements: boolean
   stats: boolean
+  /** 画像三档当前值（旧快照可能不带，缺省按 full 处理） */
+  portrait?: string
 }
 
 /** GET /users/:id/profile-sections 返回体 */
@@ -111,6 +158,8 @@ export interface ProfileSections {
   teams?: ProfileSectionTeam[]
   achievements?: ProfileSectionAchievements
   stats?: ProfileSectionStats
+  /** 个人画像：hidden 档不返回 */
+  portrait?: ProfileSectionPortrait
 }
 
 export interface FriendItem {
@@ -150,9 +199,19 @@ export function fetchUserProfile(id: string) {
   return http.get<UserProfile>(`/api/v1/users/${id}`)
 }
 
-/** 个人主页内容板块（课题组/成果/参与足迹；Issue #132） */
+/** 个人主页内容板块（课题组/成果/参与足迹/画像；Issue #132、个人画像 v1） */
 export function fetchProfileSections(userId: string) {
   return http.get<ProfileSections>(`/api/v1/users/${userId}/profile-sections`)
+}
+
+/** 画像标签候选（我的文献标签 + 已勾选 + 默认值） */
+export function fetchProfileTagCandidates() {
+  return http.get<ProfileTagCandidates>('/api/v1/users/me/profile-tag-candidates')
+}
+
+/** 保存画像展示标签（全量覆盖，幂等） */
+export function updateProfileTags(tags: string[]) {
+  return http.put<ProfileTagCandidates>('/api/v1/users/me/profile-tags', { tags })
 }
 
 /** 我的好友列表 */

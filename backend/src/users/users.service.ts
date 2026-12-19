@@ -2,7 +2,12 @@ import { Injectable } from '@nestjs/common';
 import type { Prisma, User } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 import { BizException } from '../common/result';
-import { formatDateTime, toIdString } from '../common/datetime';
+import {
+  formatDateTime,
+  toIdString,
+  beijingDayRange,
+  beijingToday,
+} from '../common/datetime';
 import { parseId } from '../common/team-access';
 import { areFriends } from '../common/friendship-access';
 import { isUniqueViolation } from '../common/prisma-errors';
@@ -10,9 +15,12 @@ import { DIMENSIONS } from '../activity/analysis/participation';
 import {
   generatePublicUid,
   isAllowedAvatarUrl,
+  PROFILE_PORTRAIT_VISIBILITIES,
   PROFILE_SECTION_KEYS,
   PROFILE_SECTION_TOGGLE_VALUES,
+  PROFILE_TAG_MAX,
   PROFILE_VISIBILITIES,
+  type ProfilePortraitVisibility,
   type ProfileSectionToggle,
   type ProfileVisibility,
 } from './user.constants';
@@ -51,6 +59,8 @@ export interface UserProfileView {
   profileShowTeams?: ProfileSectionToggle;
   profileShowAchievements?: ProfileSectionToggle;
   profileShowStats?: ProfileSectionToggle;
+  /** 个人画像可见度（**仅本人视角返回**）：full / coarse / hidden */
+  profilePortraitVisibility?: ProfilePortraitVisibility;
   /** 我与该用户的关系 */
   relation: UserRelation;
   /** 是否为当前登录用户本人 */
@@ -62,6 +72,8 @@ export interface ProfileShowSettings {
   teams: boolean;
   achievements: boolean;
   stats: boolean;
+  /** 画像三档当前值（仅本人视角）：full / coarse / hidden */
+  portrait: ProfilePortraitVisibility;
 }
 
 /** 个人主页「加入的课题组」板块条目 */
@@ -109,6 +121,56 @@ export interface ProfileSectionStats {
   teams: ProfileSectionTeamStat[];
 }
 
+/** 画像热力图里的一格（按北京时间自然日） */
+export interface ProfilePortraitDay {
+  /** yyyy-MM-dd */
+  date: string;
+  /** 0-4 档位：full 由真实计数换算，coarse 同形但不给 count */
+  level: number;
+  /** 当日事件数：coarse 档不返回 */
+  count?: number;
+  /** 六维拆分：coarse 档不返回 */
+  counts?: Record<string, number>;
+}
+
+/** 画像里的方向标签 */
+export interface ProfilePortraitTag {
+  tag: string;
+  /** 该标签下的文献数 */
+  count: number;
+  /** 是否本人已勾选展示 */
+  selected: boolean;
+}
+
+/** 个人画像板块（2026-12-19） */
+export interface ProfileSectionPortrait {
+  /** 他人视角的粒度：full 完全可见 / coarse 仅粗粒度（本人视角恒为 full） */
+  mode: 'full' | 'coarse';
+  /** 固定 53 列 × 7 行 = 371 格（从周一起） */
+  days: ProfilePortraitDay[];
+  /** 月份标签：两档都给（只是导航坐标） */
+  months: { column: number; label: string }[];
+  /** 方向标签：coarse 档为空数组 */
+  tags: ProfilePortraitTag[];
+  /** 以下四项仅 full 档返回 */
+  totalEvents?: number;
+  activeDays?: number;
+  /** 连续活跃天数（截至今天或昨天） */
+  streak?: number;
+  /** 最活跃的一天 */
+  bestDay?: { date: string; count: number };
+}
+
+/** 标签候选（本人设置面板用） */
+export interface ProfileTagCandidates {
+  /** 我所有文献标签及计数，按计数降序 */
+  available: { tag: string; count: number }[];
+  /** 已勾选展示的标签 */
+  selected: string[];
+  /** 未勾选过时前端预览用的默认值（计数最高的前几个） */
+  defaults: string[];
+}
+
 /** `GET /users/:id/profile-sections` 返回体 */
 export interface ProfileSectionsView {
   /** 板块展示开关（仅本人视角返回） */
@@ -116,6 +178,8 @@ export interface ProfileSectionsView {
   teams?: ProfileSectionTeam[];
   achievements?: ProfileSectionAchievements;
   stats?: ProfileSectionStats;
+  /** 个人画像：受 profile_portrait_visibility 三档控制 */
+  portrait?: ProfileSectionPortrait;
 }
 
 /**
@@ -163,7 +227,8 @@ export class UsersService {
       dto.profileVisibility !== undefined ||
       dto.profileShowTeams !== undefined ||
       dto.profileShowAchievements !== undefined ||
-      dto.profileShowStats !== undefined;
+      dto.profileShowStats !== undefined ||
+      dto.profilePortraitVisibility !== undefined;
     if (!hasAny) {
       throw BizException.param('请至少提供要修改的字段');
     }
@@ -186,6 +251,16 @@ export class UsersService {
       ) {
         throw BizException.param(`${key} 只能是 0 或 1`);
       }
+    }
+
+    // 画像可见度：DTO 已校验，直接调用 service 时也兜底
+    if (
+      dto.profilePortraitVisibility !== undefined &&
+      !PROFILE_PORTRAIT_VISIBILITIES.includes(dto.profilePortraitVisibility)
+    ) {
+      throw BizException.param(
+        `画像可见度必须是 ${PROFILE_PORTRAIT_VISIBILITIES.join(' / ')} 之一`,
+      );
     }
 
     // 昵称：trim 后不能是空串（评审意见 D1）
@@ -219,6 +294,9 @@ export class UsersService {
           : {}),
         ...(dto.profileShowStats !== undefined
           ? { profileShowStats: dto.profileShowStats }
+          : {}),
+        ...(dto.profilePortraitVisibility !== undefined
+          ? { profilePortraitVisibility: dto.profilePortraitVisibility }
           : {}),
       },
     });
@@ -288,6 +366,7 @@ export class UsersService {
       teams: user.profileShowTeams !== 0,
       achievements: user.profileShowAchievements !== 0,
       stats: user.profileShowStats !== 0,
+      portrait: this.portraitVisibilityOf(user.profilePortraitVisibility),
     };
 
     const result: ProfileSectionsView = {};
@@ -303,7 +382,275 @@ export class UsersService {
     if (isSelf || settings.stats) {
       result.stats = await this.buildProfileStats(user.id);
     }
+    // 个人画像：三档可见度独立于三个 0/1 开关（开关 off 时整块不出现，on 时再由三档决定粒度）
+    if (isSelf || settings.stats) {
+      const portrait = await this.buildProfilePortrait(
+        user.id,
+        isSelf,
+        user.profilePortraitVisibility,
+      );
+      if (portrait) {
+        result.portrait = portrait;
+      }
+    }
     return result;
+  }
+
+  // ================================================================ 个人画像
+
+  /**
+   * 画像可见度归一（脏数据按最严格口径）。
+   *
+   * 为什么不 throw：这是展示型板块，库里一个非法值不该让整页 500，
+   * 按 hidden 处理（最保守）比按 full 处理安全。
+   */
+  private portraitVisibilityOf(
+    raw: string | null | undefined,
+  ): ProfilePortraitVisibility {
+    const value = (raw ?? 'full') as ProfilePortraitVisibility;
+    return PROFILE_PORTRAIT_VISIBILITIES.includes(value) ? value : 'hidden';
+  }
+
+  /**
+   * 个人画像板块（2026-12-19）。
+   *
+   * 三档可见度**只约束他人视角**：
+   *   - 本人：恒为 full，不受设置影响（与 profile_show_* 规则一致）；
+   *   - full：日粒度方格 + 数字 + 方向标签明细；
+   *   - coarse：同样的方格形状，但不给 count / 六维拆分 / 统计数字 / 标签明细；
+   *   - hidden：返回 null，调用方不写 portrait 字段。
+   */
+  private async buildProfilePortrait(
+    userId: bigint,
+    isSelf: boolean,
+    rawVisibility: string | null | undefined,
+  ): Promise<ProfileSectionPortrait | null> {
+    const visibility = isSelf
+      ? 'full'
+      : this.portraitVisibilityOf(rawVisibility);
+    if (visibility === 'hidden') {
+      return null;
+    }
+    const detailed = visibility === 'full';
+
+    // 窗口：53 周 × 7 天 = 371 格，起点对齐到周一，保证第一列是完整的一周。
+    const todayStart = beijingDayRange(beijingToday())!.start.getTime();
+    const weekStartOffset = (new Date(todayStart).getUTCDay() + 6) % 7;
+    const lastMonday = todayStart - weekStartOffset * 86_400_000;
+    const firstMonday = lastMonday - 52 * 7 * 86_400_000;
+    const dayCount = Math.round((todayStart - firstMonday) / 86_400_000) + 1;
+
+    const memberships = await this.prisma.teamMember.findMany({
+      where: { userId, deleted: 0, team: { deleted: 0 } },
+      select: { teamId: true },
+    });
+    const teamIds = [...new Set(memberships.map((m) => m.teamId))];
+
+    // 读取上限与 buildProfileStats 同口径（最近 20000 条）
+    const logs = teamIds.length
+      ? await this.prisma.activityLog.findMany({
+          where: {
+            userId,
+            teamId: { in: teamIds },
+            createdAt: { gte: new Date(firstMonday) },
+          },
+          select: { createdAt: true, type: true },
+          orderBy: { createdAt: 'desc' },
+          take: 20000,
+        })
+      : [];
+
+    // 按北京时间自然日分桶
+    const byDay = new Map<
+      string,
+      { total: number; counts: Map<string, number> }
+    >();
+    for (const row of logs) {
+      const date = formatDateTime(row.createdAt).slice(0, 10);
+      const bucket = byDay.get(date) ?? {
+        total: 0,
+        counts: new Map<string, number>(),
+      };
+      bucket.total += 1;
+      const dimension = DIMENSIONS.find((d) => d.types.includes(row.type));
+      if (dimension) {
+        bucket.counts.set(
+          dimension.key,
+          (bucket.counts.get(dimension.key) ?? 0) + 1,
+        );
+      }
+      byDay.set(date, bucket);
+    }
+
+    // 连续活跃天数：从今天（今天没动静则从昨天）往回数
+    const dayText = (offset: number) =>
+      formatDateTime(todayStart - offset * 86_400_000).slice(0, 10);
+    let streak = 0;
+    let cursor = byDay.has(dayText(0)) ? 0 : byDay.has(dayText(1)) ? 1 : -1;
+    while (cursor >= 0 && byDay.has(dayText(cursor))) {
+      streak += 1;
+      cursor += 1;
+    }
+
+    const counts = [...byDay.values()].map((bucket) => bucket.total);
+    const maxCount = counts.length ? Math.max(...counts) : 0;
+    // 相对分档：非零值至少 1 档，按最大值四等分
+    const levelOf = (count: number): number => {
+      if (count <= 0) return 0;
+      if (maxCount <= 4) return Math.min(4, count);
+      return Math.max(1, Math.ceil((count / maxCount) * 4));
+    };
+
+    const days: ProfilePortraitDay[] = [];
+    const months: { column: number; label: string }[] = [];
+    let lastMonth = '';
+    // 固定 371 格：本周剩余的日子（未来）补 0，保证网格是完整矩形
+    for (let i = 0; i < 53 * 7; i++) {
+      const date = formatDateTime(firstMonday + i * 86_400_000).slice(0, 10);
+      const bucket = i < dayCount ? byDay.get(date) : undefined;
+      const count = bucket?.total ?? 0;
+      days.push({
+        date,
+        level: levelOf(count),
+        ...(detailed ? { count } : {}),
+        ...(detailed && bucket
+          ? { counts: Object.fromEntries(bucket.counts) }
+          : {}),
+      });
+      // 月份标签：每列（周一）跨月时打标
+      if (i % 7 === 0) {
+        const month = date.slice(0, 7);
+        if (month !== lastMonth) {
+          months.push({
+            column: i / 7,
+            label: `${Number(date.slice(5, 7))}月`,
+          });
+          lastMonth = month;
+        }
+      }
+    }
+
+    // 方向标签：我的文献标签 + 我勾选的（已选排前）
+    const [tagGroups, selectedRows] = await this.loadTagData(userId);
+    const selectedSet = new Set(selectedRows);
+    const tagCountByTag = new Map(
+      tagGroups.map((row) => [row.tag, row.count] as const),
+    );
+    const tags: ProfilePortraitTag[] = detailed
+      ? [...new Set([...selectedSet, ...tagCountByTag.keys()])]
+          .map((tag) => ({
+            tag,
+            count: tagCountByTag.get(tag) ?? 0,
+            selected: selectedSet.has(tag),
+          }))
+          .sort((a, b) => {
+            if (a.selected !== b.selected) return a.selected ? -1 : 1;
+            return b.count - a.count;
+          })
+          .slice(0, PROFILE_TAG_MAX)
+      : [];
+
+    let bestDay: { date: string; count: number } | undefined;
+    if (detailed) {
+      for (const [date, bucket] of byDay) {
+        if (!bestDay || bucket.total > bestDay.count) {
+          bestDay = { date, count: bucket.total };
+        }
+      }
+    }
+
+    return {
+      mode: detailed ? 'full' : 'coarse',
+      days,
+      months,
+      tags,
+      ...(detailed
+        ? {
+            totalEvents: logs.length,
+            activeDays: byDay.size,
+            streak,
+            ...(bestDay ? { bestDay } : {}),
+          }
+        : {}),
+    };
+  }
+
+  /**
+   * 我的文献标签计数 + 已勾选的展示标签（按 sort_order）。
+   *
+   * 标签只统计**本人上传、未删除、且在未解散课题组内**的文献，
+   * 与主页其他板块的可见性口径保持一致。
+   */
+  private async loadTagData(
+    userId: bigint,
+  ): Promise<[{ tag: string; count: number }[], string[]]> {
+    const [tagGroups, selectedRows] = await Promise.all([
+      this.prisma.literatureTag.groupBy({
+        by: ['tag'],
+        where: {
+          deleted: 0,
+          literature: { deleted: 0, uploaderId: userId, team: { deleted: 0 } },
+        },
+        _count: { _all: true },
+        orderBy: { _count: { tag: 'desc' } },
+      }),
+      this.prisma.userProfileTag.findMany({
+        where: { userId, deleted: 0 },
+        select: { tag: true },
+        orderBy: [{ sortOrder: 'asc' }, { id: 'asc' }],
+      }),
+    ]);
+    return [
+      tagGroups.map((row) => ({ tag: row.tag, count: row._count._all })),
+      selectedRows.map((row) => row.tag),
+    ];
+  }
+
+  /** 标签候选：我的文献标签 + 已勾选 + 默认值（本人设置面板用） */
+  async getProfileTagCandidates(userId: string): Promise<ProfileTagCandidates> {
+    const [available, selected] = await this.loadTagData(BigInt(userId));
+    return {
+      available,
+      selected,
+      defaults: available.slice(0, 6).map((row) => row.tag),
+    };
+  }
+
+  /**
+   * 保存展示标签（全量覆盖，幂等）。
+   *
+   * 覆盖语义：先软删全部旧行，再按新顺序 upsert。
+   * 唯一键是 (user_id, tag)，所以「删掉又加回来」必须走 upsert 而不是 create，
+   * 否则软删过的行会撞唯一键。
+   */
+  async updateProfileTags(
+    userId: string,
+    tags: string[],
+  ): Promise<ProfileTagCandidates> {
+    const id = BigInt(userId);
+    // 去空白、去重、保序
+    const normalized = [
+      ...new Set(tags.map((tag) => tag.trim()).filter(Boolean)),
+    ];
+    if (normalized.length > PROFILE_TAG_MAX) {
+      throw BizException.param(`最多展示 ${PROFILE_TAG_MAX} 个标签`);
+    }
+
+    await this.prisma.$transaction(async (tx) => {
+      await tx.userProfileTag.updateMany({
+        where: { userId: id, deleted: 0 },
+        data: { deleted: 1 },
+      });
+      for (const [index, tag] of normalized.entries()) {
+        await tx.userProfileTag.upsert({
+          where: { userId_tag: { userId: id, tag } },
+          create: { userId: id, tag, sortOrder: index },
+          update: { deleted: 0, sortOrder: index },
+        });
+      }
+    });
+
+    return this.getProfileTagCandidates(userId);
   }
 
   // ================================================================ 内部
@@ -438,6 +785,9 @@ export class UsersService {
             profileShowTeams: user.profileShowTeams === 0 ? 0 : 1,
             profileShowAchievements: user.profileShowAchievements === 0 ? 0 : 1,
             profileShowStats: user.profileShowStats === 0 ? 0 : 1,
+            profilePortraitVisibility: this.portraitVisibilityOf(
+              user.profilePortraitVisibility,
+            ),
           }
         : {}),
       nickname: user.nickname,
