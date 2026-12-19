@@ -30,6 +30,9 @@ import {
   weeklyOption
 } from '@/components/participation/chart-options'
 
+// docs/03 第七节：参与度图表必须附带的固定说明文案（summary 里有后端口径时优先用后端的）
+const disclaimer = '本图表反映成员在平台内的协作行为分布，仅作团队过程参考，不构成科研贡献评价。'
+
 const router = useRouter()
 const userStore = useUserStore()
 const teams = ref<MyTeamItem[]>([])
@@ -362,6 +365,8 @@ onMounted(() => {
               <div class="panel-head">
                 <h2>成员参与指数分布</h2>
                 <span class="gx-chip gx-chip--neutral">{{ activeMembers.length }} 人有记录</span>
+                <!-- docs/03 第七节：横向排行仅展示分布，标注「仅供参考」 -->
+                <span class="gx-chip gx-chip--neutral">仅供参考</span>
                 <button class="panel-more" type="button" @click="showDetails()">行为明细</button>
               </div>
               <ParticipationChart
@@ -419,6 +424,9 @@ onMounted(() => {
             </div>
             <ParticipationChart :option="weekly" label="每周有效行为趋势图" @select="selectWeek" />
           </section>
+
+          <!-- docs/03 第七节：全部图表附带的固定说明文案 -->
+          <p class="chart-disclaimer">{{ summary?.disclaimer ?? disclaimer }}</p>
         </template>
 
         <section class="panel gx-panel">
@@ -507,6 +515,13 @@ onMounted(() => {
   grid-template-columns: minmax(0, 1.07fr) minmax(0, 1fr);
   gap: 16px;
   min-width: 0;
+}
+/* 图表区的固定说明文案（docs/03 第七节）：一行淡字，不抢主视觉 */
+.chart-disclaimer {
+  margin: 2px 2px 0;
+  font-size: 12px;
+  line-height: 1.6;
+  color: var(--gx-ink-3);
 }
 .muted {
   color: var(--gx-ink-4);
