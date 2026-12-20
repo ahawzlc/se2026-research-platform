@@ -289,9 +289,9 @@ jobs:
           [ "$(q "SELECT COUNT(*) FROM se2026.community_tag WHERE deleted=0")" = 8 ] \
             || { echo "::error::迁移重复执行后标签种子翻倍"; exit 1; }
           # 卡 A-1：重复回放后结构不变——ADD COLUMN / KEY / CONSTRAINT 已被 -f 跳过，没有多出列或外键
-          [ "$(q "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema='se2026'")" = 27 ] \
+          [ "$(q "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema='se2026'")" = 28 ] \
             || { echo "::error::迁移重复执行后表数变化"; exit 1; }
-          [ "$(q "SELECT COUNT(*) FROM information_schema.referential_constraints WHERE constraint_schema='se2026'")" = 47 ] \
+          [ "$(q "SELECT COUNT(*) FROM information_schema.referential_constraints WHERE constraint_schema='se2026'")" = 48 ] \
             || { echo "::error::迁移重复执行后外键数变化"; exit 1; }
           [ "$(q "SELECT COUNT(*) FROM se2026.task_assignee WHERE task_id=1 AND user_id=1 AND deleted=0")" = 1 ] \
             || { echo "::error::迁移重复执行后负责人关系丢失或重复"; exit 1; }
