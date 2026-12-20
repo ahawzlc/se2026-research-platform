@@ -89,8 +89,8 @@ jobs:
           check 3  "$(q "SELECT COUNT(*) FROM information_schema.columns WHERE table_schema='se2026' AND table_name='user' AND column_name IN ('profile_show_teams','profile_show_achievements','profile_show_stats') AND column_type='tinyint unsigned' AND is_nullable='NO' AND column_default='1'")" "user 表板块展示开关列（3 列默认 1）"
           # 个人画像 v1（2026-12-19）：user 加 1 列（VARCHAR(20) NOT NULL DEFAULT 'full'）
           check 1  "$(q "SELECT COUNT(*) FROM information_schema.columns WHERE table_schema='se2026' AND table_name='user' AND column_name='profile_portrait_visibility' AND column_type='varchar(20)' AND is_nullable='NO' AND column_default='full'")" "user 表画像可见度列（默认 full）"
-          # 个人画像 v1：user_profile_tag 表——8 列、3 个索引（含主键与唯一键）、1 个外键
-          check 8  "$(q "SELECT COUNT(*) FROM information_schema.columns WHERE table_schema='se2026' AND table_name='user_profile_tag'")" "user_profile_tag 表总列数"
+          # 个人画像 v1：user_profile_tag 表——7 列、3 个索引（含主键与唯一键）、1 个外键
+          check 7  "$(q "SELECT COUNT(*) FROM information_schema.columns WHERE table_schema='se2026' AND table_name='user_profile_tag'")" "user_profile_tag 表总列数"
           check 3  "$(q "SELECT COUNT(DISTINCT index_name) FROM information_schema.statistics WHERE table_schema='se2026' AND table_name='user_profile_tag'")" "user_profile_tag 表索引个数"
           check 1  "$(q "SELECT COUNT(*) FROM information_schema.referential_constraints WHERE constraint_schema='se2026' AND constraint_name='user_profile_tag_user_id_fkey'")" "user_profile_tag_user_id_fkey 外键存在"
           check 1  "$(q "SELECT COUNT(DISTINCT index_name) FROM information_schema.statistics WHERE table_schema='se2026' AND table_name='user_profile_tag' AND index_name='uk_user_profile_tag' AND non_unique=0")" "uk_user_profile_tag 唯一索引存在"
@@ -213,8 +213,8 @@ jobs:
           check 3  "$(q "SELECT COUNT(*) FROM information_schema.columns WHERE table_schema='se2026' AND table_name='user' AND column_name IN ('profile_show_teams','profile_show_achievements','profile_show_stats') AND column_type='tinyint unsigned' AND is_nullable='NO' AND column_default='1'")" "user 表板块展示开关列（3 列默认 1）"
           # 个人画像 v1（2026-12-19）：user 加 1 列（VARCHAR(20) NOT NULL DEFAULT 'full'）
           check 1  "$(q "SELECT COUNT(*) FROM information_schema.columns WHERE table_schema='se2026' AND table_name='user' AND column_name='profile_portrait_visibility' AND column_type='varchar(20)' AND is_nullable='NO' AND column_default='full'")" "user 表画像可见度列（默认 full）"
-          # 个人画像 v1：user_profile_tag 表——8 列、3 个索引（含主键与唯一键）、1 个外键
-          check 8  "$(q "SELECT COUNT(*) FROM information_schema.columns WHERE table_schema='se2026' AND table_name='user_profile_tag'")" "user_profile_tag 表总列数"
+          # 个人画像 v1：user_profile_tag 表——7 列、3 个索引（含主键与唯一键）、1 个外键
+          check 7  "$(q "SELECT COUNT(*) FROM information_schema.columns WHERE table_schema='se2026' AND table_name='user_profile_tag'")" "user_profile_tag 表总列数"
           check 3  "$(q "SELECT COUNT(DISTINCT index_name) FROM information_schema.statistics WHERE table_schema='se2026' AND table_name='user_profile_tag'")" "user_profile_tag 表索引个数"
           check 1  "$(q "SELECT COUNT(*) FROM information_schema.referential_constraints WHERE constraint_schema='se2026' AND constraint_name='user_profile_tag_user_id_fkey'")" "user_profile_tag_user_id_fkey 外键存在"
           check 1  "$(q "SELECT COUNT(DISTINCT index_name) FROM information_schema.statistics WHERE table_schema='se2026' AND table_name='user_profile_tag' AND index_name='uk_user_profile_tag' AND non_unique=0")" "uk_user_profile_tag 唯一索引存在"

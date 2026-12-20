@@ -10,9 +10,9 @@
 #   cp1252/latin1，中文会被二次编码写进库（2026-11-30 线上事故）。
 #
 # 非幂等提示：
-#   ADD COLUMN 与 CREATE TABLE **不是**幂等的——
+#   ADD COLUMN **不是**幂等的（建表那句是 CREATE TABLE IF NOT EXISTS，幂等）——
 #   不带 `-f` 重跑会在第一条 ADD COLUMN 报 1060 并中止。
-#   带 `-f`（--force）重跑：「列已存在」「表已存在」两条预期错误，无副作用。
+#   带 `-f`（--force）重跑：「列已存在」一条预期错误，无副作用。
 #
 # 列顺序：
 #   ADD COLUMN 必须带 `AFTER <列名>`，否则新列排在表尾，
@@ -79,6 +79,6 @@ CREATE TABLE IF NOT EXISTS `user_profile_tag` (
 # SELECT COUNT(*) FROM information_schema.tables
 #   WHERE table_schema = DATABASE() AND table_name = 'user_profile_tag';                    -- 期望 1
 # SELECT COUNT(*) FROM information_schema.columns
-#   WHERE table_schema = DATABASE() AND table_name = 'user_profile_tag';                    -- 期望 8
+#   WHERE table_schema = DATABASE() AND table_name = 'user_profile_tag';                    -- 期望 7
 # SELECT COUNT(*) FROM information_schema.referential_constraints
 #   WHERE constraint_schema = DATABASE();                                                   -- 期望 48
