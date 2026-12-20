@@ -16,6 +16,7 @@ function buildUser(overrides: Record<string, unknown> = {}) {
     profileShowTeams: 1,
     profileShowAchievements: 1,
     profileShowStats: 1,
+    profilePortraitVisibility: 'full',
     createdAt: new Date('2026-11-23T02:00:00Z'),
     updatedAt: new Date('2026-11-23T02:00:00Z'),
     deleted: 0,
@@ -50,7 +51,20 @@ function createService() {
       groupBy: jest.fn().mockResolvedValue([]),
       findMany: jest.fn().mockResolvedValue([]),
     },
+    literatureTag: {
+      groupBy: jest.fn().mockResolvedValue([]),
+    },
+    userProfileTag: {
+      findMany: jest.fn().mockResolvedValue([]),
+      updateMany: jest.fn().mockResolvedValue({ count: 0 }),
+      upsert: jest.fn(),
+    },
+    $transaction: jest.fn(),
   };
+  // 事务内的 tx 就是同一个 mock 对象；单独赋值，避免对象字面量里自引用导致隐式 any
+  prisma.$transaction.mockImplementation(
+    async (fn: (tx: typeof prisma) => Promise<unknown>) => fn(prisma),
+  );
   const service = new UsersService(prisma as unknown as PrismaService);
   return { service, prisma };
 }
@@ -447,6 +461,7 @@ describe('UsersService.getProfileSections（Issue #132）', () => {
       teams: true,
       achievements: false,
       stats: true,
+      portrait: 'full',
     });
     expect(result.teams).toEqual([
       {

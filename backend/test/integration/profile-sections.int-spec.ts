@@ -31,7 +31,13 @@ interface User {
 }
 
 interface ProfileSectionsBody {
-  showSettings?: { teams: boolean; achievements: boolean; stats: boolean };
+  showSettings?: {
+    teams: boolean;
+    achievements: boolean;
+    stats: boolean;
+    /** 画像三档当前值（仅本人视角）：full / coarse / hidden */
+    portrait: string;
+  };
   teams?: Array<{ id: string; name: string; role: string; joinedAt: string }>;
   achievements?: {
     total: number;
@@ -257,6 +263,7 @@ maybe('个人主页板块级展示开关真库集成（Issue #132）', () => {
       teams: true,
       achievements: true,
       stats: true,
+      portrait: 'full',
     });
 
     // 课题组：仅未解散组
@@ -331,6 +338,7 @@ maybe('个人主页板块级展示开关真库集成（Issue #132）', () => {
       teams: false,
       achievements: false,
       stats: false,
+      portrait: 'full',
     });
     expect(data.teams).toHaveLength(1);
     expect(data.achievements?.total).toBe(2);

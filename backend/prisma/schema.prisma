@@ -50,6 +50,8 @@ model User {
   profileShowTeams Int @default(1) @map("profile_show_teams") @db.UnsignedTinyInt
   profileShowAchievements Int @default(1) @map("profile_show_achievements") @db.UnsignedTinyInt
   profileShowStats Int @default(1) @map("profile_show_stats") @db.UnsignedTinyInt
+  /// 个人画像可见度：full 完全可见 / coarse 仅粗粒度 / hidden 不可见（仅约束他人视角）
+  profilePortraitVisibility String @default("full") @map("profile_portrait_visibility") @db.VarChar(20)
   createdAt    DateTime @default(now()) @map("created_at") @db.DateTime(0)
   updatedAt    DateTime @default(now()) @updatedAt @map("updated_at") @db.DateTime(0)
   deleted      Int      @default(0) @db.UnsignedTinyInt
@@ -81,6 +83,8 @@ model User {
   createdMeetings    Meeting[]           @relation("MeetingCreator")
   /// Issue #117：我的密码重置验证码
   passwordResetCodes PasswordResetCode[] @relation("PasswordResetCodes")
+  /// 个人画像展示标签（本人勾选）
+  profileTags       UserProfileTag[]
 
   @@index([email], map: "idx_user_email")
   @@map("user")
@@ -662,4 +666,27 @@ model PasswordResetCode {
   @@index([userId], map: "idx_prc_user")
   @@index([expiresAt], map: "idx_prc_expires")
   @@map("password_reset_code")
+}
+
+// ==============================================================================
+// 九、个人画像（2026-12-19；存量库用 migrations/20261219-01 增量升级）
+// ==============================================================================
+
+/// 个人画像展示标签：本人从自己的文献标签里勾选要展示的「研究方向」
+model UserProfileTag {
+  id        BigInt   @id @default(autoincrement()) @db.UnsignedBigInt
+  userId    BigInt   @map("user_id") @db.UnsignedBigInt
+  /// 标签原文（与 literature_tag.tag 同一取值域，但独立存储：文献删了画像也不塌）
+  tag       String   @db.VarChar(50)
+  /// 展示顺序，升序
+  sortOrder Int      @default(0) @map("sort_order")
+  createdAt DateTime @default(now()) @map("created_at") @db.DateTime(0)
+  updatedAt DateTime @default(now()) @updatedAt @map("updated_at") @db.DateTime(0)
+  deleted   Int      @default(0) @db.UnsignedTinyInt
+
+  user User @relation(fields: [userId], references: [id])
+
+  @@unique([userId, tag], map: "uk_user_profile_tag")
+  @@index([userId], map: "idx_user_profile_tag_user")
+  @@map("user_profile_tag")
 }

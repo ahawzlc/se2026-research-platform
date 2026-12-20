@@ -58,8 +58,8 @@ jobs:
           check() { # 期望值 实际值 说明
             [ "$2" = "$1" ] || { echo "::error::$3 期望 $1 实际 $2"; exit 1; }
           }
-          check 27 "$(q "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema='se2026'")" "全库表数"
-          check 47 "$(q "SELECT COUNT(*) FROM information_schema.referential_constraints WHERE constraint_schema='se2026'")" "全库外键总数"
+          check 28 "$(q "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema='se2026'")" "全库表数"
+          check 48 "$(q "SELECT COUNT(*) FROM information_schema.referential_constraints WHERE constraint_schema='se2026'")" "全库外键总数"
           check 8  "$(q "SELECT COUNT(*) FROM se2026.community_tag WHERE deleted=0")" "标签字典种子"
           # 缺陷 2 回归（20261130-02）：标签名必须是预置中文。中文被按 cp1252 二次编码
           # 写库时（缺 SET NAMES utf8mb4），这条会直接失败
@@ -84,17 +84,24 @@ jobs:
           check 1  "$(q "SELECT COUNT(*) FROM information_schema.columns WHERE table_schema='se2026' AND table_name='message' AND column_name='content' AND column_comment LIKE '%file%'")" "message.content 列注释"
           # 线③ 卡 E-3：user 表新增 3 列（public_uid/bio/profile_visibility）
           check 3  "$(q "SELECT COUNT(*) FROM information_schema.columns WHERE table_schema='se2026' AND table_name='user' AND column_name IN ('public_uid','bio','profile_visibility')")" "user 表线③新增列数"
-          check 15 "$(q "SELECT COUNT(*) FROM information_schema.columns WHERE table_schema='se2026' AND table_name='user'")" "user 表总列数"
+          check 16 "$(q "SELECT COUNT(*) FROM information_schema.columns WHERE table_schema='se2026' AND table_name='user'")" "user 表总列数"
           # Issue #132：个人主页板块展示开关——3 列，TINYINT UNSIGNED NOT NULL DEFAULT 1
           check 3  "$(q "SELECT COUNT(*) FROM information_schema.columns WHERE table_schema='se2026' AND table_name='user' AND column_name IN ('profile_show_teams','profile_show_achievements','profile_show_stats') AND column_type='tinyint unsigned' AND is_nullable='NO' AND column_default='1'")" "user 表板块展示开关列（3 列默认 1）"
+          # 个人画像 v1（2026-12-19）：user 加 1 列（VARCHAR(20) NOT NULL DEFAULT 'full'）
+          check 1  "$(q "SELECT COUNT(*) FROM information_schema.columns WHERE table_schema='se2026' AND table_name='user' AND column_name='profile_portrait_visibility' AND column_type='varchar(20)' AND is_nullable='NO' AND column_default='full'")" "user 表画像可见度列（默认 full）"
+          # 个人画像 v1：user_profile_tag 表——7 列、3 个索引（含主键与唯一键）、1 个外键
+          check 7  "$(q "SELECT COUNT(*) FROM information_schema.columns WHERE table_schema='se2026' AND table_name='user_profile_tag'")" "user_profile_tag 表总列数"
+          check 3  "$(q "SELECT COUNT(DISTINCT index_name) FROM information_schema.statistics WHERE table_schema='se2026' AND table_name='user_profile_tag'")" "user_profile_tag 表索引个数"
+          check 1  "$(q "SELECT COUNT(*) FROM information_schema.referential_constraints WHERE constraint_schema='se2026' AND constraint_name='user_profile_tag_user_id_fkey'")" "user_profile_tag_user_id_fkey 外键存在"
+          check 1  "$(q "SELECT COUNT(DISTINCT index_name) FROM information_schema.statistics WHERE table_schema='se2026' AND table_name='user_profile_tag' AND index_name='uk_user_profile_tag' AND non_unique=0")" "uk_user_profile_tag 唯一索引存在"
           check 1  "$(q "SELECT COUNT(DISTINCT index_name) FROM information_schema.statistics WHERE table_schema='se2026' AND table_name='user' AND index_name='uk_user_public_uid'")" "uk_user_public_uid 唯一索引存在"
           # 列顺序（迁移脚本用 AFTER msg_type 保证与全新安装同构）
           check "content msg_type file_id ref_type" \
             "$(q "SELECT GROUP_CONCAT(column_name ORDER BY ordinal_position SEPARATOR ' ') FROM information_schema.columns WHERE table_schema='se2026' AND table_name='message' AND column_name IN ('content','msg_type','file_id','ref_type')")" \
             "message 表列顺序"
           # 列顺序（迁移脚本用 AFTER 保证与全新安装同构，见评审意见 B2②）
-          check "email public_uid bio profile_visibility profile_show_teams profile_show_achievements profile_show_stats created_at" \
-            "$(q "SELECT GROUP_CONCAT(column_name ORDER BY ordinal_position SEPARATOR ' ') FROM information_schema.columns WHERE table_schema='se2026' AND table_name='user' AND column_name IN ('email','public_uid','bio','profile_visibility','profile_show_teams','profile_show_achievements','profile_show_stats','created_at')")" \
+          check "email public_uid bio profile_visibility profile_show_teams profile_show_achievements profile_show_stats profile_portrait_visibility created_at" \
+            "$(q "SELECT GROUP_CONCAT(column_name ORDER BY ordinal_position SEPARATOR ' ') FROM information_schema.columns WHERE table_schema='se2026' AND table_name='user' AND column_name IN ('email','public_uid','bio','profile_visibility','profile_show_teams','profile_show_achievements','profile_show_stats','profile_portrait_visibility','created_at')")" \
             "user 表列顺序"
           # 线② 卡 A-1（2026-12-03）：approval 表——14 列、5 个索引（含主键）、3 个外键，status 默认 pending
           check 14 "$(q "SELECT COUNT(*) FROM information_schema.columns WHERE table_schema='se2026' AND table_name='approval'")" "approval 表总列数"
@@ -176,8 +183,8 @@ jobs:
         run: |
           q() { mysql -h127.0.0.1 -uroot -N -e "$1"; }
           check() { [ "$2" = "$1" ] || { echo "::error::$3 期望 $1 实际 $2"; exit 1; }; }
-          check 27 "$(q "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema='se2026'")" "全库表数"
-          check 47 "$(q "SELECT COUNT(*) FROM information_schema.referential_constraints WHERE constraint_schema='se2026'")" "全库外键总数"
+          check 28 "$(q "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema='se2026'")" "全库表数"
+          check 48 "$(q "SELECT COUNT(*) FROM information_schema.referential_constraints WHERE constraint_schema='se2026'")" "全库外键总数"
           check 8  "$(q "SELECT COUNT(*) FROM se2026.community_tag WHERE deleted=0")" "标签字典种子"
           # 缺陷 2 回归（20261130-02）：标签名必须是预置中文。中文被按 cp1252 二次编码
           # 写库时（缺 SET NAMES utf8mb4），这条会直接失败
@@ -201,17 +208,24 @@ jobs:
           check 1  "$(q "SELECT COUNT(*) FROM information_schema.columns WHERE table_schema='se2026' AND table_name='message' AND column_name='content' AND column_comment LIKE '%file%'")" "message.content 列注释"
           # 线③ 卡 E-3：迁移后 user 表必须与全新安装同构
           check 3  "$(q "SELECT COUNT(*) FROM information_schema.columns WHERE table_schema='se2026' AND table_name='user' AND column_name IN ('public_uid','bio','profile_visibility')")" "user 表线③新增列数"
-          check 15 "$(q "SELECT COUNT(*) FROM information_schema.columns WHERE table_schema='se2026' AND table_name='user'")" "user 表总列数"
+          check 16 "$(q "SELECT COUNT(*) FROM information_schema.columns WHERE table_schema='se2026' AND table_name='user'")" "user 表总列数"
           # Issue #132：个人主页板块展示开关——3 列，TINYINT UNSIGNED NOT NULL DEFAULT 1
           check 3  "$(q "SELECT COUNT(*) FROM information_schema.columns WHERE table_schema='se2026' AND table_name='user' AND column_name IN ('profile_show_teams','profile_show_achievements','profile_show_stats') AND column_type='tinyint unsigned' AND is_nullable='NO' AND column_default='1'")" "user 表板块展示开关列（3 列默认 1）"
+          # 个人画像 v1（2026-12-19）：user 加 1 列（VARCHAR(20) NOT NULL DEFAULT 'full'）
+          check 1  "$(q "SELECT COUNT(*) FROM information_schema.columns WHERE table_schema='se2026' AND table_name='user' AND column_name='profile_portrait_visibility' AND column_type='varchar(20)' AND is_nullable='NO' AND column_default='full'")" "user 表画像可见度列（默认 full）"
+          # 个人画像 v1：user_profile_tag 表——7 列、3 个索引（含主键与唯一键）、1 个外键
+          check 7  "$(q "SELECT COUNT(*) FROM information_schema.columns WHERE table_schema='se2026' AND table_name='user_profile_tag'")" "user_profile_tag 表总列数"
+          check 3  "$(q "SELECT COUNT(DISTINCT index_name) FROM information_schema.statistics WHERE table_schema='se2026' AND table_name='user_profile_tag'")" "user_profile_tag 表索引个数"
+          check 1  "$(q "SELECT COUNT(*) FROM information_schema.referential_constraints WHERE constraint_schema='se2026' AND constraint_name='user_profile_tag_user_id_fkey'")" "user_profile_tag_user_id_fkey 外键存在"
+          check 1  "$(q "SELECT COUNT(DISTINCT index_name) FROM information_schema.statistics WHERE table_schema='se2026' AND table_name='user_profile_tag' AND index_name='uk_user_profile_tag' AND non_unique=0")" "uk_user_profile_tag 唯一索引存在"
           check 1  "$(q "SELECT COUNT(DISTINCT index_name) FROM information_schema.statistics WHERE table_schema='se2026' AND table_name='user' AND index_name='uk_user_public_uid'")" "uk_user_public_uid 唯一索引存在"
           # 列顺序（迁移脚本用 AFTER msg_type 保证与全新安装同构）
           check "content msg_type file_id ref_type" \
             "$(q "SELECT GROUP_CONCAT(column_name ORDER BY ordinal_position SEPARATOR ' ') FROM information_schema.columns WHERE table_schema='se2026' AND table_name='message' AND column_name IN ('content','msg_type','file_id','ref_type')")" \
             "message 表列顺序"
           # 列顺序必须与全新安装一致（迁移脚本用 AFTER email 保证，见评审意见 B2②）
-          check "email public_uid bio profile_visibility profile_show_teams profile_show_achievements profile_show_stats created_at" \
-            "$(q "SELECT GROUP_CONCAT(column_name ORDER BY ordinal_position SEPARATOR ' ') FROM information_schema.columns WHERE table_schema='se2026' AND table_name='user' AND column_name IN ('email','public_uid','bio','profile_visibility','profile_show_teams','profile_show_achievements','profile_show_stats','created_at')")" \
+          check "email public_uid bio profile_visibility profile_show_teams profile_show_achievements profile_show_stats profile_portrait_visibility created_at" \
+            "$(q "SELECT GROUP_CONCAT(column_name ORDER BY ordinal_position SEPARATOR ' ') FROM information_schema.columns WHERE table_schema='se2026' AND table_name='user' AND column_name IN ('email','public_uid','bio','profile_visibility','profile_show_teams','profile_show_achievements','profile_show_stats','profile_portrait_visibility','created_at')")" \
             "user 表列顺序"
           # 线② 卡 A-1（2026-12-03）：approval 表——14 列、5 个索引（含主键）、3 个外键，status 默认 pending
           check 14 "$(q "SELECT COUNT(*) FROM information_schema.columns WHERE table_schema='se2026' AND table_name='approval'")" "approval 表总列数"
@@ -275,9 +289,9 @@ jobs:
           [ "$(q "SELECT COUNT(*) FROM se2026.community_tag WHERE deleted=0")" = 8 ] \
             || { echo "::error::迁移重复执行后标签种子翻倍"; exit 1; }
           # 卡 A-1：重复回放后结构不变——ADD COLUMN / KEY / CONSTRAINT 已被 -f 跳过，没有多出列或外键
-          [ "$(q "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema='se2026'")" = 27 ] \
+          [ "$(q "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema='se2026'")" = 28 ] \
             || { echo "::error::迁移重复执行后表数变化"; exit 1; }
-          [ "$(q "SELECT COUNT(*) FROM information_schema.referential_constraints WHERE constraint_schema='se2026'")" = 47 ] \
+          [ "$(q "SELECT COUNT(*) FROM information_schema.referential_constraints WHERE constraint_schema='se2026'")" = 48 ] \
             || { echo "::error::迁移重复执行后外键数变化"; exit 1; }
           [ "$(q "SELECT COUNT(*) FROM se2026.task_assignee WHERE task_id=1 AND user_id=1 AND deleted=0")" = 1 ] \
             || { echo "::error::迁移重复执行后负责人关系丢失或重复"; exit 1; }

@@ -9,8 +9,10 @@ import { Type } from 'class-transformer';
 import { ApiPropertyOptional } from '@nestjs/swagger';
 import {
   BIO_MAX_LENGTH,
+  PROFILE_PORTRAIT_VISIBILITIES,
   PROFILE_SECTION_TOGGLE_VALUES,
   PROFILE_VISIBILITIES,
+  type ProfilePortraitVisibility,
   type ProfileSectionToggle,
 } from '../user.constants';
 
@@ -95,4 +97,15 @@ export class UpdateUserProfileDto {
     message: 'profileShowStats 只能是 0 或 1',
   })
   profileShowStats?: ProfileSectionToggle;
+
+  @ApiPropertyOptional({
+    description:
+      '个人画像可见度：full 完全可见 / coarse 仅粗粒度 / hidden 不可见（仅约束他人视角，本人始终可见全量）',
+    enum: PROFILE_PORTRAIT_VISIBILITIES,
+  })
+  @IsOptional()
+  @IsIn(PROFILE_PORTRAIT_VISIBILITIES, {
+    message: `画像可见度必须是 ${PROFILE_PORTRAIT_VISIBILITIES.join(' / ')} 之一`,
+  })
+  profilePortraitVisibility?: ProfilePortraitVisibility;
 }

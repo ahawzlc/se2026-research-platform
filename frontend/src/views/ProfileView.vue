@@ -6,13 +6,16 @@ import type { FormInstance, FormRules, UploadRequestOptions } from 'element-plus
 import { Activity, Award, User, Users } from '@lucide/vue'
 import { conversationsApi, fileApi, friendsApi } from '@/api'
 import type {
+  ProfilePortraitVisibility,
   ProfileSections,
   ProfileSectionToggle,
+  ProfileTagCandidates,
   ProfileVisibility,
   UserProfile
 } from '@/api/friends'
 import type { FootprintDay } from '@/api/stats'
 import UserAvatar from '@/components/UserAvatar.vue'
+import ProfileActivityHeatmap from '@/components/ProfileActivityHeatmap.vue'
 import EmptyState from '@/shell/EmptyState.vue'
 import { useUserStore } from '@/store/user'
 
@@ -79,6 +82,133 @@ const footprintDays = computed(() => {
 
 const footprintMax = computed(() => Math.max(1, ...footprintDays.value.map((day) => day.total)))
 
+// ---------------------------------------------------------------- 个人画像
+
+/** 画像可见度三档的文案（与后端取值域一致） */
+const PORTRAIT_OPTIONS: Array<{
+  value: ProfilePortraitVisibility
+  label: string
+  hint: string
+}> = [
+  { value: 'full', label: '完全可见', hint: '他人能看到活跃方格、统计数字与方向标签' },
+  { value: 'coarse', label: '仅粗粒度', hint: '他人只能看到活跃方格的颜色，看不到任何数字' },
+  { value: 'hidden', label: '完全不可见', hint: '他人看不到画像板块' }
+]
+
+/** 画像三档的当前值（本人视角取资料接口；他人视角取板块设置） */
+const portraitVisibility = computed<ProfilePortraitVisibility>(() => {
+  const own = profile.value?.profilePortraitVisibility
+  if (own) return own
+  const fromSections = sections.value?.showSettings?.portrait
+  return (fromSections as ProfilePortraitVisibility) ?? 'full'
+})
+
+/** 标签候选（只在本人视角拉） */
+const tagCandidates = ref<ProfileTagCandidates | null>(null)
+const tagSaving = ref(false)
+/** 自定义标签输入框 */
+const tagInput = ref('')
+
+async function loadTagCandidates(): Promise<void> {
+  if (!isSelfView.value) return
+  try {
+    tagCandidates.value = await friendsApi.fetchProfileTagCandidates()
+  } catch {
+    tagCandidates.value = null
+  }
+}
+
+/** 已展示的标签（本人视角以候选接口为准，他人视角用画像板块返回的） */
+const shownTags = computed(() => {
+  if (!isSelfView.value || !tagCandidates.value) {
+    return sections.value?.portrait?.tags ?? []
+  }
+  const { selected, available } = tagCandidates.value
+  const countOf = new Map(available.map((row) => [row.tag, row.count]))
+  return selected.map((tag) => ({ tag, count: countOf.get(tag) ?? 0, selected: true }))
+})
+
+/** 可添加的标签：我的文献标签 + 预设清单，去掉已选的 */
+const addableTags = computed(() => {
+  if (!tagCandidates.value) return []
+  const { available, presets, selected } = tagCandidates.value
+  const chosen = new Set(selected)
+  const rows = [
+    ...available.map((row) => ({ tag: row.tag, count: row.count })),
+    ...presets.map((tag) => ({ tag, count: 0 }))
+  ]
+  const seen = new Set<string>()
+  return rows.filter((row) => {
+    if (chosen.has(row.tag) || seen.has(row.tag)) return false
+    seen.add(row.tag)
+    return true
+  })
+})
+
+/** 还能再加几个 */
+const tagRemaining = computed(() => 12 - (tagCandidates.value?.selected.length ?? 0))
+
+/**
+ * 保存一组标签并刷新候选。
+ *
+ * 返回 false 表示没保存（超限或请求失败），调用方据此决定是否清输入框。
+ */
+async function saveTags(next: string[]): Promise<boolean> {
+  if (tagSaving.value) return false
+  if (next.length > 12) {
+    ElMessage.warning('最多展示 12 个标签')
+    return false
+  }
+  tagSaving.value = true
+  try {
+    tagCandidates.value = await friendsApi.updateProfileTags(next)
+    // 画像板块里的标签也一起刷新（后端按已选集合重新聚合）
+    if (profile.value) {
+      try {
+        sections.value = await friendsApi.fetchProfileSections(profile.value.id)
+      } catch {
+        // 板块刷新失败不影响标签本身已保存
+      }
+    }
+    ElMessage.success('方向标签已更新')
+    return true
+  } catch {
+    // 提示由拦截器统一处理
+    return false
+  } finally {
+    tagSaving.value = false
+  }
+}
+
+/** 加一个标签（预设 / 文献标签 / 自定义） */
+async function addTag(tag: string): Promise<void> {
+  if (!tagCandidates.value) return
+  const done = await saveTags([...tagCandidates.value.selected, tag])
+  if (done) tagInput.value = ''
+}
+
+/** 去掉一个标签 */
+async function removeTag(tag: string): Promise<void> {
+  if (!tagCandidates.value) return
+  await saveTags(tagCandidates.value.selected.filter((item) => item !== tag))
+}
+
+/** 提交自定义标签：去空白、长度与去重检查 */
+async function submitCustomTag(): Promise<void> {
+  const tag = tagInput.value.trim()
+  if (!tag) return
+  if (tag.length > 50) {
+    ElMessage.warning('单个标签最长 50 个字符')
+    return
+  }
+  if (tagCandidates.value?.selected.includes(tag)) {
+    ElMessage.warning('这个标签已经在展示列表里了')
+    tagInput.value = ''
+    return
+  }
+  await addTag(tag)
+}
+
 /** 六维 / 课题组分布条的最大值（画条形宽度用） */
 const dimMax = computed(() =>
   Math.max(1, ...(sections.value?.stats?.dimensions.map((dim) => dim.count) ?? [1]))
@@ -99,7 +229,8 @@ const editForm = reactive({
   profileVisibility: 'public' as ProfileVisibility,
   profileShowTeams: 1 as ProfileSectionToggle,
   profileShowAchievements: 1 as ProfileSectionToggle,
-  profileShowStats: 1 as ProfileSectionToggle
+  profileShowStats: 1 as ProfileSectionToggle,
+  profilePortraitVisibility: 'full' as ProfilePortraitVisibility
 })
 
 const VISIBILITY_OPTIONS: Array<{ value: ProfileVisibility; label: string; hint: string }> = [
@@ -220,6 +351,7 @@ async function loadProfile(): Promise<void> {
 onMounted(() => {
   void loadProfile()
   void loadFootprint()
+  void loadTagCandidates()
 })
 
 /**
@@ -245,6 +377,7 @@ function openEditor(): void {
   editForm.profileShowTeams = profile.value.profileShowTeams ?? 1
   editForm.profileShowAchievements = profile.value.profileShowAchievements ?? 1
   editForm.profileShowStats = profile.value.profileShowStats ?? 1
+  editForm.profilePortraitVisibility = profile.value.profilePortraitVisibility ?? 'full'
   editVisible.value = true
 }
 
@@ -261,7 +394,8 @@ async function handleSave(): Promise<void> {
       profileVisibility: editForm.profileVisibility,
       profileShowTeams: editForm.profileShowTeams,
       profileShowAchievements: editForm.profileShowAchievements,
-      profileShowStats: editForm.profileShowStats
+      profileShowStats: editForm.profileShowStats,
+      profilePortraitVisibility: editForm.profilePortraitVisibility
     })
     profile.value = updated
     if (sections.value) {
@@ -270,7 +404,8 @@ async function handleSave(): Promise<void> {
         showSettings: {
           teams: updated.profileShowTeams !== 0,
           achievements: updated.profileShowAchievements !== 0,
-          stats: updated.profileShowStats !== 0
+          stats: updated.profileShowStats !== 0,
+          portrait: updated.profilePortraitVisibility ?? 'full'
         }
       }
     }
@@ -609,18 +744,18 @@ async function copyUid(): Promise<void> {
             tint="violet"
             title="还没有加入任何课题组"
           />
-          <ul v-else class="me-list">
-            <li v-for="team in sections.teams" :key="team.id" class="row">
-              <span class="row-body">
+          <ul v-else class="me-list me-card-grid">
+            <li v-for="team in sections.teams" :key="team.id" class="me-team-card">
+              <span class="me-team-card__head">
                 <b>{{ team.name }}</b>
-                <span>{{ team.joinedAt }} 加入</span>
+                <span
+                  class="gx-chip"
+                  :class="team.role === 'owner' ? 'gx-chip--amber' : 'gx-chip--neutral'"
+                >
+                  {{ roleLabel(team.role) }}
+                </span>
               </span>
-              <span
-                class="gx-chip"
-                :class="team.role === 'owner' ? 'gx-chip--amber' : 'gx-chip--neutral'"
-              >
-                {{ roleLabel(team.role) }}
-              </span>
+              <span class="me-team-card__meta">{{ team.joinedAt }} 加入</span>
             </li>
           </ul>
         </section>
@@ -726,6 +861,124 @@ async function copyUid(): Promise<void> {
             </div>
           </template>
         </section>
+
+        <!-- 个人画像（2026-12-19）：hidden 档后端不返回该字段 -->
+        <section v-if="sections.portrait" class="panel gx-panel profile-section">
+          <header class="panel-head">
+            <h2>最近活跃</h2>
+            <span v-if="sections.portrait.mode === 'full'" class="me-count gx-num">
+              过去一年共 {{ sections.portrait.totalEvents }} 次活跃
+            </span>
+            <span v-else class="gx-chip gx-chip--neutral">仅展示活跃概况</span>
+            <span
+              v-if="profile.isSelf && portraitVisibility !== 'full'"
+              class="gx-chip gx-chip--neutral"
+            >
+              {{ PORTRAIT_OPTIONS.find((o) => o.value === portraitVisibility)?.label }}
+            </span>
+          </header>
+
+          <ProfileActivityHeatmap
+            :days="sections.portrait.days"
+            :months="sections.portrait.months"
+            :mode="sections.portrait.mode"
+          />
+
+          <!-- 数字只在 full 档出现 -->
+          <div v-if="sections.portrait.mode === 'full'" class="me-stats-overview">
+            <span>
+              连续活跃：
+              <b class="gx-num">{{ sections.portrait.streak ?? 0 }}</b>
+              天
+            </span>
+            <span>
+              活跃天数：
+              <b class="gx-num">{{ sections.portrait.activeDays ?? 0 }}</b>
+            </span>
+            <span v-if="sections.portrait.bestDay">
+              最活跃：
+              <b class="gx-num">{{ sections.portrait.bestDay.date.slice(5) }}</b>
+              （{{ sections.portrait.bestDay.count }} 次）
+            </span>
+          </div>
+
+          <!-- 方向标签：他人视角只读，本人视角可勾选 -->
+          <div class="me-portrait-tags">
+            <div class="me-portrait-tags__head">
+              <span class="me-label">研究方向</span>
+              <span v-if="profile.isSelf && tagCandidates" class="me-portrait-tags__hint">
+                最多 12 个，可以自己填
+              </span>
+            </div>
+
+            <!-- 已展示：本人可点掉，他人只读 -->
+            <div v-if="shownTags.length" class="me-tag-cloud">
+              <button
+                v-for="item in shownTags"
+                :key="item.tag"
+                type="button"
+                class="me-tag"
+                :class="{ 'is-on': item.selected, 'is-static': !profile.isSelf }"
+                :disabled="!profile.isSelf || tagSaving"
+                :title="profile.isSelf ? '点击取消展示' : undefined"
+                @click="profile.isSelf && removeTag(item.tag)"
+              >
+                {{ item.tag }}
+                <!-- 预设 / 自定义标签背后没有文献，计数 0 时不显示数字 -->
+                <i v-if="item.count > 0" class="gx-num">{{ item.count }}</i>
+                <i v-else-if="profile.isSelf" class="me-tag-cross">×</i>
+              </button>
+            </div>
+            <p v-else class="me-portrait-empty">
+              {{
+                profile.isSelf
+                  ? '还没有选择方向标签——从下面挑几个，或者自己填一个'
+                  : '暂无研究方向标签'
+              }}
+            </p>
+
+            <template v-if="profile.isSelf && tagCandidates">
+              <!-- 可添加：我的文献标签 + 预设清单（不自动填充，由用户自己挑） -->
+              <div v-if="addableTags.length" class="me-tag-add">
+                <span class="me-tag-add__label">可添加</span>
+                <div class="me-tag-cloud">
+                  <button
+                    v-for="row in addableTags"
+                    :key="row.tag"
+                    type="button"
+                    class="me-tag me-tag--ghost"
+                    :disabled="tagSaving || tagRemaining <= 0"
+                    @click="addTag(row.tag)"
+                  >
+                    {{ row.tag }}
+                    <i v-if="row.count > 0" class="gx-num">{{ row.count }}</i>
+                  </button>
+                </div>
+              </div>
+
+              <!-- 自定义：预设里没有的方向也能填 -->
+              <div class="me-tag-custom">
+                <el-input
+                  v-model="tagInput"
+                  size="small"
+                  maxlength="50"
+                  placeholder="自定义方向，如 图神经网络"
+                  :disabled="tagSaving || tagRemaining <= 0"
+                  @keyup.enter="submitCustomTag"
+                />
+                <el-button
+                  size="small"
+                  type="primary"
+                  :loading="tagSaving"
+                  :disabled="!tagInput.trim() || tagRemaining <= 0"
+                  @click="submitCustomTag"
+                >
+                  添加
+                </el-button>
+              </div>
+            </template>
+          </div>
+        </section>
       </template>
 
       <!-- 编辑资料弹窗 -->
@@ -808,6 +1061,19 @@ async function copyUid(): Promise<void> {
               </div>
             </div>
             <div class="form-hint">关闭后该板块仅你自己可见，他人查看主页时不展示</div>
+          </el-form-item>
+
+          <el-form-item label="画像可见度">
+            <el-radio-group v-model="editForm.profilePortraitVisibility">
+              <el-radio v-for="opt in PORTRAIT_OPTIONS" :key="opt.value" :value="opt.value">
+                {{ opt.label }}
+              </el-radio>
+            </el-radio-group>
+            <div class="form-hint">
+              {{
+                PORTRAIT_OPTIONS.find((o) => o.value === editForm.profilePortraitVisibility)?.hint
+              }}
+            </div>
           </el-form-item>
 
           <el-form-item label="UID">
@@ -940,6 +1206,139 @@ async function copyUid(): Promise<void> {
 .me-count {
   font-size: 12.5px;
   color: var(--gx-ink-3);
+}
+
+/* ---- 画像：课题组卡片网格 ---- */
+.me-card-grid {
+  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+  gap: 10px;
+}
+.me-team-card {
+  display: grid;
+  gap: 6px;
+  padding: 12px 14px;
+  border-radius: var(--gx-r-md);
+  background: rgb(255 255 255 / 62%);
+  box-shadow: inset 0 0 0 1px rgb(95 106 142 / 12%);
+  transition:
+    background-color 160ms ease,
+    box-shadow 160ms ease;
+}
+.me-team-card:hover {
+  background: rgb(255 255 255 / 82%);
+  box-shadow: inset 0 0 0 1px rgb(37 99 235 / 22%);
+}
+.me-team-card__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
+}
+.me-team-card__head b {
+  overflow: hidden;
+  font-size: 13.5px;
+  color: var(--gx-ink);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.me-team-card__meta {
+  font-size: 12px;
+  color: var(--gx-ink-3);
+}
+
+/* ---- 画像：方向标签 ---- */
+.me-portrait-tags {
+  margin-top: 12px;
+}
+.me-portrait-tags__head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 8px;
+}
+.me-portrait-tags__hint {
+  font-size: 12px;
+  color: var(--gx-ink-3);
+}
+.me-tag-cloud {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.me-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 12px;
+  border: 0;
+  border-radius: 999px;
+  background: rgb(37 99 235 / 8%);
+  box-shadow: inset 0 0 0 1px rgb(37 99 235 / 16%);
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--gx-cobalt-deep);
+  cursor: pointer;
+  transition:
+    background-color 160ms ease,
+    box-shadow 160ms ease,
+    color 160ms ease;
+}
+.me-tag:hover:not(:disabled) {
+  background: rgb(37 99 235 / 16%);
+}
+/* 已选：实心 */
+.me-tag.is-on {
+  background: var(--gx-cobalt);
+  box-shadow: none;
+  color: #fff;
+}
+.me-tag.is-static,
+.me-tag:disabled {
+  cursor: default;
+}
+.me-tag i {
+  font-style: normal;
+  opacity: 0.72;
+}
+.me-portrait-empty {
+  margin: 0;
+  font-size: 12.5px;
+  color: var(--gx-ink-3);
+}
+/* 已展示标签上的删除叉（计数 0 时替代数字） */
+.me-tag-cross {
+  font-style: normal;
+  opacity: 0.72;
+}
+/* 可添加：描边幽灵样式，与已展示的实心标签区分 */
+.me-tag--ghost {
+  background: transparent;
+  box-shadow: inset 0 0 0 1px rgb(95 106 142 / 22%);
+  color: var(--gx-ink-2);
+  font-weight: 500;
+}
+.me-tag--ghost:hover:not(:disabled) {
+  background: rgb(37 99 235 / 10%);
+  box-shadow: inset 0 0 0 1px rgb(37 99 235 / 28%);
+  color: var(--gx-cobalt-deep);
+}
+.me-tag-add {
+  display: grid;
+  gap: 6px;
+  margin-top: 12px;
+}
+.me-tag-add__label {
+  font-size: 12px;
+  color: var(--gx-ink-3);
+}
+.me-tag-custom {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  max-width: 380px;
+  margin-top: 12px;
 }
 
 /* ---- 参与足迹 ---- */
