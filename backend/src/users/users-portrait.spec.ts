@@ -119,6 +119,10 @@ describe('UsersService.getProfileSections 个人画像', () => {
     expect(portrait.tags).toEqual([{ tag: 'LLM', count: 3, selected: false }]);
     // 方格从周一起，整周对齐
     expect(portrait.days.length % 7).toBe(0);
+    // 首格必须是周一：只断言 % 7 的话，整体错一天也测不出来
+    expect(new Date(`${portrait.days[0].date}T00:00:00Z`).getUTCDay()).toBe(1);
+    // 末格覆盖到今天（窗口右端不截断今天）
+    expect(portrait.days[portrait.days.length - 1].date >= today()).toBe(true);
     const todayCell = portrait.days.find((day) => day.date === today())!;
     expect(todayCell.count).toBe(1);
     expect(todayCell.counts).toEqual({ task: 1 });

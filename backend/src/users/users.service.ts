@@ -438,8 +438,12 @@ export class UsersService {
     const detailed = visibility === 'full';
 
     // 窗口：53 周 × 7 天 = 371 格，起点对齐到周一，保证第一列是完整的一周。
-    const todayStart = beijingDayRange(beijingToday())!.start.getTime();
-    const weekStartOffset = (new Date(todayStart).getUTCDay() + 6) % 7;
+    const todayText = beijingToday();
+    const todayStart = beijingDayRange(todayText)!.start.getTime();
+    // 星期必须按「北京当天」的日历日期算：todayStart 是北京零点（前一日 16:00 UTC），
+    // 直接对它取 getUTCDay() 得到的是昨天的星期，会让起点整体错一天。
+    const weekday = new Date(`${todayText}T00:00:00Z`).getUTCDay(); // 0=周日
+    const weekStartOffset = (weekday + 6) % 7; // 0=周一
     const lastMonday = todayStart - weekStartOffset * 86_400_000;
     const firstMonday = lastMonday - 52 * 7 * 86_400_000;
     const dayCount = Math.round((todayStart - firstMonday) / 86_400_000) + 1;
