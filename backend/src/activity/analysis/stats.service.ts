@@ -236,6 +236,67 @@ export class StatsService {
   }
 
   /**
+   * 按人取某段时间内**有效**的事件（docs/03 口径，与 footprint 同源）。
+   *
+   * 逐组跑 evaluateActivities 的去重 / 有效性 / 每日限额，跨组互不占用额度；
+   * 画像热力图与按日下钻都走这里，避免与 footprint 出现两套数字。
+   */
+  async countedEventsForUser(
+    user: bigint,
+    from: Date,
+    to?: Date,
+  ): Promise<ReturnType<typeof evaluateActivities>> {
+    const caller = this.id(String(user));
+    return this.prisma.$transaction(
+      async (tx) => {
+        const memberships = await tx.teamMember.findMany({
+          where: { userId: caller, deleted: 0, team: { deleted: 0 } },
+          select: { teamId: true },
+        });
+        const teamIds = [...new Set(memberships.map((m) => m.teamId))];
+        if (teamIds.length === 0) return [];
+
+        const rows = await tx.activityLog.findMany({
+          where: {
+            userId: caller,
+            teamId: { in: teamIds },
+            createdAt: to ? { gte: from, lt: to } : { gte: from },
+          },
+          orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
+          take: LOG_LIMIT + 1,
+        });
+        if (rows.length > LOG_LIMIT)
+          throw BizException.param('个人流水超过首版统计上限，请联系维护者');
+
+        const byTeam = new Map<bigint, typeof rows>();
+        for (const row of rows) {
+          const bucket = byTeam.get(row.teamId);
+          if (bucket) bucket.push(row);
+          else byTeam.set(row.teamId, [row]);
+        }
+        const counted: ReturnType<typeof evaluateActivities> = [];
+        for (const [teamId, teamRows] of byTeam) {
+          const { doneTasks, comments, achievements } = await this.validitySets(
+            tx,
+            teamId,
+            teamRows,
+          );
+          counted.push(
+            ...evaluateActivities(
+              teamRows,
+              doneTasks,
+              comments,
+              achievements,
+            ).filter((event) => event.counted),
+          );
+        }
+        return counted;
+      },
+      { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead },
+    );
+  }
+
+  /**
    * 个人协作足迹（docs/01 §七「个人协作足迹」、docs/03 §十一）：
    * 当前用户近 N 天每天各维度的有效行为数，跨本人仍在组的全部课题组。
    *

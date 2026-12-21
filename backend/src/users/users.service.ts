@@ -1,6 +1,8 @@
-import { Injectable } from '@nestjs/common';
+import { Injectable, Inject, forwardRef } from '@nestjs/common';
 import type { Prisma, User } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
+import { StatsService } from '../activity/analysis/stats.service';
+import type { evaluateActivities } from '../activity/analysis/participation';
 import { BizException } from '../common/result';
 import {
   formatDateTime,
@@ -229,7 +231,11 @@ export interface ProfileSectionsView {
  */
 @Injectable()
 export class UsersService {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    @Inject(forwardRef(() => StatsService))
+    private readonly stats: StatsService,
+  ) {}
 
   // ================================================================ 我的主页
 
@@ -475,39 +481,29 @@ export class UsersService {
       return { date, count: 0, counts: {}, events: [] };
     }
 
-    const rows = await this.prisma.activityLog.findMany({
-      where: {
-        userId: user.id,
-        teamId: { in: teamIds },
-        createdAt: { gte: range.start, lt: range.end },
-      },
-      select: {
-        id: true,
-        userId: true,
-        type: true,
-        refType: true,
-        refId: true,
-        weight: true,
-        createdAt: true,
-      },
-      orderBy: { createdAt: 'asc' },
-      take: PORTRAIT_DAY_EVENT_LIMIT,
-    });
-
-    // 与热力图同口径：每行都算一次（不做去重与日上限），保证格子的数字与明细对得上
+    // 与热力图同口径：逐组判有效后的事件（docs/03），不让下钻与格子出现两套数字
+    const counted = await this.stats.countedEventsForUser(
+      user.id,
+      range.start,
+      range.end,
+    );
+    counted.sort(
+      (a, b) =>
+        a.createdAt.localeCompare(b.createdAt) || a.id.localeCompare(b.id),
+    );
     const counts: Record<string, number> = {};
-    for (const row of rows) {
-      const dimension = DIMENSIONS.find((d) => d.types.includes(row.type));
-      if (!dimension) continue;
-      counts[dimension.key] = (counts[dimension.key] ?? 0) + 1;
+    for (const event of counted) {
+      if (!event.dimension) continue;
+      counts[event.dimension] = (counts[event.dimension] ?? 0) + 1;
     }
+    const rows = counted.slice(0, PORTRAIT_DAY_EVENT_LIMIT);
 
     if (visibility === 'coarse') {
-      return { date, count: rows.length, counts, events: [] };
+      return { date, count: counted.length, counts, events: [] };
     }
     // full：批量解析事件指向的对象名称（只取标题与项目，不越权读别组数据）
     const events = await this.describePortraitEvents(user.id, teamIds, rows);
-    return { date, count: rows.length, counts, events };
+    return { date, count: counted.length, counts, events };
   }
 
   /**
@@ -519,18 +515,15 @@ export class UsersService {
   private async describePortraitEvents(
     userId: bigint,
     teamIds: bigint[],
-    rows: {
-      id: bigint;
-      type: string;
-      refType: string | null;
-      refId: bigint | null;
-      createdAt: Date;
-    }[],
+    rows: ReturnType<typeof evaluateActivities>,
   ): Promise<ProfilePortraitEvent[]> {
-    const idsOf = (refType: string) =>
-      rows.flatMap((row) =>
-        row.refType === refType && row.refId ? [row.refId] : [],
-      );
+    // evaluateActivities 投影出的 refId 是字符串，Prisma 查询要用 bigint
+    const idsOf = (refType: string): bigint[] =>
+      rows.flatMap((row) => {
+        if (row.refType !== refType || !row.refId) return [];
+        const id = Number(row.refId);
+        return Number.isSafeInteger(id) ? [BigInt(id)] : [];
+      });
 
     const taskIds = idsOf('task');
     const milestoneIds = idsOf('milestone');
@@ -654,11 +647,10 @@ export class UsersService {
 
     return rows.map((row) => {
       const source = titles.get(`${row.refType}/${row.refId}`);
-      const dimension = DIMENSIONS.find((d) => d.types.includes(row.type));
       return {
-        at: formatDateTime(row.createdAt),
+        at: row.createdAt,
         type: row.type,
-        dimension: dimension?.key ?? null,
+        dimension: row.dimension,
         title: source?.title ?? '',
         projectName:
           source?.projectId === null || source?.projectId === undefined
@@ -714,43 +706,29 @@ export class UsersService {
     const firstMonday = lastMonday - 52 * 7 * 86_400_000;
     const dayCount = Math.round((todayStart - firstMonday) / 86_400_000) + 1;
 
-    const memberships = await this.prisma.teamMember.findMany({
-      where: { userId, deleted: 0, team: { deleted: 0 } },
-      select: { teamId: true },
-    });
-    const teamIds = [...new Set(memberships.map((m) => m.teamId))];
-
-    // 读取上限与 buildProfileStats 同口径（最近 20000 条）
-    const logs = teamIds.length
-      ? await this.prisma.activityLog.findMany({
-          where: {
-            userId,
-            teamId: { in: teamIds },
-            createdAt: { gte: new Date(firstMonday) },
-          },
-          select: { createdAt: true, type: true },
-          orderBy: { createdAt: 'desc' },
-          take: 20000,
-        })
-      : [];
+    // 有效事件口径与 GET /stats/footprint 同源（docs/03）：逐组去重、判有效、计日限额，
+    // 画像格子与下钻明细都不会和 D-1/D-2 出现两套数字。
+    const counted = await this.stats.countedEventsForUser(
+      userId,
+      new Date(firstMonday),
+    );
 
     // 按北京时间自然日分桶
     const byDay = new Map<
       string,
       { total: number; counts: Map<string, number> }
     >();
-    for (const row of logs) {
-      const date = formatDateTime(row.createdAt).slice(0, 10);
+    for (const event of counted) {
+      const date = event.createdAt.slice(0, 10);
       const bucket = byDay.get(date) ?? {
         total: 0,
         counts: new Map<string, number>(),
       };
       bucket.total += 1;
-      const dimension = DIMENSIONS.find((d) => d.types.includes(row.type));
-      if (dimension) {
+      if (event.dimension) {
         bucket.counts.set(
-          dimension.key,
-          (bucket.counts.get(dimension.key) ?? 0) + 1,
+          event.dimension,
+          (bucket.counts.get(event.dimension) ?? 0) + 1,
         );
       }
       byDay.set(date, bucket);
@@ -840,7 +818,7 @@ export class UsersService {
       tags,
       ...(detailed
         ? {
-            totalEvents: logs.length,
+            totalEvents: counted.length,
             activeDays: byDay.size,
             streak,
             ...(bestDay ? { bestDay } : {}),

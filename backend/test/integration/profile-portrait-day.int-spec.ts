@@ -141,6 +141,11 @@ maybe('画像按日下钻真库集成（Issue #131）', () => {
       .expect(201);
     taskId = envelope<{ id: string }>(taskRes).data!.id;
 
+    // 先建任务，再把状态设为 done：docs/03 里 task_done 只对已完成任务计分
+    await api(alice.token)
+      .put(`/tasks/${taskId}/status`, { status: 'done' })
+      .expect(200);
+
     // 另一个组（bob 是组长）：用来验证跨组流水不会被算进 alice 的画像
     const otherTeamRes = await api(bob.token)
       .post('/teams', { name: `${PREFIX}_别的组` })
@@ -162,23 +167,24 @@ maybe('画像按日下钻真库集成（Issue #131）', () => {
     day = new Date(Date.now() + 8 * 3600_000).toISOString().slice(0, 10);
     const at = new Date(`${day}T10:00:00+08:00`);
 
+    const dedupTaskRes = await api(alice.token)
+      .post('/tasks', {
+        projectId,
+        title: `${PREFIX}_去重任务`,
+      })
+      .expect(201);
+    const dedupTaskId = envelope<{ id: string }>(dedupTaskRes).data!.id;
+
     await prisma.activityLog.createMany({
       data: [
+        // 建任务接口会写一条 task_create；这里再造同任务同天同人的一条，docs/03 去重后只算一次
         {
           userId: BigInt(alice.userId),
           teamId: BigInt(teamId),
           type: 'task_create',
           refType: 'task',
-          refId: BigInt(taskId),
-          createdAt: at,
-        },
-        {
-          userId: BigInt(alice.userId),
-          teamId: BigInt(teamId),
-          type: 'task_done',
-          refType: 'task',
-          refId: BigInt(taskId),
-          createdAt: at,
+          refId: BigInt(dedupTaskId),
+          createdAt: new Date(`${day}T11:00:00+08:00`),
         },
         // 跨组流水：alice 不在那个组，不该被计入
         {
@@ -226,6 +232,25 @@ maybe('画像按日下钻真库集成（Issue #131）', () => {
     });
     // 时间格式：yyyy-MM-dd HH:mm:ss
     expect(taskEvent!.at).toMatch(/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/);
+  });
+
+  it('与 footprint 同口径：去重 / 审批 / 退组流水都不计入', async () => {
+    const [portrait, footprint] = await Promise.all([
+      api(alice.token)
+        .get(`/users/${alice.userId}/profile-portrait/day?date=${day}`)
+        .expect(200),
+      api(alice.token).get('/stats/footprint?days=370').expect(200),
+    ]);
+    const detail = envelope<DayDetailBody>(portrait).data!;
+    // 画像格子与 footprint 同一天计数一致（核心口径要求）
+    const days = envelope<{ list: { date: string; total: number }[] }>(
+      footprint,
+    ).data!.list;
+    const total = days.find((item) => item.date === day)?.total;
+    expect(total).toBe(detail.count);
+    expect(total).toBe(detail.counts.task);
+    // 重复流水被去重：同任务同人同天的 task_create 只算一次
+    expect(total).toBe(4);
   });
 
   it('权限负例：他人 hidden 档 → 403，不泄漏任何事件', async () => {
