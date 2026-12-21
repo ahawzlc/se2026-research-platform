@@ -35,7 +35,7 @@ import type { MilestoneItem } from '@/api/projects'
 import type { NotificationItem } from '@/api/notifications'
 import type { TaskItem } from '@/api/tasks'
 import { fetchFootprint, fetchParticipationDetails, type Footprint } from '@/api/stats'
-import { isTaskOverdue } from '@/utils/deadline'
+import { isTaskDueSoon, isTaskOverdue, filterMyTasks, type TodoFilter } from '@/utils/deadline'
 import DashGreeting from './DashGreeting.vue'
 import ActivityHeatmap from './ActivityHeatmap.vue'
 import ProjectCard from './ProjectCard.vue'
@@ -103,6 +103,15 @@ const visibleTeams = computed(() =>
 
 /* ---- 我的待办：分派给我且未完成的任务；勾选即在看板同款口径下完成 ---- */
 const overdueCount = computed(() => myTasks.value.filter(isTaskOverdue).length)
+/**
+ * 三档筛选（全部 / 我逾期的 / 本周到期），口径沿用旧概览页（Issue #147）：
+ * 列表按筛选结果展示并按截止日排序，头部计数仍是面板总数。
+ */
+const todoFilter = ref<TodoFilter>('all')
+const filteredMyTasks = computed(() => filterMyTasks(myTasks.value, todoFilter.value))
+const todoEmptyText = computed(() =>
+  todoFilter.value === 'all' ? '待办已全部完成。' : '当前筛选下没有待办任务。'
+)
 const ticking = new Set<string>()
 async function toggleTask(task: TaskItem): Promise<void> {
   if (ticking.has(task.id)) return
@@ -126,7 +135,9 @@ function dueLabel(task: TaskItem): string {
 }
 function dueCls(task: TaskItem): string {
   if (isTaskOverdue(task)) return 'gx-chip--coral'
-  return task.status === 'doing' ? 'gx-chip--amber' : 'gx-chip--neutral'
+  // 临期（今天起 3 天内截止）与进行中一样给琥珀提示色（Issue #147）
+  if (isTaskDueSoon(task) || task.status === 'doing') return 'gx-chip--amber'
+  return 'gx-chip--neutral'
 }
 
 /* ---- 问候区 ---- */
@@ -525,17 +536,27 @@ async function loadFootprint(): Promise<void> {
     <!-- 信息面板 -->
     <div class="panels">
       <section class="panel panel--7 gx-panel" aria-labelledby="h-tasks">
-        <header class="panel-head">
+        <header class="panel-head tasks-head">
           <IconTile :icon="ICONS.ListChecks" :size="34" />
           <h2 id="h-tasks">我的待办</h2>
           <span class="gx-chip gx-chip--cobalt gx-chip--bare gx-num">{{ myTasks.length }}</span>
+          <el-radio-group
+            v-model="todoFilter"
+            size="small"
+            class="todo-filter"
+            aria-label="待办筛选"
+          >
+            <el-radio-button value="all">全部</el-radio-button>
+            <el-radio-button value="overdue">我逾期的</el-radio-button>
+            <el-radio-button value="week">本周到期</el-radio-button>
+          </el-radio-group>
           <router-link class="panel-more" to="/tasks">
             任务看板
             <ArrowUpRight :size="13" aria-hidden="true" />
           </router-link>
         </header>
         <TransitionGroup v-if="tasksReady" name="list" tag="ul" class="tasks">
-          <li v-for="task in myTasks" :key="task.id">
+          <li v-for="task in filteredMyTasks" :key="task.id">
             <button
               type="button"
               class="tick"
@@ -553,7 +574,7 @@ async function loadFootprint(): Promise<void> {
             </router-link>
             <span class="gx-chip" :class="dueCls(task)">{{ dueLabel(task) }}</span>
           </li>
-          <li v-if="!myTasks.length" key="empty" class="is-empty">待办已全部完成。</li>
+          <li v-if="!filteredMyTasks.length" key="empty" class="is-empty">{{ todoEmptyText }}</li>
         </TransitionGroup>
         <div v-else class="pg-skeleton" aria-hidden="true">
           <i v-for="n in 4" :key="n"></i>
@@ -712,6 +733,16 @@ async function loadFootprint(): Promise<void> {
 </template>
 
 <style scoped>
+/* 待办筛选：贴着面板头右侧，列表链接之前。
+   「更多」的收紧只作用于待办面板头（tasks-head）——全局 dash.css 的
+   .panel-more { margin-left: auto } 是其余面板「更多」右对齐的唯一手段，不能清零（PR #150 审查 P1） */
+.tasks-head .todo-filter {
+  margin-left: auto;
+}
+.tasks-head .panel-more {
+  margin-left: 0;
+}
+
 /* 空态里的动作链接：一行文案 + 一个能填上它的动作 */
 .empty-action {
   margin-left: 6px;

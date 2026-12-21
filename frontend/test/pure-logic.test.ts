@@ -9,7 +9,13 @@
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { formatFileSize } from '@/utils/display'
-import { isMilestoneOverdue, isTaskOverdue, today } from '@/utils/deadline'
+import {
+  filterMyTasks,
+  isMilestoneOverdue,
+  isTaskDueSoon,
+  isTaskOverdue,
+  today
+} from '@/utils/deadline'
 import {
   buildGanttRows,
   formatGanttAxisDate,
@@ -108,6 +114,26 @@ describe('逾期判定（口径：截止日早于今天且未完成）', () => {
 
   it('无截止日的任务不算逾期', () => {
     expect(isTaskOverdue(task({ id: '1', dueDate: '' }))).toBe(false)
+  })
+})
+
+describe('临期判定（今天起 3 天内，口径沿用旧概览页，Issue #147）', () => {
+  freezeToday()
+
+  it('今天到期 → 临期', () => {
+    expect(isTaskDueSoon(task({ id: '1', dueDate: '2026-11-27' }))).toBe(true)
+  })
+
+  it('3 天后到期 → 临期（边界含）', () => {
+    expect(isTaskDueSoon(task({ id: '1', dueDate: '2026-11-30' }))).toBe(true)
+  })
+
+  it('4 天后到期 → 不临期', () => {
+    expect(isTaskDueSoon(task({ id: '1', dueDate: '2026-12-01' }))).toBe(false)
+  })
+
+  it('昨天到期 → 不临期（那是逾期，不是临期）', () => {
+    expect(isTaskDueSoon(task({ id: '1', dueDate: '2026-11-26' }))).toBe(false)
   })
 })
 
@@ -231,6 +257,109 @@ describe('甘特图区间与显示顺序', () => {
     expect(range.max).toBeGreaterThan(todayTime)
   })
 })
+
+describe('我的待办筛选（口径沿用旧概览页，Issue #147）', () => {
+  const tasks = [
+    task({ id: '1', title: '无日期', dueDate: '' }),
+    task({ id: '2', title: '昨天', dueDate: '2026-11-26' }),
+    task({ id: '3', title: '今天', dueDate: '2026-11-27' }),
+    task({ id: '4', title: '周日', dueDate: '2026-11-29' }),
+    task({ id: '5', title: '下周一', dueDate: '2026-11-30' })
+  ]
+  // 2026-11-27 是周五，本周日是 11-29
+  const now = new Date('2026-11-27T10:00:00')
+
+  it('「我逾期的」只取早于今天的', () => {
+    const result = filterMyTasks(tasks, 'overdue', now)
+    expect(result.map((t) => t.title)).toEqual(['昨天'])
+  })
+
+  it('「本周」取今天至本周日', () => {
+    const result = filterMyTasks(tasks, 'week', now)
+    expect(result.map((t) => t.title)).toEqual(['今天', '周日'])
+  })
+
+  it('「全部」保留无日期的任务', () => {
+    const result = filterMyTasks(tasks, 'all', now)
+    expect(result).toHaveLength(5)
+  })
+
+  it('排序：无日期的排在最后', () => {
+    const result = filterMyTasks(tasks, 'all', now)
+    expect(result[result.length - 1].title).toBe('无日期')
+  })
+
+  it('无日期任务出现在输入中段时仍排在所有有日期任务之后', () => {
+    const interleaved = [
+      task({ id: '6', title: '周日', dueDate: '2026-11-29' }),
+      task({ id: '7', title: '无日期', dueDate: '' }),
+      task({ id: '8', title: '昨天', dueDate: '2026-11-26' })
+    ]
+    const result = filterMyTasks(interleaved, 'all', now)
+    expect(result.map((item) => item.title)).toEqual(['昨天', '周日', '无日期'])
+  })
+})
+
+// 旧概览页 legacy 用例（f3-todos）的周边界部分，随筛选恢复迁入 Vitest。
+for (const boundary of [
+  {
+    name: '周五凌晨',
+    now: new Date(2026, 10, 27, 0, 30),
+    today: '2026-11-27',
+    yesterday: '2026-11-26',
+    end: '2026-11-29',
+    outside: '2026-11-30'
+  },
+  {
+    name: '周日',
+    now: new Date(2026, 10, 29, 23, 30),
+    today: '2026-11-29',
+    yesterday: '2026-11-28',
+    end: '2026-11-29',
+    outside: '2026-11-30'
+  },
+  {
+    name: '周一',
+    now: new Date(2026, 10, 30, 0, 30),
+    today: '2026-11-30',
+    yesterday: '2026-11-29',
+    end: '2026-12-06',
+    outside: '2026-12-07'
+  },
+  {
+    name: '跨年周',
+    now: new Date(2026, 11, 31, 1),
+    today: '2026-12-31',
+    yesterday: '2026-12-30',
+    end: '2027-01-03',
+    outside: '2027-01-04'
+  }
+]) {
+  describe(`我的待办筛选：固定时钟 ${boundary.name}`, () => {
+    beforeEach(() => {
+      vi.useFakeTimers()
+      vi.setSystemTime(boundary.now)
+    })
+    afterEach(() => {
+      vi.useRealTimers()
+    })
+
+    it('周边界闭合：昨天逾期、下周排除，同日按标题排序', () => {
+      const rows = [
+        task({ id: '1', title: 'yesterday', dueDate: boundary.yesterday }),
+        task({ id: '2', title: 'today', dueDate: boundary.today }),
+        task({ id: '3', title: 'sunday', dueDate: boundary.end }),
+        task({ id: '4', title: 'next-week', dueDate: boundary.outside }),
+        task({ id: '5', title: 'none', dueDate: '' })
+      ]
+      expect(filterMyTasks(rows, 'overdue', boundary.now).map((t) => t.title)).toEqual([
+        'yesterday'
+      ])
+      const expected = boundary.today === boundary.end ? ['sunday', 'today'] : ['today', 'sunday']
+      expect(filterMyTasks(rows, 'week', boundary.now).map((t) => t.title)).toEqual(expected)
+    })
+  })
+}
 
 describe('today', () => {
   it('输出 yyyy-MM-dd 且月日补零', () => {
