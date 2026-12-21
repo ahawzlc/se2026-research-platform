@@ -19,13 +19,14 @@ import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
  * 可被消息引用的对象类型（Issue #70 C-2）。
  *
  * 一条消息可引用多个对象——落在 `message.refs` JSON 列里（卡 A-1 冻结版）。
- * 冻结版的 JSON 结构是 `[{"type":"project|achievement|literature","id":"…"}]`，
- * 多态引用不建外键。
+ * 冻结版的 JSON 结构是 `[{"type":"project|achievement|literature|task","id":"…"}]`，
+ * 多态引用不建外键。task 为 Issue #127 增补（仍在同一个 JSON 列里，零表结构改动）。
  */
 export const MESSAGE_REF_TYPES = [
   'project',
   'achievement',
   'literature',
+  'task',
 ] as const;
 export type MessageRefType = (typeof MESSAGE_REF_TYPES)[number];
 
@@ -36,7 +37,7 @@ export type MessageRefType = (typeof MESSAGE_REF_TYPES)[number];
  */
 export class MessageRefInputDto {
   @ApiProperty({
-    description: '引用对象类型：project / achievement / literature',
+    description: '引用对象类型：project / achievement / literature / task',
     enum: MESSAGE_REF_TYPES,
   })
   @IsIn(MESSAGE_REF_TYPES, { message: 'refs[].type 取值非法' })

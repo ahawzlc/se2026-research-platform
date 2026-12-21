@@ -62,7 +62,7 @@ export interface FileAttachmentItem {
  * 前端降级为「引用内容已删除」提示，不给死链。
  */
 export interface MessageRefItem {
-  /** project / achievement / literature */
+  /** project / achievement / literature / task */
   type: string;
   /** 引用对象 id */
   id: string;
@@ -334,8 +334,9 @@ export class ConversationsService {
     const wantProject = !type || type === 'project';
     const wantAchievement = !type || type === 'achievement';
     const wantLiterature = !type || type === 'literature';
+    const wantTask = !type || type === 'task';
 
-    const [projects, achievements, literatures] = await Promise.all([
+    const [projects, achievements, literatures, tasks] = await Promise.all([
       wantProject
         ? this.prisma.project.findMany({
             where: {
@@ -381,6 +382,22 @@ export class ConversationsService {
             take: 20,
           })
         : [],
+      wantTask
+        ? this.prisma.task.findMany({
+            where: {
+              deleted: 0,
+              project: { teamId: teamIdIn, deleted: 0 },
+              ...(like ? { title: like } : {}),
+            },
+            select: {
+              id: true,
+              title: true,
+              project: { select: { name: true } },
+            },
+            orderBy: { id: 'desc' },
+            take: 20,
+          })
+        : [],
     ]);
 
     const items: MessageRefSearchItem[] = [];
@@ -408,6 +425,14 @@ export class ConversationsService {
         projectName: l.project?.name ?? '',
       });
     }
+    for (const t of tasks ?? []) {
+      items.push({
+        type: 'task',
+        id: toIdString(t.id),
+        title: t.title,
+        projectName: t.project?.name ?? '',
+      });
+    }
     return items;
   }
 
@@ -421,6 +446,7 @@ export class ConversationsService {
     const projectIds: bigint[] = [];
     const achievementIds: bigint[] = [];
     const literatureIds: bigint[] = [];
+    const taskIds: bigint[] = [];
 
     for (const item of items) {
       for (const ref of item.refs) {
@@ -429,17 +455,19 @@ export class ConversationsService {
         if (ref.type === 'project') projectIds.push(id);
         else if (ref.type === 'achievement') achievementIds.push(id);
         else if (ref.type === 'literature') literatureIds.push(id);
+        else if (ref.type === 'task') taskIds.push(id);
       }
     }
     if (
       projectIds.length === 0 &&
       achievementIds.length === 0 &&
-      literatureIds.length === 0
+      literatureIds.length === 0 &&
+      taskIds.length === 0
     ) {
       return;
     }
 
-    const [projects, achievements, literatures] = await Promise.all([
+    const [projects, achievements, literatures, tasks] = await Promise.all([
       projectIds.length > 0
         ? this.prisma.project.findMany({
             where: { id: { in: projectIds }, deleted: 0 },
@@ -466,6 +494,16 @@ export class ConversationsService {
             },
           })
         : [],
+      taskIds.length > 0
+        ? this.prisma.task.findMany({
+            where: { id: { in: taskIds }, deleted: 0 },
+            select: {
+              id: true,
+              title: true,
+              project: { select: { name: true } },
+            },
+          })
+        : [],
     ]);
 
     const titleByKey = new Map<
@@ -485,6 +523,12 @@ export class ConversationsService {
       titleByKey.set(`literature:${l.id}`, {
         title: l.title,
         projectName: l.project?.name ?? '',
+      });
+    }
+    for (const t of tasks ?? []) {
+      titleByKey.set(`task:${t.id}`, {
+        title: t.title,
+        projectName: t.project?.name ?? '',
       });
     }
 
@@ -562,6 +606,18 @@ export class ConversationsService {
         throw BizException.forbidden('无权引用该文献的成员');
       }
       return literature.id;
+    }
+
+    if (refType === 'task') {
+      const task = await this.prisma.task.findFirst({
+        where: { id: refId, deleted: 0, project: { deleted: 0 } },
+        select: { id: true, project: { select: { teamId: true } } },
+      });
+      if (!task) throw BizException.param('引用的任务不存在');
+      if (!teamIdSet.has(task.project.teamId.toString())) {
+        throw BizException.forbidden('无权引用该任务的成员');
+      }
+      return task.id;
     }
 
     throw BizException.param('refType 取值非法');
@@ -1528,7 +1584,7 @@ export class ConversationsService {
 /**
  * 解析 `message.refs` JSON 列（Issue #70 C-2）。
  *
- * 冻结版的列结构是 `[{"type":"project|achievement|literature","id":"…"}]`。
+ * 冻结版的列结构是 `[{"type":"project|achievement|literature|task","id":"…"}]`。
  * 这里**宽容解析**：不是数组、元素缺字段、type 不认识——统统跳过，
  * 不让一条脏数据把整个消息列表接口搞挂。
  */

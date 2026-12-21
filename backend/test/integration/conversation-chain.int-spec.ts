@@ -199,6 +199,29 @@ maybe('沟通链真库集成（线③ 卡 T-1c）', () => {
       await prisma.projectMember.deleteMany({
         where: { userId: { in: ids } },
       });
+      // 先删挂在项目上的子表（本次新增的任务引用会留下 task 行）
+      const projects = await prisma.project.findMany({
+        where: { team: { ownerId: { in: ids } } },
+        select: { id: true },
+      });
+      const projectIds = projects.map((p) => p.id);
+      if (projectIds.length > 0) {
+        await prisma.taskAssignee.deleteMany({
+          where: { task: { projectId: { in: projectIds } } },
+        });
+        await prisma.task.deleteMany({
+          where: { projectId: { in: projectIds } },
+        });
+        await prisma.milestone.deleteMany({
+          where: { projectId: { in: projectIds } },
+        });
+        await prisma.achievement.deleteMany({
+          where: { projectId: { in: projectIds } },
+        });
+        await prisma.literature.deleteMany({
+          where: { projectId: { in: projectIds } },
+        });
+      }
       await prisma.project.deleteMany({
         where: { team: { ownerId: { in: ids } } },
       });
@@ -366,6 +389,133 @@ maybe('沟通链真库集成（线③ 卡 T-1c）', () => {
   // ================================================================
   // 卡面第 2 条：会话类型隔离
   // ================================================================
+
+  // ================================================================
+  // Issue #138：私信会话列表返回对端 userId（前端链到个人主页）
+  // ================================================================
+
+  it('Issue #138：会话列表与详情都为双方返回正确的 peerUserId', async () => {
+    const conv = await request(app.getHttpServer())
+      .post('/api/v1/conversations/private')
+      .set('Authorization', `Bearer ${alice.token}`)
+      .send({ peerUserId: bob.userId })
+      .expect(201);
+    const convId = envelope<ConversationBody>(conv).data!.id;
+
+    async function peerIdOf(token: string, source: 'list' | 'detail') {
+      if (source === 'detail') {
+        const res = await request(app.getHttpServer())
+          .get(`/api/v1/conversations/${convId}`)
+          .set('Authorization', `Bearer ${token}`)
+          .expect(200);
+        return envelope<{ peerUserId: string }>(res).data!.peerUserId;
+      }
+      const res = await request(app.getHttpServer())
+        .get('/api/v1/conversations?page=1&size=100&type=private')
+        .set('Authorization', `Bearer ${token}`)
+        .expect(200);
+      const list = envelope<{ list: { id: string; peerUserId: string }[] }>(res)
+        .data!.list;
+      return list.find((item) => item.id === convId)?.peerUserId;
+    }
+
+    // Alice 看到 Bob，Bob 看到 Alice；列表和详情一致，且不会互相串成自己
+    expect(await peerIdOf(alice.token, 'list')).toBe(bob.userId);
+    expect(await peerIdOf(bob.token, 'list')).toBe(alice.userId);
+    expect(await peerIdOf(alice.token, 'detail')).toBe(bob.userId);
+    expect(await peerIdOf(bob.token, 'detail')).toBe(alice.userId);
+  });
+
+  // ================================================================
+  // Issue #127：引用任务卡片（JSON refs 扩展 type=task）
+  // ================================================================
+
+  it('Issue #127：私信引用任务可下发标题/项目名，跨组任务 403，删除后降级灰条', async () => {
+    const teamId = await createTeam(`T-1c引用组_${RUN}`, [bob.userId]);
+    const projectId = await createProject(`T-1c引用项目_${RUN}`, teamId);
+    const taskRes = await request(app.getHttpServer())
+      .post('/api/v1/tasks')
+      .set('Authorization', `Bearer ${alice.token}`)
+      .send({ projectId, title: `T-1c引用任务_${RUN}` })
+      .expect(201);
+    const taskId = envelope<{ id: string }>(taskRes).data!.id;
+
+    const conv = await request(app.getHttpServer())
+      .post('/api/v1/conversations/private')
+      .set('Authorization', `Bearer ${alice.token}`)
+      .send({ peerUserId: bob.userId })
+      .expect(201);
+    const convId = envelope<ConversationBody>(conv).data!.id;
+
+    await request(app.getHttpServer())
+      .post(`/api/v1/conversations/${convId}/messages`)
+      .set('Authorization', `Bearer ${alice.token}`)
+      .send({ content: '看这个任务', refs: [{ type: 'task', id: taskId }] })
+      .expect(201);
+
+    const list = await request(app.getHttpServer())
+      .get(`/api/v1/conversations/${convId}/messages`)
+      .set('Authorization', `Bearer ${bob.token}`)
+      .expect(200);
+    const msgs = envelope<
+      {
+        refs: {
+          type: string;
+          id: string;
+          title: string;
+          projectName: string;
+          deleted: boolean;
+        }[];
+      }[]
+    >(list).data!;
+    const ref = msgs.find((m) => m.refs.length > 0)?.refs[0];
+    expect(ref).toMatchObject({
+      type: 'task',
+      id: taskId,
+      title: `T-1c引用任务_${RUN}`,
+      projectName: `T-1c引用项目_${RUN}`,
+      deleted: false,
+    });
+
+    // 跨组任务：Bob 建组/项目/任务，Alice 不在组里 → 403，不写入
+    const otherTeamRes = await request(app.getHttpServer())
+      .post('/api/v1/teams')
+      .set('Authorization', `Bearer ${bob.token}`)
+      .send({ name: `T-1c引用外组_${RUN}` })
+      .expect(201);
+    const otherTeam = envelope<{ id: string }>(otherTeamRes).data!.id;
+    const otherProjectRes = await request(app.getHttpServer())
+      .post('/api/v1/projects')
+      .set('Authorization', `Bearer ${bob.token}`)
+      .send({ name: `T-1c引用外项目_${RUN}`, teamId: otherTeam })
+      .expect(201);
+    const otherProject = envelope<{ id: string }>(otherProjectRes).data!.id;
+    const otherTask = await request(app.getHttpServer())
+      .post('/api/v1/tasks')
+      .set('Authorization', `Bearer ${bob.token}`)
+      .send({ projectId: otherProject, title: `T-1c外组任务_${RUN}` })
+      .expect(201);
+    const otherTaskId = envelope<{ id: string }>(otherTask).data!.id;
+    await request(app.getHttpServer())
+      .post(`/api/v1/conversations/${convId}/messages`)
+      .set('Authorization', `Bearer ${alice.token}`)
+      .send({ content: '越权引用', refs: [{ type: 'task', id: otherTaskId }] })
+      .expect(403);
+
+    // 任务被删 → 引用卡片降级为「引用内容已删除」，不给死链
+    await request(app.getHttpServer())
+      .delete(`/api/v1/tasks/${taskId}`)
+      .set('Authorization', `Bearer ${alice.token}`)
+      .expect(200);
+    const after = await request(app.getHttpServer())
+      .get(`/api/v1/conversations/${convId}/messages`)
+      .set('Authorization', `Bearer ${bob.token}`)
+      .expect(200);
+    const afterMsgs =
+      envelope<{ refs: { deleted: boolean; title: string }[] }[]>(after).data!;
+    const deletedRef = afterMsgs.find((m) => m.refs.length > 0)?.refs[0];
+    expect(deletedRef).toMatchObject({ deleted: true, title: '' });
+  });
 
   it('卡面2：A 的 private 会话 B 不可见（404）', async () => {
     const conv = await request(app.getHttpServer())

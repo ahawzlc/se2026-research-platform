@@ -10,9 +10,10 @@
  *   /achievements?id=<成果 id>   → AchievementsView 弹出详情并高亮行
  *   /literatures?id=<文献 id>    → LiteraturesView 定位列表行
  *   /projects?id=<项目 id>       → ProjectsView 弹出详情抽屉
+ *   /tasks?taskId=<任务 id>      → TasksView 定位到任务所在项目并打开该任务
  *
  * 覆盖分支：
- *  - 三种类型都拼成 query 口径（不是子路径）；
+ *  - 四种类型都拼成 query 口径（不是子路径）；
  *  - 目标已删除 → 灰条「引用内容已删除」，不给链接；
  *  - 类型未知 → 灰条「引用内容不可用」，不静默消失；
  *  - 没有引用 → 不渲染任何节点。
@@ -43,7 +44,8 @@ describe('引用卡片的跳转链接', () => {
   it.each([
     ['project', '/projects?id=12'],
     ['achievement', '/achievements?id=12'],
-    ['literature', '/literatures?id=12']
+    ['literature', '/literatures?id=12'],
+    ['task', '/tasks?taskId=12']
   ] as const)('%s 类型拼成 query 深链 %s', (type, expected) => {
     const wrapper = mountWith([makeRef({ type })])
     const anchor = wrapper.find('a.ref-zone')
@@ -89,14 +91,16 @@ describe('引用卡片的跳转链接', () => {
     const wrapper = mountWith([
       makeRef({ type: 'project', id: '1' }),
       makeRef({ type: 'achievement', id: '2' }),
-      makeRef({ type: 'literature', id: '3' })
+      makeRef({ type: 'literature', id: '3' }),
+      makeRef({ type: 'task', id: '4' })
     ])
     const anchors = wrapper.findAll('a.ref-zone')
-    expect(anchors).toHaveLength(3)
+    expect(anchors).toHaveLength(4)
     expect(anchors.map((a) => a.attributes('href'))).toEqual([
       '/projects?id=1',
       '/achievements?id=2',
-      '/literatures?id=3'
+      '/literatures?id=3',
+      '/tasks?taskId=4'
     ])
   })
 })
