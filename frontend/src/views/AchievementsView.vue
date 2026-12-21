@@ -74,16 +74,11 @@ const approvalFilter = ref<AchievementApprovalStatus | ''>('')
 /** 深链定位的成果行高亮（卡 A-4：/achievements?id=<成果 id>） */
 const highlightId = ref('')
 /**
- * 成果名称搜索。后端成果列表暂无 keyword 参数（见报告），搜索在已加载范围内做：
- * 开搜时一次拉满 100 条，之后逐字在本地过滤；清掉搜索框回到服务端分页。
+ * 成果名称搜索：走服务端 keyword（docs/01 成果 · 列表筛选），回车或清空时重拉，
+ * 分页与 total 都按筛选后的结果算（Issue #139）。
  */
 const keyword = ref('')
 const searchActive = computed(() => keyword.value.trim() !== '')
-const displayList = computed(() => {
-  const q = keyword.value.trim().toLowerCase()
-  if (!q) return list.value
-  return list.value.filter((row) => row.title.toLowerCase().includes(q))
-})
 
 /** 参与人选择器的数据源：当前项目所属课题组的成员（与任务负责人同源） */
 const teamMembers = ref<TeamMemberItem[]>([])
@@ -113,8 +108,9 @@ async function loadList(): Promise<void> {
     const result = await achievementsApi.fetchAchievements({
       projectId: currentProjectId.value,
       approvalStatus: approvalFilter.value || undefined,
-      page: searchActive.value ? 1 : page.value,
-      size: searchActive.value ? 100 : size.value
+      keyword: keyword.value.trim() || undefined,
+      page: page.value,
+      size: size.value
     })
     list.value = result.list
     total.value = result.total
@@ -131,6 +127,12 @@ async function loadMembers(): Promise<void> {
 }
 
 function handleFilterChange(): void {
+  page.value = 1
+  void loadList()
+}
+
+/** 搜索：回车或清空搜索框时回到第 1 页重拉（与项目 / 文献页同一习惯） */
+function handleSearch(): void {
   page.value = 1
   void loadList()
 }
@@ -173,12 +175,6 @@ watch(currentProjectId, (id) => {
   void loadList()
   void loadMembers()
   if (id !== urlProjectId.value) writeProjectParam(id)
-})
-
-/** 搜索开关切换（第一次输入 / 清空）→ 重按新口径拉列表；逐字过滤走 displayList */
-watch(searchActive, () => {
-  page.value = 1
-  void loadList()
 })
 
 // ---------------------------------------------------------------- 登记
@@ -477,7 +473,14 @@ onMounted(async () => {
         <el-option label="未提交审批" value="none" />
       </el-select>
       <span class="pg-spacer"></span>
-      <el-input v-model="keyword" class="pg-search" placeholder="搜索成果名称" clearable />
+      <el-input
+        v-model="keyword"
+        class="pg-search"
+        placeholder="搜索成果名称"
+        clearable
+        @keyup.enter="handleSearch"
+        @clear="handleSearch"
+      />
     </div>
 
     <section v-if="booting" class="panel gx-panel">
@@ -501,9 +504,9 @@ onMounted(async () => {
       </div>
       <template v-else>
         <el-table
-          v-if="displayList.length > 0"
+          v-if="list.length > 0"
           v-loading="loading"
-          :data="displayList"
+          :data="list"
           :row-class-name="rowClassName"
         >
           <el-table-column label="成果名称" min-width="220">
@@ -580,7 +583,7 @@ onMounted(async () => {
           </el-button>
         </EmptyState>
 
-        <div v-if="!searchActive && total > size" class="pager">
+        <div v-if="total > size" class="pager">
           <el-pagination
             layout="total, prev, pager, next"
             :total="total"
