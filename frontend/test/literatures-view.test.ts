@@ -19,6 +19,7 @@ import { formatFileSize } from '@/utils/display'
 
 const mocks = vi.hoisted(() => ({
   route: { query: {} as Record<string, string> },
+  router: { replace: vi.fn().mockResolvedValue(undefined) },
   literaturesApi: {
     fetchLiteratures: vi.fn(),
     fetchLiterature: vi.fn(),
@@ -40,7 +41,7 @@ const mocks = vi.hoisted(() => ({
 
 const { literaturesApi, projectsApi, teamsApi } = mocks
 
-vi.mock('vue-router', () => ({ useRoute: () => mocks.route }))
+vi.mock('vue-router', () => ({ useRoute: () => mocks.route, useRouter: () => mocks.router }))
 
 vi.mock('@/api', () => ({
   literaturesApi: mocks.literaturesApi,
@@ -168,9 +169,10 @@ describe('LiteraturesView 文献引用深链（Issue #75）', () => {
   beforeEach(() => {
     vi.clearAllMocks()
     mocks.route.query = { id: '42' }
+    literaturesApi.fetchLiterature.mockResolvedValue(makeRow({ id: '42' }))
   })
 
-  it('等待列表加载和目标行渲染后再滚动，首屏目标不重复请求详情', async () => {
+  it('按详情解析项目，等待列表和目标行渲染后再滚动，只读取一次详情', async () => {
     let resolveList!: (result: { list: LiteratureItem[]; total: number }) => void
     literaturesApi.fetchLiteratures.mockImplementationOnce(
       () => new Promise((resolve) => (resolveList = resolve))
@@ -183,17 +185,24 @@ describe('LiteraturesView 文献引用深链（Issue #75）', () => {
     expect(wrapper.find('.lit-linked [data-lit-id="42"]').text()).toBe('首屏目标文献')
     expect(scroll).toHaveBeenCalledWith({ behavior: 'smooth', block: 'center' })
     expect(scroll.mock.instances[0]).toBe(wrapper.find('[data-lit-id="42"]').element)
-    expect(literaturesApi.fetchLiterature).not.toHaveBeenCalled()
+    expect(literaturesApi.fetchLiterature).toHaveBeenCalledExactlyOnceWith('42')
   })
 
-  it('目标不在首屏时读取可见详情并定位，同时保留现有列表', async () => {
+  it('目标不在首屏时定位真实分页，不向首页额外追加目标行', async () => {
     literaturesApi.fetchLiterature.mockResolvedValue(makeRow({ id: '42', title: '跨页目标文献' }))
     const scroll = vi.spyOn(HTMLElement.prototype, 'scrollIntoView').mockImplementation(() => {})
+    literaturesApi.fetchLiteratures
+      .mockResolvedValueOnce({ list: [makeRow({ id: '1', title: '原首屏文献' })], total: 11 })
+      .mockResolvedValueOnce({ list: [makeRow({ id: '42', title: '跨页目标文献' })], total: 11 })
     const wrapper = await mountWithRows([makeRow({ id: '1', title: '原首屏文献' })])
     expect(literaturesApi.fetchLiterature).toHaveBeenCalledExactlyOnceWith('42')
-    expect(wrapper.find('[data-lit-id="1"]').text()).toBe('原首屏文献')
+    expect(wrapper.find('[data-lit-id="1"]').exists()).toBe(false)
     expect(wrapper.find('.lit-linked [data-lit-id="42"]').text()).toBe('跨页目标文献')
     expect(scroll.mock.instances[0]).toBe(wrapper.find('[data-lit-id="42"]').element)
+    expect(wrapper.findComponent({ name: 'ElPagination' }).props()).toMatchObject({
+      currentPage: 2,
+      total: 11
+    })
   })
 
   it('目标已删除或不可见时保留正常列表，不伪造高亮行或滚动', async () => {
