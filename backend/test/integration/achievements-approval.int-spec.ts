@@ -448,6 +448,47 @@ maybe('成果上报审批真库集成（线②）', () => {
     expect(achievementDim?.raw).toBe(6);
   });
 
+  it('列表 keyword：按成果名称模糊匹配、total 为筛选后条数；超过 100 字符 400（Issue #139）', async () => {
+    const marker = `IT关键词_${RUN}`;
+    const hit = await createAchievement(member, {
+      type: 'paper',
+      title: `${marker}甲综述`,
+    });
+    await createAchievement(member, {
+      type: 'paper',
+      title: `${marker}乙实验`,
+    });
+
+    // 名称中段也能命中；只返回匹配的那一张
+    const scoped = envelope<{ list: AchievementItem[]; total: number }>(
+      await api(member.token)
+        .get(
+          `/achievements?projectId=${projectId}&keyword=${encodeURIComponent('甲综述')}`,
+        )
+        .expect(200),
+    ).data!;
+    expect(scoped).toMatchObject({ total: 1 });
+    expect(scoped.list.map((row) => row.id)).toEqual([hit.id]);
+
+    // 公共前缀命中两张，total 随筛选变化
+    const both = envelope<{ list: AchievementItem[]; total: number }>(
+      await api(member.token)
+        .get(
+          `/achievements?projectId=${projectId}&keyword=${encodeURIComponent(marker)}`,
+        )
+        .expect(200),
+    ).data!;
+    expect(both.total).toBe(2);
+
+    // 校验拒绝：与项目列表的 keyword 同口径，超过 100 个字符 400
+    const tooLong = await api(member.token)
+      .get(`/achievements?keyword=${'x'.repeat(101)}`)
+      .expect(400);
+    expect(envelope<null>(tooLong).message).toContain(
+      'keyword 最长 100 个字符',
+    );
+  });
+
   afterAll(async () => {
     await purge();
     await app.close();

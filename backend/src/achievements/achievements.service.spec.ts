@@ -438,3 +438,61 @@ describe('AchievementsService.list 的审批状态筛选（卡 A-3）', () => {
     expect(whereCalls[0][0].where.approvalStatus).toBe('rejected');
   });
 });
+
+describe('AchievementsService.list 的名称关键词筛选（Issue #139）', () => {
+  it('keyword 进入 where：按成果名称模糊匹配，count 与 findMany 同口径', async () => {
+    const { service, prisma } = createService();
+    prisma.teamMember.findMany.mockResolvedValue([{ teamId: 7n }]);
+    prisma.achievement.count.mockResolvedValue(0);
+    prisma.achievement.findMany.mockResolvedValue([]);
+
+    await service.list('1', { page: 2, size: 5, keyword: '综述' });
+
+    const where = {
+      deleted: 0,
+      project: { teamId: { in: [7n] }, deleted: 0 },
+      title: { contains: '综述' },
+    };
+    expect(prisma.achievement.count).toHaveBeenCalledWith({ where });
+    expect(prisma.achievement.findMany).toHaveBeenCalledWith(
+      expect.objectContaining({ where, skip: 5, take: 5 }),
+    );
+  });
+
+  it('keyword 与 projectId、approvalStatus 可以叠加', async () => {
+    const { service, prisma } = createService();
+    prisma.teamMember.findMany.mockResolvedValue([{ teamId: 7n }]);
+    prisma.achievement.count.mockResolvedValue(0);
+    prisma.achievement.findMany.mockResolvedValue([]);
+
+    await service.list('1', {
+      projectId: '3',
+      approvalStatus: 'approved',
+      keyword: '综述',
+    });
+
+    expect(prisma.achievement.count).toHaveBeenCalledWith({
+      where: {
+        deleted: 0,
+        project: { teamId: { in: [7n] }, deleted: 0 },
+        projectId: 3n,
+        approvalStatus: 'approved',
+        title: { contains: '综述' },
+      },
+    });
+  });
+
+  it('不传 keyword 时不带标题条件', async () => {
+    const { service, prisma } = createService();
+    prisma.teamMember.findMany.mockResolvedValue([{ teamId: 7n }]);
+    prisma.achievement.count.mockResolvedValue(0);
+    prisma.achievement.findMany.mockResolvedValue([]);
+
+    await service.list('1', {});
+
+    const whereCalls = prisma.achievement.count.mock.calls as unknown as Array<
+      [{ where: Record<string, unknown> }]
+    >;
+    expect(whereCalls[0][0].where).not.toHaveProperty('title');
+  });
+});

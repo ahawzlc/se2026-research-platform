@@ -227,6 +227,15 @@ describe('成果上报审批 (e2e)', () => {
           ),
         keyword: 'approvalStatus 取值非法',
       },
+      {
+        // Issue #139：keyword 与项目列表同口径，最长 100 个字符
+        body: { keyword: 'x'.repeat(101) },
+        send: (b) =>
+          api(creatorToken).getAchievements(
+            `?${new URLSearchParams(b as Record<string, string>)}`,
+          ),
+        keyword: 'keyword 最长 100 个字符',
+      },
     ];
     for (const { body, send, keyword } of cases) {
       const res = await send(body);

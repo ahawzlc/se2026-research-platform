@@ -94,14 +94,14 @@ function queryOf(tab: TabKey): { box: 'inbox' | 'outbox'; status?: string } {
 async function loadList(): Promise<void> {
   loading.value = true
   try {
+    // 按组收窄由服务端完成（teamId，docs/01 审批中心 · 列表口径）：筛选在分页之前，total 才是对的
     const result = await approvalsApi.fetchApprovals({
       ...queryOf(activeTab.value),
+      teamId: scopeTeamId.value ?? undefined,
       page: page.value,
       size: size.value
     })
-    // 后端列表还没有按课题组过滤的入参，URL 带 teamId 时先在前端按单子的课题组筛
-    const teamId = scopeTeamId.value
-    list.value = teamId ? result.list.filter((item) => item.team.id === teamId) : result.list
+    list.value = result.list
     total.value = result.total
   } finally {
     loading.value = false

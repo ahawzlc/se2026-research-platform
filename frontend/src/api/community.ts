@@ -102,6 +102,8 @@ export interface ListPostsQuery extends PageQuery {
   q?: string
   status?: PostStatus
   mine?: boolean
+  /** 只看绑定到该课题组的帖子（须是本人所在的组） */
+  teamId?: string
 }
 
 export interface ListApplicationsQuery extends PageQuery {
