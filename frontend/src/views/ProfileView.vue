@@ -6,6 +6,7 @@ import type { FormInstance, FormRules, UploadRequestOptions } from 'element-plus
 import { Activity, Award, User, Users } from '@lucide/vue'
 import { conversationsApi, fileApi, friendsApi } from '@/api'
 import type {
+  ProfilePortraitDayDetail,
   ProfilePortraitVisibility,
   ProfileSections,
   ProfileSectionToggle,
@@ -117,6 +118,65 @@ async function loadTagCandidates(): Promise<void> {
     tagCandidates.value = null
   }
 }
+
+// ---------------------------------------------------------------- 画像按日下钻
+
+/**
+ * 点选热力图某天后的当日明细（Issue #131「某天做了什么」）。
+ *
+ * 只在画像为 full 档时开放：coarse 档后端本就只给维度计数，
+ * 下钻过去也只是一串数字，不如不显示入口。
+ * 明细按日期缓存，来回点选不重复请求。
+ */
+const activeDay = ref<string | null>(null)
+const dayDetail = ref<ProfilePortraitDayDetail | null>(null)
+const dayLoading = ref(false)
+const dayCache = new Map<string, ProfilePortraitDayDetail>()
+
+/** 六维中文名（与热力图提示一致） */
+const DIM_LABEL: Record<string, string> = {
+  task: '任务推进',
+  achievement: '成果沉淀',
+  milestone: '里程碑',
+  meeting: '会议参与',
+  literature: '文献积累',
+  discussion: '讨论交流'
+}
+
+async function selectDay(date: string): Promise<void> {
+  // 再点一次同一天就收起
+  if (activeDay.value === date) {
+    activeDay.value = null
+    dayDetail.value = null
+    return
+  }
+  activeDay.value = date
+  const cached = dayCache.get(date)
+  if (cached) {
+    dayDetail.value = cached
+    return
+  }
+  dayDetail.value = null
+  dayLoading.value = true
+  const target = routeUserId.value || profile.value?.id || ''
+  try {
+    const detail = await friendsApi.fetchProfilePortraitDay(target, date)
+    dayCache.set(date, detail)
+    if (activeDay.value === date) dayDetail.value = detail
+  } catch {
+    // 失败只收起明细，不打断整个页面
+    if (activeDay.value === date) {
+      activeDay.value = null
+      ElMessage.error('当日明细加载失败')
+    }
+  } finally {
+    if (activeDay.value === date) dayLoading.value = false
+  }
+}
+
+/** 明细里的时间只留 HH:mm，日期已在标题上 */
+const hhmm = (at: string): string => at.slice(11, 16)
+
 
 /** 已展示的标签（本人视角以候选接口为准，他人视角用画像板块返回的） */
 const shownTags = computed(() => {
@@ -882,7 +942,42 @@ async function copyUid(): Promise<void> {
             :days="sections.portrait.days"
             :months="sections.portrait.months"
             :mode="sections.portrait.mode"
+            :select-day="sections.portrait.mode === 'full' ? selectDay : undefined"
           />
+
+          <!-- 按日下钻：点选某天后的当日明细（Issue #131「某天做了什么」） -->
+          <div v-if="activeDay" class="me-day-detail">
+            <div class="me-day-detail__head">
+              <b>{{ activeDay }}</b>
+              <span v-if="dayDetail" class="gx-num">{{ dayDetail.count }} 个事件</span>
+              <button type="button" class="me-day-detail__close" @click="selectDay(activeDay)">
+                收起
+              </button>
+            </div>
+            <p v-if="dayLoading" class="me-day-detail__empty">加载中…</p>
+            <template v-else-if="dayDetail">
+              <div v-if="Object.keys(dayDetail.counts).length" class="me-day-detail__dims">
+                <span
+                  v-for="(num, key) in dayDetail.counts"
+                  :key="key"
+                  class="gx-chip gx-chip--neutral"
+                >
+                  {{ DIM_LABEL[key] ?? key }} {{ num }}
+                </span>
+              </div>
+              <ul v-if="dayDetail.events.length" class="me-day-detail__list">
+                <li v-for="(event, index) in dayDetail.events" :key="index">
+                  <em class="gx-num">{{ hhmm(event.at) }}</em>
+                  <b>{{ event.title || '（已删除或不可见的对象）' }}</b>
+                  <span v-if="event.projectName">{{ event.projectName }}</span>
+                </li>
+              </ul>
+              <p v-else-if="dayDetail.count" class="me-day-detail__empty">
+                这一天有 {{ dayDetail.count }} 个事件，但没有可展示的明细。
+              </p>
+              <p v-else class="me-day-detail__empty">这一天没有活跃记录。</p>
+            </template>
+          </div>
 
           <!-- 数字只在 full 档出现 -->
           <div v-if="sections.portrait.mode === 'full'" class="me-stats-overview">
@@ -1305,6 +1400,74 @@ async function copyUid(): Promise<void> {
 .me-portrait-empty {
   margin: 0;
   font-size: 12.5px;
+  color: var(--gx-ink-3);
+}
+
+/* 按日下钻：热力图下方展开的当日明细 */
+.me-day-detail {
+  margin-top: 10px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: rgb(95 106 142 / 6%);
+  font-size: 12.5px;
+}
+.me-day-detail__head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  color: var(--gx-ink);
+}
+.me-day-detail__close {
+  margin-left: auto;
+  padding: 0;
+  border: none;
+  background: none;
+  font-size: 12px;
+  color: var(--gx-ink-3);
+  cursor: pointer;
+}
+.me-day-detail__close:hover {
+  color: var(--gx-ink);
+  text-decoration: underline;
+}
+.me-day-detail__dims {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 8px;
+}
+.me-day-detail__list {
+  margin: 8px 0 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.me-day-detail__list li {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  min-width: 0;
+}
+.me-day-detail__list em {
+  flex: none;
+  font-style: normal;
+  color: var(--gx-ink-3);
+}
+.me-day-detail__list b {
+  font-weight: 500;
+  color: var(--gx-ink);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.me-day-detail__list span {
+  flex: none;
+  color: var(--gx-ink-3);
+}
+.me-day-detail__empty {
+  margin: 8px 0 0;
   color: var(--gx-ink-3);
 }
 /* 已展示标签上的删除叉（计数 0 时替代数字） */

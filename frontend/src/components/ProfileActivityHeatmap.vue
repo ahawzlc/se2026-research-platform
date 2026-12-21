@@ -28,6 +28,8 @@ const props = withDefaults(
     months?: { column: number; label: string }[]
     /** full 才给提示与图例 */
     mode?: 'full' | 'coarse'
+    /** 选中某天：传入北京日，父组件负责拉明细；不传则不可点选 */
+    selectDay?: (date: string) => void
   }>(),
   { mode: 'full', months: () => [] }
 )
@@ -104,7 +106,15 @@ const LEGEND_LEVELS = [0, 1, 2, 3, 4]
             placement="top"
             :show-after="120"
           >
-            <span class="heatmap-cell" :data-level="day.level" />
+            <span
+              class="heatmap-cell"
+              :class="{ 'is-clickable': detailed && selectDay }"
+              :data-level="day.level"
+              :role="detailed && selectDay ? 'button' : undefined"
+              :tabindex="detailed && selectDay ? 0 : undefined"
+              @click="detailed && selectDay && selectDay(day.date)"
+              @keydown.enter="detailed && selectDay && selectDay(day.date)"
+            />
           </el-tooltip>
         </div>
       </div>
@@ -188,6 +198,16 @@ const LEGEND_LEVELS = [0, 1, 2, 3, 4]
 }
 .heatmap-cell[data-level='4'] {
   background: rgb(37 99 235 / 92%);
+}
+
+/* 可点选：给一点反馈，键盘聚焦也要看得见 */
+.heatmap-cell.is-clickable {
+  cursor: pointer;
+}
+.heatmap-cell.is-clickable:hover,
+.heatmap-cell.is-clickable:focus-visible {
+  outline: 2px solid rgb(37 99 235 / 55%);
+  outline-offset: 1px;
 }
 
 .heatmap-legend {

@@ -20,6 +20,7 @@ import {
   PROFILE_SECTION_TOGGLE_VALUES,
   PROFILE_TAG_MAX,
   PROFILE_TAG_LENGTH_MAX,
+  PORTRAIT_DAY_EVENT_LIMIT,
   PRESET_RESEARCH_TAGS,
   PROFILE_VISIBILITIES,
   type ProfilePortraitVisibility,
@@ -161,6 +162,32 @@ export interface ProfileSectionPortrait {
   streak?: number;
   /** 最活跃的一天 */
   bestDay?: { date: string; count: number };
+}
+
+/** 画像下钻里的一条事件（Issue #131「某天做了什么」） */
+export interface ProfilePortraitEvent {
+  /** 北京时间 yyyy-MM-dd HH:mm:ss */
+  at: string;
+  /** 原始行为类型，如 task_done */
+  type: string;
+  /** 六维归属，无归属时为 null */
+  dimension: string | null;
+  /** 事件指向对象的标题（已删或无权查看时为空串） */
+  title: string;
+  /** 所属项目名（没有项目时为空串） */
+  projectName: string;
+}
+
+/** 画像下钻：某一天的汇总与明细 */
+export interface ProfilePortraitDayDetail {
+  /** yyyy-MM-dd（北京时间自然日） */
+  date: string;
+  /** 当天事件数（与热力图格子同口径） */
+  count: number;
+  /** 六维拆分；他人 coarse 档只给这一项 */
+  counts: Record<string, number>;
+  /** 逐条事件；coarse 档为空数组 */
+  events: ProfilePortraitEvent[];
 }
 
 /** 标签候选（本人设置面板用） */
@@ -401,6 +428,245 @@ export class UsersService {
   }
 
   // ================================================================ 个人画像
+
+  /**
+   * 画像热力图某一天的明细（Issue #131「某天做了什么」下钻）。
+   *
+   * 可见度沿用画像三档：本人恒 full；他人 hidden 直接拒绝，coarse 只给各维度计数
+   * 不给逐条事件（逐条事件会暴露具体做了什么，比总数更细）。
+   */
+  async getProfilePortraitDay(
+    viewerId: string,
+    idParam: string,
+    date: string,
+  ): Promise<ProfilePortraitDayDetail> {
+    const id = parseId(idParam);
+    if (id === null) {
+      throw BizException.notFound('用户不存在');
+    }
+    const user = await this.prisma.user.findFirst({
+      where: { id, deleted: 0 },
+    });
+    if (!user) {
+      throw BizException.notFound('用户不存在');
+    }
+    await this.assertProfileVisible(viewerId, user);
+
+    const isSelf = BigInt(viewerId) === user.id;
+    const visibility = isSelf
+      ? 'full'
+      : this.portraitVisibilityOf(user.profilePortraitVisibility);
+    if (visibility === 'hidden') {
+      throw BizException.forbidden('该用户未公开活跃明细');
+    }
+
+    // 日期必须是合法的北京时间自然日
+    const range = beijingDayRange(date);
+    if (!range) {
+      throw BizException.param('date 必须是 yyyy-MM-dd 格式的有效日期');
+    }
+
+    const memberships = await this.prisma.teamMember.findMany({
+      where: { userId: user.id, deleted: 0, team: { deleted: 0 } },
+      select: { teamId: true },
+    });
+    const teamIds = [...new Set(memberships.map((m) => m.teamId))];
+    if (teamIds.length === 0) {
+      return { date, count: 0, counts: {}, events: [] };
+    }
+
+    const rows = await this.prisma.activityLog.findMany({
+      where: {
+        userId: user.id,
+        teamId: { in: teamIds },
+        createdAt: { gte: range.start, lt: range.end },
+      },
+      select: {
+        id: true,
+        userId: true,
+        type: true,
+        refType: true,
+        refId: true,
+        weight: true,
+        createdAt: true,
+      },
+      orderBy: { createdAt: 'asc' },
+      take: PORTRAIT_DAY_EVENT_LIMIT,
+    });
+
+    // 与热力图同口径：每行都算一次（不做去重与日上限），保证格子的数字与明细对得上
+    const counts: Record<string, number> = {};
+    for (const row of rows) {
+      const dimension = DIMENSIONS.find((d) => d.types.includes(row.type));
+      if (!dimension) continue;
+      counts[dimension.key] = (counts[dimension.key] ?? 0) + 1;
+    }
+
+    if (visibility === 'coarse') {
+      return { date, count: rows.length, counts, events: [] };
+    }
+    // full：批量解析事件指向的对象名称（只取标题与项目，不越权读别组数据）
+    const events = await this.describePortraitEvents(user.id, teamIds, rows);
+    return { date, count: rows.length, counts, events };
+  }
+
+  /**
+   * 把流水行翻译成「类型 + 摘要 + 深链」。
+   *
+   * 只查该用户自己所在组的对象，且只投影标题 / 项目名，
+   * 与 activitySources 的边界一致：不返回任何正文或成员信息。
+   */
+  private async describePortraitEvents(
+    userId: bigint,
+    teamIds: bigint[],
+    rows: {
+      id: bigint;
+      type: string;
+      refType: string | null;
+      refId: bigint | null;
+      createdAt: Date;
+    }[],
+  ): Promise<ProfilePortraitEvent[]> {
+    const idsOf = (refType: string) =>
+      rows.flatMap((row) =>
+        row.refType === refType && row.refId ? [row.refId] : [],
+      );
+
+    const taskIds = idsOf('task');
+    const milestoneIds = idsOf('milestone');
+    const literatureIds = idsOf('literature');
+    const meetingIds = idsOf('meeting');
+    const achievementIds = idsOf('achievement');
+    const messageIds = idsOf('message');
+
+    const teamScope = { teamId: { in: teamIds }, deleted: 0 };
+    const [tasks, milestones, literatures, meetings, achievements, messages] =
+      await Promise.all([
+        taskIds.length
+          ? this.prisma.task.findMany({
+              where: { id: { in: taskIds }, deleted: 0, project: teamScope },
+              select: { id: true, title: true, projectId: true },
+            })
+          : [],
+        milestoneIds.length
+          ? this.prisma.milestone.findMany({
+              where: {
+                id: { in: milestoneIds },
+                deleted: 0,
+                project: teamScope,
+              },
+              select: { id: true, name: true, projectId: true },
+            })
+          : [],
+        literatureIds.length
+          ? this.prisma.literature.findMany({
+              where: { id: { in: literatureIds }, ...teamScope },
+              select: { id: true, title: true, projectId: true },
+            })
+          : [],
+        meetingIds.length
+          ? this.prisma.meeting.findMany({
+              where: { id: { in: meetingIds }, deleted: 0, project: teamScope },
+              select: { id: true, title: true, projectId: true },
+            })
+          : [],
+        achievementIds.length
+          ? this.prisma.achievement.findMany({
+              where: {
+                id: { in: achievementIds },
+                deleted: 0,
+                project: teamScope,
+              },
+              select: { id: true, title: true, projectId: true },
+            })
+          : [],
+        messageIds.length
+          ? this.prisma.message.findMany({
+              where: { id: { in: messageIds }, deleted: 0, senderId: userId },
+              select: {
+                id: true,
+                conversation: { select: { refType: true, refId: true } },
+              },
+            })
+          : [],
+      ]);
+
+    // 讨论区消息指向任务：把任务标题借过来
+    const messageTaskIds = messages.flatMap((message) =>
+      message.conversation.refType === 'task' &&
+      message.conversation.refId !== null
+        ? [message.conversation.refId]
+        : [],
+    );
+    const messageTasks = messageTaskIds.length
+      ? await this.prisma.task.findMany({
+          where: { id: { in: messageTaskIds }, deleted: 0, project: teamScope },
+          select: { id: true, title: true, projectId: true },
+        })
+      : [];
+
+    const titles = new Map<
+      string,
+      { title: string; projectId: bigint | null }
+    >();
+    const add = (
+      kind: string,
+      list: { id: bigint; title: string; projectId: bigint | null }[],
+    ) => {
+      for (const row of list) {
+        titles.set(`${kind}/${row.id}`, {
+          title: row.title,
+          projectId: row.projectId,
+        });
+      }
+    };
+    add('task', tasks);
+    add(
+      'milestone',
+      milestones.map(({ name, ...row }) => ({ ...row, title: name })),
+    );
+    add('literature', literatures);
+    add('meeting', meetings);
+    add('achievement', achievements);
+    add('task', messageTasks);
+    for (const message of messages) {
+      const task = titles.get(`task/${message.conversation.refId}`);
+      if (task) titles.set(`message/${message.id}`, task);
+    }
+
+    const projectIds = [
+      ...new Set(
+        [...titles.values()]
+          .map((item) => item.projectId)
+          .filter((id): id is bigint => id !== null)
+          .map(String),
+      ),
+    ].map((id) => BigInt(id));
+    const projects = projectIds.length
+      ? await this.prisma.project.findMany({
+          where: { id: { in: projectIds }, deleted: 0 },
+          select: { id: true, name: true },
+        })
+      : [];
+    const projectNames = new Map(
+      projects.map((project) => [String(project.id), project.name] as const),
+    );
+
+    return rows.map((row) => {
+      const source = titles.get(`${row.refType}/${row.refId}`);
+      const dimension = DIMENSIONS.find((d) => d.types.includes(row.type));
+      return {
+        at: formatDateTime(row.createdAt),
+        type: row.type,
+        dimension: dimension?.key ?? null,
+        title: source?.title ?? '',
+        projectName:
+          source?.projectId === null || source?.projectId === undefined
+            ? ''
+            : (projectNames.get(String(source.projectId)) ?? ''),
+      };
+    });
+  }
 
   /**
    * 画像可见度归一（脏数据按最严格口径）。

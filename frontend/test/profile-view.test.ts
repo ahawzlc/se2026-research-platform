@@ -21,6 +21,7 @@ const mocks = vi.hoisted(() => ({
     updateMyProfile: vi.fn(),
     fetchProfileTagCandidates: vi.fn(),
     updateProfileTags: vi.fn(),
+    fetchProfilePortraitDay: vi.fn(),
     createFriendRequest: vi.fn(),
     removeFriend: vi.fn()
   },
@@ -495,5 +496,109 @@ describe('ProfileView 个人画像', () => {
     expect(friendsApi.updateMyProfile).toHaveBeenCalledWith(
       expect.objectContaining({ profilePortraitVisibility: 'coarse' })
     )
+  })
+
+  // ------------------------------------------------------------ 按日下钻
+  it('full 档点选某天：拉当日明细并列出事件，再点一次收起', async () => {
+    friendsApi.fetchProfileSections.mockResolvedValue({
+      ...SECTIONS_ALL,
+      portrait: PORTRAIT_FULL
+    })
+    friendsApi.fetchProfilePortraitDay.mockResolvedValue({
+      date: '2026-12-16',
+      count: 2,
+      counts: { task: 2 },
+      events: [
+        {
+          at: '2026-12-16 10:00:00',
+          type: 'task_done',
+          dimension: 'task',
+          title: '写实验报告',
+          projectName: '感知项目'
+        },
+        {
+          at: '2026-12-16 14:30:00',
+          type: 'comment_create',
+          dimension: 'discussion',
+          title: '评审意见',
+          projectName: '感知项目'
+        }
+      ]
+    })
+
+    const wrapper = mountView()
+    await flushPromises()
+
+    // 第一天（第一格）可点
+    const cell = wrapper.find('.heatmap-grid .heatmap-cell')
+    expect(cell.classes()).toContain('is-clickable')
+    await cell.trigger('click')
+    await flushPromises()
+
+    expect(friendsApi.fetchProfilePortraitDay).toHaveBeenCalledTimes(1)
+    const text = wrapper.text()
+    expect(text).toContain('2 个事件')
+    const detail = wrapper.find('.me-day-detail').text()
+    expect(detail).toContain('写实验报告')
+    expect(detail).toContain('评审意见')
+    // 时间只留 HH:mm
+    expect(detail).toContain('10:00')
+    expect(detail).not.toContain('10:00:00')
+
+    // 再点一次同一天：收起
+    await cell.trigger('click')
+    await flushPromises()
+    expect(wrapper.find('.me-day-detail').exists()).toBe(false)
+  })
+
+  it('同一天重复点选走缓存，不重复请求', async () => {
+    friendsApi.fetchProfileSections.mockResolvedValue({
+      ...SECTIONS_ALL,
+      portrait: PORTRAIT_FULL
+    })
+    friendsApi.fetchProfilePortraitDay.mockResolvedValue({
+      date: '2026-12-01',
+      count: 0,
+      counts: {},
+      events: []
+    })
+
+    const wrapper = mountView()
+    await flushPromises()
+
+    const cell = wrapper.find('.heatmap-grid .heatmap-cell')
+    await cell.trigger('click')
+    await flushPromises()
+    await cell.trigger('click') // 收起
+    await flushPromises()
+    await cell.trigger('click') // 再打开
+    await flushPromises()
+
+    expect(friendsApi.fetchProfilePortraitDay).toHaveBeenCalledTimes(1)
+  })
+
+  it('coarse 档不可点选（入口不开放）', async () => {
+    mocks.route.params = { userId: '2' }
+    friendsApi.fetchUserProfile.mockResolvedValue({
+      id: '2',
+      nickname: '李四',
+      avatar: '',
+      publicUid: 'U0000000002',
+      relation: 'none',
+      isSelf: false
+    })
+    friendsApi.fetchProfileSections.mockResolvedValue({
+      stats: SECTIONS_ALL.stats,
+      portrait: PORTRAIT_COARSE
+    })
+
+    const wrapper = mountView()
+    await flushPromises()
+
+    const cell = wrapper.find('.heatmap-grid .heatmap-cell')
+    expect(cell.classes()).not.toContain('is-clickable')
+    await cell.trigger('click')
+    await flushPromises()
+    expect(friendsApi.fetchProfilePortraitDay).not.toHaveBeenCalled()
   })
 })

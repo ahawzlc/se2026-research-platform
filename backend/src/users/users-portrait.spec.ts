@@ -51,6 +51,13 @@ function createService() {
       findMany: jest.fn().mockResolvedValue([]),
     },
     literatureTag: { groupBy: jest.fn().mockResolvedValue([]) },
+    // 画像下钻会批量解析事件指向的对象名称（achievement 已有 count/findMany，不覆盖）
+    task: { findMany: jest.fn().mockResolvedValue([]) },
+    milestone: { findMany: jest.fn().mockResolvedValue([]) },
+    literature: { findMany: jest.fn().mockResolvedValue([]) },
+    meeting: { findMany: jest.fn().mockResolvedValue([]) },
+    message: { findMany: jest.fn().mockResolvedValue([]) },
+    project: { findMany: jest.fn().mockResolvedValue([]) },
     userProfileTag: {
       findMany: jest.fn().mockResolvedValue([]),
       updateMany: jest.fn().mockResolvedValue({ count: 0 }),
@@ -83,6 +90,7 @@ function setupPortrait(options: {
   prisma.friendship.findMany.mockResolvedValue([]);
   prisma.teamMember.findMany.mockResolvedValue([
     {
+      teamId: 7n,
       role: 'member',
       createdAt: new Date('2026-11-01T02:00:00Z'),
       team: { id: 7n, name: '智能感知组' },
@@ -367,5 +375,159 @@ describe('UsersService 画像标签自选', () => {
     await service.updateProfileTags('1', []);
     expect(prisma.userProfileTag.updateMany).toHaveBeenCalledTimes(1);
     expect(prisma.userProfileTag.upsert).not.toHaveBeenCalled();
+  });
+
+  // ------------------------------------------------------------ 按日下钻
+  describe('按日下钻 getProfilePortraitDay', () => {
+    /** 在某一天的北京时间 10 点造一条流水 */
+    const at = (date: string, type: string) => ({
+      id: 1n,
+      userId: 2n,
+      type,
+      refType: 'task',
+      refId: 5n,
+      weight: { toString: () => '1.00' },
+      createdAt: new Date(`${date}T10:00:00+08:00`),
+    });
+
+    function setupDay(options: {
+      visibility?: string;
+      isSelf?: boolean;
+      rows?: ReturnType<typeof at>[];
+    }) {
+      const { service, prisma } = setupPortrait({
+        visibility: options.visibility,
+        isSelf: options.isSelf,
+      });
+      prisma.activityLog.findMany.mockResolvedValue(options.rows ?? []);
+      prisma.task.findMany.mockResolvedValue([
+        { id: 5n, title: '写实验报告', projectId: 9n },
+      ]);
+      prisma.project.findMany.mockResolvedValue([{ id: 9n, name: '感知项目' }]);
+      prisma.message.findMany.mockResolvedValue([]);
+      prisma.literature.findMany.mockResolvedValue([]);
+      prisma.meeting.findMany.mockResolvedValue([]);
+      prisma.achievement.findMany.mockResolvedValue([]);
+      prisma.milestone.findMany.mockResolvedValue([]);
+      return { service, prisma };
+    }
+
+    it('本人视角：返回逐条事件（类型 + 标题 + 项目名 + 时间）', async () => {
+      const { service } = setupDay({
+        isSelf: true,
+        rows: [at('2026-12-16', 'task_create'), at('2026-12-16', 'task_done')],
+      });
+
+      const detail = await service.getProfilePortraitDay(
+        '1',
+        '1',
+        '2026-12-16',
+      );
+
+      expect(detail.date).toBe('2026-12-16');
+      expect(detail.count).toBe(2);
+      expect(detail.counts).toEqual({ task: 2 });
+      expect(detail.events).toHaveLength(2);
+      expect(detail.events[0]).toEqual({
+        at: '2026-12-16 10:00:00',
+        type: 'task_create',
+        dimension: 'task',
+        title: '写实验报告',
+        projectName: '感知项目',
+      });
+    });
+
+    it('他人视角 coarse：只给六维计数，逐条事件为空', async () => {
+      const { service } = setupDay({
+        visibility: 'coarse',
+        rows: [at('2026-12-16', 'task_done')],
+      });
+
+      const detail = await service.getProfilePortraitDay(
+        '1',
+        '2',
+        '2026-12-16',
+      );
+
+      expect(detail.counts).toEqual({ task: 1 });
+      // 关键：即使库里有行，也不返回任何逐条事件
+      expect(detail.events).toEqual([]);
+    });
+
+    it('他人视角 hidden：直接拒绝，不查流水', async () => {
+      const { service, prisma } = setupDay({ visibility: 'hidden' });
+
+      await expect(
+        service.getProfilePortraitDay('1', '2', '2026-12-16'),
+      ).rejects.toMatchObject({ code: 403 });
+      expect(prisma.activityLog.findMany).not.toHaveBeenCalled();
+    });
+
+    it('日期非法（不存在的日子）→ 400', async () => {
+      const { service } = setupDay({ isSelf: true });
+      await expect(
+        service.getProfilePortraitDay('1', '1', '2026-02-30'),
+      ).rejects.toMatchObject({ code: 400 });
+    });
+
+    it('用户不存在 → 404', async () => {
+      const { service } = setupDay({ isSelf: true });
+      await expect(
+        service.getProfilePortraitDay('1', 'abc', '2026-12-16'),
+      ).rejects.toMatchObject({ code: 404 });
+    });
+
+    it('当天没有流水：返回 0 与空事件，而不是报错', async () => {
+      const { service } = setupDay({ isSelf: true, rows: [] });
+      const detail = await service.getProfilePortraitDay(
+        '1',
+        '1',
+        '2026-12-16',
+      );
+      expect(detail).toEqual({
+        date: '2026-12-16',
+        count: 0,
+        counts: {},
+        events: [],
+      });
+    });
+
+    it('没有加入任何课题组：不查流水，直接返回 0', async () => {
+      const { service, prisma } = setupDay({ isSelf: true });
+      prisma.teamMember.findMany.mockResolvedValue([]);
+      const detail = await service.getProfilePortraitDay(
+        '1',
+        '1',
+        '2026-12-16',
+      );
+      expect(detail.count).toBe(0);
+      expect(prisma.activityLog.findMany).not.toHaveBeenCalled();
+    });
+
+    it('查询范围限定在本人所在组，且只取当天 24 小时区间', async () => {
+      const { service, prisma } = setupDay({
+        isSelf: true,
+        rows: [at('2026-12-16', 'task_done')],
+      });
+
+      await service.getProfilePortraitDay('1', '1', '2026-12-16');
+
+      const where = (
+        prisma.activityLog.findMany.mock.calls[0] as [
+          {
+            where: {
+              teamId: unknown;
+              createdAt: { gte: Date; lt: Date };
+            };
+          },
+        ]
+      )[0].where;
+      expect(where.teamId).toEqual({ in: [7n] });
+      // 北京时间 12-16 覆盖 [12-15 16:00 UTC, 12-16 16:00 UTC)
+      expect(where.createdAt.gte.toISOString()).toBe(
+        '2026-12-15T16:00:00.000Z',
+      );
+      expect(where.createdAt.lt.toISOString()).toBe('2026-12-16T16:00:00.000Z');
+    });
   });
 });

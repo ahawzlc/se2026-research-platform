@@ -206,6 +206,33 @@ export function fetchProfileSections(userId: string) {
   return http.get<ProfileSections>(`/api/v1/users/${userId}/profile-sections`)
 }
 
+/** 画像下钻里的一条事件 */
+export interface ProfilePortraitEvent {
+  /** 北京时间 yyyy-MM-dd HH:mm:ss */
+  at: string
+  type: string
+  dimension: string | null
+  title: string
+  projectName: string
+}
+
+/** 画像下钻：某一天的汇总与明细 */
+export interface ProfilePortraitDayDetail {
+  date: string
+  count: number
+  counts: Record<string, number>
+  /** coarse 档为空数组 */
+  events: ProfilePortraitEvent[]
+}
+
+/** 画像热力图某一天的明细（date 为北京时间 yyyy-MM-dd） */
+export function fetchProfilePortraitDay(userId: string, date: string) {
+  return http.get<ProfilePortraitDayDetail>(
+    `/api/v1/users/${userId}/profile-portrait/day`,
+    { params: { date } }
+  )
+}
+
 /** 画像标签候选（我的文献标签 + 已勾选 + 默认值） */
 export function fetchProfileTagCandidates() {
   return http.get<ProfileTagCandidates>('/api/v1/users/me/profile-tag-candidates')
