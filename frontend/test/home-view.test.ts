@@ -248,7 +248,7 @@ describe('HomeView 待办筛选与临期标识（Issue #147）', () => {
     expect(taskTitles(wrapper)).toEqual(['今天到期'])
   })
 
-  it('筛选后没有任务：空态文案切到「当前筛选下没有待办任务」', async () => {
+  it('筛选后没有任务：空态文案切到「当前筛选下没有待办任务。」', async () => {
     mocks.tasksApi.fetchAllTasks.mockResolvedValue([
       task({ id: 'a', title: '下周的任务', dueDate: dayFromToday(8) })
     ])
@@ -256,7 +256,7 @@ describe('HomeView 待办筛选与临期标识（Issue #147）', () => {
     const wrapper = await mountHome()
     await pickFilter(wrapper, 'week')
 
-    expect(wrapper.find('ul.tasks > li.is-empty').text()).toContain('当前筛选下没有待办任务')
+    expect(wrapper.find('ul.tasks > li.is-empty').text()).toContain('当前筛选下没有待办任务。')
   })
 
   it('临期（今天起 3 天内截止）任务的截止胶囊给提示色，未临期保持中性', async () => {
