@@ -147,7 +147,7 @@ export class AchievementsService {
     return this.detail(userId, toIdString(achievement.id));
   }
 
-  /** 成果列表：分页，按项目过滤，仅返回本课题组可见的成果 */
+  /** 成果列表：分页，按项目 / 审批状态 / 名称关键词过滤，仅返回本课题组可见的成果 */
   async list(
     userId: string,
     query: ListAchievementsQueryDto,
@@ -169,6 +169,9 @@ export class AchievementsService {
     }
     if (query.approvalStatus) {
       where.approvalStatus = query.approvalStatus;
+    }
+    if (query.keyword) {
+      where.title = { contains: query.keyword };
     }
 
     const [total, rows] = await Promise.all([

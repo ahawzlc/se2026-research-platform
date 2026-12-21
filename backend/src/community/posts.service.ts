@@ -3,6 +3,7 @@ import type { Prisma, TeamApplication } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 import { BizException } from '../common/result';
 import { formatDateTime, toIdString } from '../common/datetime';
+import { listUserTeamIds, parseId } from '../common/team-access';
 import { RECRUIT_TOTAL_MIN } from './community.constants';
 import { requirePostAuthor, requireVisiblePost } from './post-access';
 import type { CreatePostDto, UpdatePostDto } from './dto/post.dto';
@@ -116,7 +117,10 @@ export class CommunityPostsService {
     return this.requireItem(postId, userId);
   }
 
-  /** 广场列表：按 id 倒序，支持标签（命中任一）/ 关键词 / 状态 / 只看我的 */
+  /**
+   * 广场列表：按 id 倒序，支持标签（命中任一）/ 关键词 / 状态 / 只看我的；
+   * teamId 只看绑定到该课题组的帖子（须是本人所在的组）
+   */
   async list(
     userId: string,
     query: ListPostsQueryDto,
@@ -124,6 +128,15 @@ export class CommunityPostsService {
     const page = query.page ?? 1;
     const size = query.size ?? 10;
     const where: Prisma.CommunityPostWhereInput = { deleted: 0 };
+    if (query.teamId) {
+      // 显式限定课题组：非法值或不是本人所在组都按空页返回（与项目列表同口径）
+      const teamId = parseId(query.teamId);
+      const teamIds = await listUserTeamIds(this.prisma, userId);
+      if (teamId === null || !teamIds.includes(teamId)) {
+        return { list: [], total: 0, page, size };
+      }
+      where.teamId = teamId;
+    }
     if (query.status) {
       where.status = query.status;
     }

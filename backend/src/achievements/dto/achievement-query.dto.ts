@@ -1,5 +1,13 @@
 import { Type } from 'class-transformer';
-import { IsIn, IsInt, IsOptional, IsString, Max, Min } from 'class-validator';
+import {
+  IsIn,
+  IsInt,
+  IsOptional,
+  IsString,
+  Max,
+  MaxLength,
+  Min,
+} from 'class-validator';
 import { ApiPropertyOptional } from '@nestjs/swagger';
 
 /** 成果审批状态（卡 A-3）：none 从未提交 / pending 待审核 / approved 已通过 / rejected 已驳回 */
@@ -39,4 +47,10 @@ export class ListAchievementsQueryDto {
   @IsOptional()
   @IsIn(ACHIEVEMENT_APPROVAL_STATUSES, { message: 'approvalStatus 取值非法' })
   approvalStatus?: (typeof ACHIEVEMENT_APPROVAL_STATUSES)[number];
+
+  @ApiPropertyOptional({ description: '按成果名称模糊匹配' })
+  @IsOptional()
+  @IsString()
+  @MaxLength(100, { message: 'keyword 最长 100 个字符' })
+  keyword?: string;
 }

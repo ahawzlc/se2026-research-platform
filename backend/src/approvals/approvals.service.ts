@@ -393,7 +393,10 @@ export class ApprovalsService {
     await this.insertPending(tx, input);
   }
 
-  /** 审批列表：inbox 指定给我审批的 / outbox 我发起的；只含我仍是其成员的课题组 */
+  /**
+   * 审批列表：inbox 指定给我审批的 / outbox 我发起的；只含我仍是其成员的课题组，
+   * 可用 teamId 限定到其中一个课题组
+   */
   async list(
     userId: string,
     query: ListApprovalsQueryDto,
@@ -414,6 +417,14 @@ export class ApprovalsService {
         ? { applicantId: viewer }
         : { approverId: viewer }),
     };
+    if (query.teamId) {
+      // 显式限定课题组：非法值或不是本人所在组都按空页返回（与项目列表同口径）
+      const teamId = parseId(query.teamId);
+      if (teamId === null || !teamIds.includes(teamId)) {
+        return { list: [], total: 0, page, size };
+      }
+      where.teamId = teamId;
+    }
     if (query.status && query.status.length > 0) {
       where.status = { in: query.status };
     }

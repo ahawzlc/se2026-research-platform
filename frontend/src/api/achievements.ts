@@ -64,9 +64,14 @@ export interface AchievementPayload {
   approverId?: string
 }
 
-/** 成果列表（分页，可按项目与审批状态过滤，仅本课题组可见） */
+/** 成果列表（分页，可按项目、审批状态与名称关键词过滤，仅本课题组可见） */
 export function fetchAchievements(
-  query?: PageQuery & { projectId?: string; approvalStatus?: AchievementApprovalStatus }
+  query?: PageQuery & {
+    projectId?: string
+    approvalStatus?: AchievementApprovalStatus
+    /** 按成果名称模糊匹配，最长 100 字符 */
+    keyword?: string
+  }
 ) {
   return http.get<PageResult<AchievementItem>>('/api/v1/achievements', { params: query })
 }

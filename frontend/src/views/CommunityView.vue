@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, reactive, ref } from 'vue'
+import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { Handshake, Search } from '@lucide/vue'
 import { communityApi } from '@/api'
@@ -124,15 +124,13 @@ async function load(): Promise<void> {
       tags: filters.tags.join(',') || undefined,
       q: filters.q.trim() || undefined,
       status: filters.status || undefined,
-      // 团队招募页看的是「该组名下的帖子」（不限发帖人），不带 mine；由下方按 team 归属收窄
-      mine: (!teamScoped.value && filters.mine) || undefined
+      // 团队招募页看的是「该组名下的帖子」（不限发帖人），不带 mine；按组收窄由服务端 teamId 完成
+      mine: (!teamScoped.value && filters.mine) || undefined,
+      teamId: teamId.value || undefined
     })
-    // 团队作用域：列表接口暂无 teamId 参数，先按帖子绑定的课题组在前端收窄
-    const rows = teamScoped.value
-      ? result.list.filter((post) => post.team?.id === teamId.value)
-      : result.list
-    list.value = rows
-    total.value = teamScoped.value ? rows.length : result.total
+    // 按组收窄在服务端完成（docs/01 组队广场 · 筛选）：筛选在分页之前，total 才是对的
+    list.value = result.list
+    total.value = result.total
   } catch {
     // 提示由拦截器统一处理
   } finally {
@@ -165,6 +163,17 @@ function readQuery(): void {
   filters.status = isPostStatus(query.status) ? query.status : ''
   filters.mine = query.mine === 'true'
 }
+
+/**
+ * 地址栏换了课题组（面包屑切换、侧栏里另一个课题组的「招募」入口）：页面实例被复用，
+ * 筛选条件按新地址还原后重拉；进页面那一次由 onMounted 加载。
+ */
+watch(teamId, (_id, previous) => {
+  if (previous === undefined) return
+  readQuery()
+  page.value = 1
+  void load()
+})
 
 function toggleTag(tagId: string): void {
   const index = filters.tags.indexOf(tagId)
