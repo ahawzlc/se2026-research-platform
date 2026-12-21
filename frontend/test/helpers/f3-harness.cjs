@@ -128,6 +128,8 @@ function mountBoard(api, now) {
         if (name === 'vuedraggable') return { __esModule: true, default: {} }
         if (name === '@/api') return api
         if (name === '@/utils/deadline') return utils
+        if (name === '@/composables/useUnsavedForm')
+          return require('./unsaved-form.cjs')(vue, { ElMessageBox: {} })
         throw new Error(`未声明的看板依赖：${name}`)
       }
     },

@@ -544,7 +544,10 @@ async function loadFootprint(): Promise<void> {
             >
               <Check :size="13" aria-hidden="true" />
             </button>
-            <router-link class="task-body" :to="`/tasks?projectId=${task.projectId}`">
+            <router-link
+              class="task-body"
+              :to="`/tasks?projectId=${task.projectId}&taskId=${task.id}`"
+            >
               <b>{{ task.title }}</b>
               <span>{{ task.projectName }}</span>
             </router-link>
@@ -606,7 +609,10 @@ async function loadFootprint(): Promise<void> {
         </header>
         <ul v-if="meetingsReady" class="meetings">
           <li v-for="meeting in meetings" :key="meeting.id" :style="tintStyleOf(meeting.projectId)">
-            <router-link class="meeting" :to="`/meetings?projectId=${meeting.projectId}`">
+            <router-link
+              class="meeting"
+              :to="`/meetings?projectId=${meeting.projectId}&meetingId=${meeting.id}`"
+            >
               <span class="mtg-date">
                 <em>{{ monthLabel(meeting.heldAt) }}</em>
                 <b class="gx-num">{{ meeting.heldAt.slice(8, 10) }}</b>
@@ -644,7 +650,10 @@ async function loadFootprint(): Promise<void> {
           <li v-for="item in literatures" :key="item.id">
             <router-link
               class="row"
-              :to="item.projectId ? `/literatures?projectId=${item.projectId}` : '/literatures'"
+              :to="{
+                path: '/literatures',
+                query: { id: item.id, ...(item.projectId ? { projectId: item.projectId } : {}) }
+              }"
             >
               <span class="row-body">
                 <b>{{ item.title }}</b>

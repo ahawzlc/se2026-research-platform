@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useUnsavedForm } from '@/composables/useUnsavedForm'
 import {
   computed,
   defineAsyncComponent,
@@ -222,6 +223,12 @@ const form = reactive({
   content: '',
   attendeeIds: [] as string[]
 })
+
+const formGuard = useUnsavedForm(
+  dialogVisible,
+  () => form,
+  () => dialogLoading.value
+)
 
 const rules: FormRules = {
   title: [
@@ -1172,6 +1179,7 @@ onBeforeUnmount(() => {
 
     <el-dialog
       v-model="dialogVisible"
+      :before-close="formGuard.beforeClose"
       :title="dialogMode === 'create' ? '创建会议' : '编辑会议'"
       width="560px"
     >
@@ -1232,7 +1240,7 @@ onBeforeUnmount(() => {
       </el-form>
 
       <template #footer>
-        <el-button @click="dialogVisible = false">取消</el-button>
+        <el-button @click="formGuard.close">取消</el-button>
         <el-button type="primary" :loading="dialogLoading" @click="handleSubmit">保存</el-button>
       </template>
     </el-dialog>

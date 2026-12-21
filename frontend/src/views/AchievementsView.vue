@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useUnsavedForm } from '@/composables/useUnsavedForm'
 import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
@@ -194,6 +195,13 @@ const createForm = reactive({
   submitApproval: false,
   approverId: ''
 })
+const uploading = ref(false)
+const formGuard = useUnsavedForm(
+  createVisible,
+  () => createForm,
+  () => createLoading.value || uploading.value
+)
+
 const createRules: FormRules = {
   type: [{ required: true, message: '请选择成果类型', trigger: 'change' }],
   title: [
@@ -244,10 +252,15 @@ async function handleUpload(options: UploadRequestOptions): Promise<void> {
     ElMessage.warning('附件不能超过 50MB')
     return
   }
-  const uploaded = await fileApi.uploadFile(file)
-  createForm.fileId = uploaded.id
-  createForm.fileName = uploaded.originalName
-  ElMessage.success('附件已上传，保存成果后生效')
+  uploading.value = true
+  try {
+    const uploaded = await fileApi.uploadFile(file)
+    createForm.fileId = uploaded.id
+    createForm.fileName = uploaded.originalName
+    ElMessage.success('附件已上传，保存成果后生效')
+  } finally {
+    uploading.value = false
+  }
 }
 
 function clearAttachment(): void {
@@ -256,7 +269,7 @@ function clearAttachment(): void {
 }
 
 async function handleCreate(): Promise<void> {
-  if (!createFormRef.value) return
+  if (!createFormRef.value || createLoading.value || uploading.value) return
   const valid = await createFormRef.value.validate().catch(() => false)
   if (!valid) return
   createLoading.value = true
@@ -596,7 +609,12 @@ onMounted(async () => {
     </section>
 
     <!-- 登记成果 -->
-    <el-dialog v-model="createVisible" title="登记成果" width="560px">
+    <el-dialog
+      v-model="createVisible"
+      :before-close="formGuard.beforeClose"
+      title="登记成果"
+      width="560px"
+    >
       <el-form ref="createFormRef" :model="createForm" :rules="createRules" label-width="90px">
         <el-form-item label="所属项目">
           <span>{{ currentProject?.name }}</span>
@@ -629,7 +647,12 @@ onMounted(async () => {
         </el-form-item>
         <el-form-item label="附件">
           <div class="upload-area">
-            <el-upload :accept="UPLOAD_ACCEPT" :show-file-list="false" :http-request="handleUpload">
+            <el-upload
+              :accept="UPLOAD_ACCEPT"
+              :show-file-list="false"
+              :http-request="handleUpload"
+              :disabled="uploading"
+            >
               <el-button>选择文件</el-button>
             </el-upload>
             <span v-if="createForm.fileName" class="upload-file">
@@ -695,8 +718,8 @@ onMounted(async () => {
         </el-form-item>
       </el-form>
       <template #footer>
-        <el-button @click="createVisible = false">取消</el-button>
-        <el-button type="primary" :loading="createLoading" @click="handleCreate">
+        <el-button @click="formGuard.close">取消</el-button>
+        <el-button type="primary" :loading="createLoading || uploading" @click="handleCreate">
           {{ createForm.submitApproval ? '登记并提交审核' : '登记' }}
         </el-button>
       </template>
