@@ -110,7 +110,7 @@ const overdueCount = computed(() => myTasks.value.filter(isTaskOverdue).length)
 const todoFilter = ref<TodoFilter>('all')
 const filteredMyTasks = computed(() => filterMyTasks(myTasks.value, todoFilter.value))
 const todoEmptyText = computed(() =>
-  todoFilter.value === 'all' ? '待办已全部完成。' : '当前筛选下没有待办任务'
+  todoFilter.value === 'all' ? '待办已全部完成。' : '当前筛选下没有待办任务。'
 )
 const ticking = new Set<string>()
 async function toggleTask(task: TaskItem): Promise<void> {
@@ -536,7 +536,7 @@ async function loadFootprint(): Promise<void> {
     <!-- 信息面板 -->
     <div class="panels">
       <section class="panel panel--7 gx-panel" aria-labelledby="h-tasks">
-        <header class="panel-head">
+        <header class="panel-head tasks-head">
           <IconTile :icon="ICONS.ListChecks" :size="34" />
           <h2 id="h-tasks">我的待办</h2>
           <span class="gx-chip gx-chip--cobalt gx-chip--bare gx-num">{{ myTasks.length }}</span>
@@ -724,11 +724,13 @@ async function loadFootprint(): Promise<void> {
 </template>
 
 <style scoped>
-/* 待办筛选：贴着面板头右侧，列表链接之前 */
-.todo-filter {
+/* 待办筛选：贴着面板头右侧，列表链接之前。
+   「更多」的收紧只作用于待办面板头（tasks-head）——全局 dash.css 的
+   .panel-more { margin-left: auto } 是其余面板「更多」右对齐的唯一手段，不能清零（PR #150 审查 P1） */
+.tasks-head .todo-filter {
   margin-left: auto;
 }
-.panel-head .panel-more {
+.tasks-head .panel-more {
   margin-left: 0;
 }
 
