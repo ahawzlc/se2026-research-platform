@@ -98,7 +98,8 @@ const nextLine = computed(() => {
 })
 const actions = computed<GreetAction[]>(() => [
   { title: '邀请同伴', to: `/members?teamId=${teamId.value}`, icon: KeyRound },
-  { title: '新建项目', to: `/projects?teamId=${teamId.value}`, icon: Plus, primary: true }
+  // create=1：项目管理页见到它才弹新建窗口；只带 teamId 的地址是来看项目列表的
+  { title: '新建项目', to: `/projects?teamId=${teamId.value}&create=1`, icon: Plus, primary: true }
 ])
 const stats = computed<GreetStat[]>(() => [
   {
@@ -274,7 +275,7 @@ async function loadProjectExtras(): Promise<void> {
           <h3>还没有项目</h3>
         </header>
         <footer class="pc-foot">
-          <router-link class="pc-pending" :to="`/projects?teamId=${teamId}`">
+          <router-link class="pc-pending" :to="`/projects?teamId=${teamId}&create=1`">
             新建项目
             <ArrowUpRight :size="13" aria-hidden="true" />
           </router-link>
