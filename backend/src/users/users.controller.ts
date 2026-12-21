@@ -4,6 +4,7 @@ import { UsersService } from './users.service';
 import { UpdateUserProfileDto } from './dto/update-user-profile.dto';
 import { UpdateProfileTagsDto } from './dto/update-profile-tags.dto';
 import { FindUserByUidDto } from './dto/find-user-by-uid.dto';
+import { PortraitDayQueryDto } from './dto/portrait-day-query.dto';
 import { CurrentUser } from '../common/decorators/current-user.decorator';
 import type { CurrentUserPayload } from '../common/decorators/current-user.decorator';
 
@@ -78,5 +79,18 @@ export class UsersController {
     @Param('id') id: string,
   ) {
     return this.users.getProfileSections(user.userId, id);
+  }
+
+  @Get(':id/profile-portrait/day')
+  @ApiOperation({
+    summary:
+      '画像热力图某一天的明细（类型+摘要+项目名；他人按画像三档可见度裁剪）',
+  })
+  portraitDay(
+    @CurrentUser() user: CurrentUserPayload,
+    @Param('id') id: string,
+    @Query() query: PortraitDayQueryDto,
+  ) {
+    return this.users.getProfilePortraitDay(user.userId, id, query.date);
   }
 }

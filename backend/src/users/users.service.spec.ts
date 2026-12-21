@@ -1,5 +1,6 @@
 import { UsersService } from './users.service';
 import { PrismaService } from '../prisma/prisma.service';
+import { StatsService } from '../activity/analysis/stats.service';
 
 /** user 表一行快照 */
 function buildUser(overrides: Record<string, unknown> = {}) {
@@ -65,7 +66,11 @@ function createService() {
   prisma.$transaction.mockImplementation(
     async (fn: (tx: typeof prisma) => Promise<unknown>) => fn(prisma),
   );
-  const service = new UsersService(prisma as unknown as PrismaService);
+  const stats = { countedEventsForUser: jest.fn().mockResolvedValue([]) };
+  const service = new UsersService(
+    prisma as unknown as PrismaService,
+    stats as unknown as StatsService,
+  );
   return { service, prisma };
 }
 

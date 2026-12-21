@@ -90,6 +90,15 @@ export const PRESET_RESEARCH_TAGS = [
 export const PROFILE_TAG_LENGTH_MAX = 50;
 
 /**
+ * 画像下钻单日最多的明细条数。
+ *
+ * 为什么设上限：一天的事件理论上可以很多，而画面只是一格下钻，
+ * 不需要一次拉全；200 条足够覆盖绝大多数真实使用，同时防止单次响应过大。
+ * 超出部分在 counts 里仍然计数，所以六维汇总不会因此变少。
+ */
+export const PORTRAIT_DAY_EVENT_LIMIT = 200;
+
+/**
  * 对外 UID 的字符集：U 前缀 + 10 位数字。
  *
  * 选数字段而非纯随机串的原因：便于人工口述与核对（形如 U0000000123），
