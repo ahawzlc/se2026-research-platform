@@ -93,6 +93,10 @@ function createService() {
       findFirst: jest.fn<Promise<unknown>, [unknown]>(),
       findMany: jest.fn<Promise<unknown[]>, [unknown]>(),
     },
+    task: {
+      findFirst: jest.fn<Promise<unknown>, [unknown]>(),
+      findMany: jest.fn<Promise<unknown[]>, [unknown]>(),
+    },
     team: {
       findMany: jest.fn<Promise<unknown[]>, [unknown]>(),
     },
@@ -960,7 +964,7 @@ describe('ConversationsService 实时推送（卡 W-2）', () => {
  * 引用消息（Issue #70 C-2）。
  *
  * 引用落在 `message.refs` JSON 列（卡 A-1 冻结版）：
- * `[{"type":"project|achievement|literature","id":"…"}]`，**零表结构改动**。
+ * `[{"type":"project|achievement|literature|task","id":"…"}]`，**零表结构改动**。
  */
 describe('ConversationsService 引用消息（Issue #70 C-2）', () => {
   function primeSend(
@@ -1123,5 +1127,111 @@ describe('ConversationsService 引用消息（Issue #70 C-2）', () => {
         deleted: false,
       },
     ]);
+  });
+
+  // Issue #127：任务引用（同一 JSON 列，扩展 type=task，不动表结构）
+  it('发消息引用任务 → 校验通过后写入 refs（带任务标题与项目名下发）', async () => {
+    const { service, prisma, tx } = createService();
+    primeSend(prisma, tx);
+    prisma.task.findFirst.mockResolvedValue({
+      id: 88n,
+      project: { teamId: 7n },
+    });
+    prisma.task.findMany.mockResolvedValue([
+      { id: 88n, title: '写实验报告', project: { name: '感知项目' } },
+    ]);
+    tx.message.create.mockImplementation((args: { data: { refs?: unknown } }) =>
+      Promise.resolve({
+        id: 500n,
+        conversationId: 5n,
+        senderId: 1n,
+        content: '看看这个任务',
+        msgType: 'text',
+        createdAt: new Date('2026-12-04T05:00:00Z'),
+        sender: { username: 'zhangsan', nickname: '张三' },
+        refs: args.data.refs ?? null,
+      }),
+    );
+
+    const result = await service.sendConversationMessage(
+      '1',
+      '5',
+      '看看这个任务',
+      undefined,
+      [{ type: 'task', id: '88' }],
+    );
+    expect(result.refs).toEqual([
+      {
+        type: 'task',
+        id: '88',
+        title: '写实验报告',
+        projectName: '感知项目',
+        deleted: false,
+      },
+    ]);
+    const createCalls = tx.message.create.mock.calls as unknown as Array<
+      [{ data: { refs?: unknown } }]
+    >;
+    expect(createCalls[0][0].data.refs).toEqual([{ type: 'task', id: '88' }]);
+  });
+
+  it('引用的任务不存在 → 400', async () => {
+    const { service, prisma, tx } = createService();
+    primeSend(prisma, tx);
+    prisma.task.findFirst.mockResolvedValue(null);
+
+    await expect(
+      service.sendConversationMessage('1', '5', '引用任务', undefined, [
+        { type: 'task', id: '88' },
+      ]),
+    ).rejects.toMatchObject({ code: 400, message: '引用的任务不存在' });
+  });
+
+  it('引用跨组的任务 → 403（无权）', async () => {
+    const { service, prisma, tx } = createService();
+    primeSend(prisma, tx);
+    prisma.task.findFirst.mockResolvedValue({
+      id: 88n,
+      project: { teamId: 9n },
+    });
+
+    await expect(
+      service.sendConversationMessage('1', '5', '引用任务', undefined, [
+        { type: 'task', id: '88' },
+      ]),
+    ).rejects.toMatchObject({ code: 403, message: '无权引用该任务的成员' });
+  });
+
+  it('任务引用能下发标题与项目名；任务被删 → 灰条提示', async () => {
+    const { service, prisma } = createService();
+    prisma.message.findMany.mockResolvedValue([
+      {
+        id: 602n,
+        conversationId: 5n,
+        senderId: 1n,
+        content: '引用任务',
+        msgType: 'text',
+        createdAt: new Date('2026-12-04T05:00:00Z'),
+        sender: { username: 'zhangsan', nickname: '张三' },
+        refs: [{ type: 'task', id: '88' }],
+      },
+    ]);
+    prisma.task.findMany.mockResolvedValue([
+      { id: 88n, title: '写实验报告', project: { name: '感知项目' } },
+    ]);
+    let result = await service.listMessages(5n, 50);
+    expect(result[0].refs).toEqual([
+      {
+        type: 'task',
+        id: '88',
+        title: '写实验报告',
+        projectName: '感知项目',
+        deleted: false,
+      },
+    ]);
+
+    prisma.task.findMany.mockResolvedValue([]);
+    result = await service.listMessages(5n, 50);
+    expect(result[0].refs[0]).toMatchObject({ deleted: true, title: '' });
   });
 });

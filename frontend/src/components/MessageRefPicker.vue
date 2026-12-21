@@ -2,13 +2,13 @@
 /**
  * 引用选择器（Issue #70 C-2）。
  *
- * 用途：在消息输入框里挑一个「项目 / 成果 / 文献」挂到这条消息上。
+ * 用途：在消息输入框里挑一个「项目 / 成果 / 文献 / 任务」挂到这条消息上。
  * 选中的结果通过 `modelValue` 回传（类型 + id + 标题），由调用方拼进发消息请求。
  *
  * 设计要点：
  *   1. **搜索用后端接口**（GET /conversations/refs/search）——
  *      只返回当前用户可见的对象，跨组的东西根本不会出现在候选里；
- *   2. **按类型分组**（项目 / 成果 / 文献），避免一坨列表看不出是什么；
+ *   2. **按类型分组**（项目 / 成果 / 文献 / 任务），避免一坨列表看不出是什么；
  *   3. 选中后可取消（点「取消引用」）。
  */
 import { computed, ref, watch } from 'vue'
@@ -47,7 +47,8 @@ const candidates = ref<MessageRefSearchItem[]>([])
 const TYPE_LABEL: Record<MessageRefType, string> = {
   project: '项目',
   achievement: '成果',
-  literature: '文献'
+  literature: '文献',
+  task: '任务'
 }
 
 /** 按类型分组 */
@@ -133,7 +134,7 @@ watch(dialogVisible, (visible) => {
       <span>引用</span>
     </el-button>
 
-    <el-dialog v-model="dialogVisible" title="引用项目 / 成果 / 文献" width="520px">
+    <el-dialog v-model="dialogVisible" title="引用项目 / 成果 / 文献 / 任务" width="520px">
       <el-input v-model="keyword" placeholder="搜索名称" clearable>
         <template #prefix><Search :size="14" aria-hidden="true" /></template>
       </el-input>

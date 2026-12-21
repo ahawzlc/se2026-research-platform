@@ -2,7 +2,7 @@
 /**
  * 消息行里的引用区（Issue #70 C-2）。
  *
- * 三种形态：
+ * 四种形态：
  *   1. 目标还在 → 可点击的浅色区，**在新标签页**打开对应模块（target="_blank"）；
  *   2. 目标已删除 → 灰色提示「引用内容已删除」，不给死链；
  *   3. 没有引用 → 不渲染。
@@ -11,7 +11,7 @@
  * 所以本组件渲染**一组**，而不是单个。
  *
  * 为什么用 `target="_blank"`：
- * 引用是从讨论区跳到项目 / 成果 / 文献页，若同标签页打开，
+ * 引用是从讨论区跳到项目 / 成果 / 文献 / 任务页，若同标签页打开，
  * 用户会丢失当前的对话上下文（讨论区在 SPA 里，浏览器后退要重新拉数据）。
  * 新标签页打开、原页面不动，是聊天工具的通行做法。
  */
@@ -27,7 +27,8 @@ const props = defineProps<{
 const TYPE_LABEL: Record<string, string> = {
   project: '项目',
   achievement: '成果',
-  literature: '文献'
+  literature: '文献',
+  task: '任务'
 }
 
 /** 引用列表（没有引用时为空数组） */
@@ -56,6 +57,10 @@ function targetPath(ref: MessageRef): string {
       return `/achievements?id=${encodeURIComponent(ref.id)}`
     case 'literature':
       return `/literatures?id=${encodeURIComponent(ref.id)}`
+    // 任务深链走任务看板：TasksView.onMounted 会按 taskId 拉任务并定位到它的项目，
+    // 再打开该任务的编辑面板（/projects?id= 只能到项目概览，定位不到具体任务）。
+    case 'task':
+      return `/tasks?taskId=${encodeURIComponent(ref.id)}`
     default:
       return ''
   }

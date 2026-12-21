@@ -58,7 +58,7 @@ export interface ChatCandidateItem {
 }
 
 /** 可被消息引用的对象类型（Issue #70 C-2） */
-export type MessageRefType = 'project' | 'achievement' | 'literature'
+export type MessageRefType = 'project' | 'achievement' | 'literature' | 'task'
 
 /**
  * 消息引用的对象（Issue #70 C-2）。
