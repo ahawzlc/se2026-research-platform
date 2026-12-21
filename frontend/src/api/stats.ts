@@ -40,6 +40,8 @@ export interface ParticipationEvent {
   countedWeight: number
   counted: boolean
   reason: string
+  /** 归入的参与度维度（task / achievement / milestone / meeting / literature / discussion） */
+  dimension?: string
   source: {
     kind: 'task' | 'milestone' | 'literature' | 'meeting' | 'achievement'
     id: string
@@ -92,4 +94,28 @@ export async function fetchAllParticipationDetails(
   }
 
   throw new Error('参与度明细超过分页读取上限，请联系维护者')
+}
+
+/** 个人协作足迹（docs/01 §七「个人协作足迹」）：按北京日聚合，六个维度的键同参与度画像 */
+export interface FootprintDay {
+  /** yyyy-MM-dd */
+  date: string
+  counts: Record<string, number>
+  total: number
+}
+
+export interface Footprint {
+  modelVersion: string
+  days: number
+  from: string
+  to: string
+  total: number
+  totals: Record<string, number>
+  /** 升序，只含有动作的日子 */
+  list: FootprintDay[]
+}
+
+/** 个人协作足迹；days 取 7–731，默认 371 */
+export function fetchFootprint(days?: number, signal?: AbortSignal) {
+  return http.get<Footprint>('/api/v1/stats/footprint', { params: { days }, signal })
 }

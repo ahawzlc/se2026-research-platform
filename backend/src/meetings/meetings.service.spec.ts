@@ -872,3 +872,100 @@ describe('MeetingsService 未读角标（Issue #71 M-2）', () => {
     expect(prisma.message.findMany).toHaveBeenCalledTimes(1);
   });
 });
+
+describe('MeetingsService.list 的 from/to 与 order（docs/01 会议列表口径）', () => {
+  /** 打通主查询，count/findMany 入参原样可断言 */
+  function mockListQuery(prisma: ReturnType<typeof createService>['prisma']) {
+    prisma.meeting.count.mockResolvedValue(0);
+    prisma.meeting.findMany.mockResolvedValue([]);
+  }
+
+  it('from/to 换成北京时间自然日的 UTC 区间：D = [D-1 16:00 UTC, D 16:00 UTC)', async () => {
+    const { service, prisma } = createService();
+    prisma.teamMember.findMany.mockResolvedValue([
+      { userId: 1n, teamId: 7n, role: 'owner' },
+    ]);
+    mockListQuery(prisma);
+
+    await service.list('1', { from: '2026-11-09', to: '2026-11-10' });
+
+    const where = (
+      prisma.meeting.count.mock.calls[0][0] as { where: { heldAt: unknown } }
+    ).where.heldAt as { gte: Date; lt: Date };
+    // 11-09 当天零点（含）= 11-08 16:00 UTC
+    expect(where.gte.toISOString()).toBe('2026-11-08T16:00:00.000Z');
+    // 11-10 次日零点（不含）= 11-10 16:00 UTC，恰好把 to 当天整日包进来
+    expect(where.lt.toISOString()).toBe('2026-11-10T16:00:00.000Z');
+  });
+
+  it.each([
+    ['只传 from', { from: '2026-11-09' }],
+    ['只传 to', { to: '2026-11-10' }],
+  ])('%s 也各自生效', async (_label, query: { from?: string; to?: string }) => {
+    const { service, prisma } = createService();
+    prisma.teamMember.findMany.mockResolvedValue([
+      { userId: 1n, teamId: 7n, role: 'owner' },
+    ]);
+    mockListQuery(prisma);
+
+    await service.list('1', query);
+
+    const where = (
+      prisma.meeting.count.mock.calls[0][0] as {
+        where: { heldAt: Record<string, Date> };
+      }
+    ).where.heldAt;
+    if (query.from) {
+      expect(where.gte.toISOString()).toBe('2026-11-08T16:00:00.000Z');
+      expect(where.lt).toBeUndefined();
+    } else {
+      expect(where.lt.toISOString()).toBe('2026-11-10T16:00:00.000Z');
+      expect(where.gte).toBeUndefined();
+    }
+  });
+
+  it('不存在的日期（2026-02-30）与 from 晚于 to 都是 400，且不触达数据库', async () => {
+    const { service, prisma } = createService();
+    prisma.teamMember.findMany.mockResolvedValue([
+      { userId: 1n, teamId: 7n, role: 'owner' },
+    ]);
+
+    await expectBizError(
+      service.list('1', { from: '2026-02-30' }),
+      400,
+      'from/to 必须为有效的日期（yyyy-MM-dd）',
+    );
+    await expectBizError(
+      service.list('1', { from: '2026-11-10', to: '2026-11-09' }),
+      400,
+      'from 不能晚于 to',
+    );
+    await expectBizError(
+      service.list('1', { to: '2026-13-01' }),
+      400,
+      'from/to 必须为有效的日期（yyyy-MM-dd）',
+    );
+    expect(prisma.meeting.count).not.toHaveBeenCalled();
+    expect(prisma.meeting.findMany).not.toHaveBeenCalled();
+  });
+
+  it('order=asc 按召开时间正序，默认仍是倒序；id 作为次级排序稳定分页', async () => {
+    const { service, prisma } = createService();
+    prisma.teamMember.findMany.mockResolvedValue([
+      { userId: 1n, teamId: 7n, role: 'owner' },
+    ]);
+    mockListQuery(prisma);
+
+    await service.list('1', { order: 'asc' });
+    expect(prisma.meeting.findMany).toHaveBeenLastCalledWith(
+      expect.objectContaining({ orderBy: [{ heldAt: 'asc' }, { id: 'asc' }] }),
+    );
+
+    await service.list('1', {});
+    expect(prisma.meeting.findMany).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        orderBy: [{ heldAt: 'desc' }, { id: 'desc' }],
+      }),
+    );
+  });
+});

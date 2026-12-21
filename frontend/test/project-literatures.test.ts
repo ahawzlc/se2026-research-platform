@@ -24,6 +24,13 @@ const mocks = vi.hoisted(() => ({
 }))
 vi.mock('@/api', () => mocks)
 vi.mock('@/store/user', () => ({ useUserStore: () => ({ userInfo: { id: '1' } }) }))
+// 保留新版页面头动作槽，隔离与本卡无关的动态模块图。
+vi.mock('@/shell/PageHead.vue', () => ({
+  __esModule: true,
+  default: {
+    template: '<header class="pg-head"><slot name="scope" /><slot name="actions" /></header>'
+  }
+}))
 
 function project(id = '5', name = '机器学习研究'): ProjectItem {
   return {
@@ -174,7 +181,9 @@ describe('文献管理项目归属与过滤', () => {
       .mockResolvedValueOnce({ list: [literature()], total: 12 })
       .mockResolvedValueOnce({ list: [literature('42')], total: 12 })
       .mockResolvedValueOnce({ list: [literature('43', '6')], total: 1 })
-    const { wrapper, router } = await mountLiteratures('/literatures?projectId=5&id=42')
+    const { wrapper, router } = await mountLiteratures(
+      '/literatures?projectId=5&id=42&source=review'
+    )
     expect(mocks.literaturesApi.fetchLiteratures).toHaveBeenCalledWith(
       expect.objectContaining({ projectId: '5' })
     )
@@ -185,10 +194,14 @@ describe('文献管理项目归属与过滤', () => {
     })
     expect(wrapper.findAll('.el-table__body .el-table__row')).toHaveLength(1)
     expect(scroll).toHaveBeenCalled()
+    expect(router.currentRoute.value.query).toEqual({ projectId: '5', source: 'review' })
+    expect(mocks.literaturesApi.fetchLiterature).toHaveBeenCalledExactlyOnceWith('42')
+    expect(mocks.literaturesApi.fetchLiteratures).toHaveBeenCalledTimes(2)
     await router.push('/literatures?projectId=6&id=43')
     await flushPromises()
     expect(wrapper.find('.lit-linked [data-lit-id="43"]').exists()).toBe(true)
     expect(wrapper.find('[data-lit-id="42"]').exists()).toBe(false)
+    expect(router.currentRoute.value.query).toEqual({ projectId: '6' })
   })
 
   it('按 #109 自动切换到目标实际所属项目，查询与计数均属于新项目', async () => {
@@ -197,13 +210,14 @@ describe('文献管理项目归属与过滤', () => {
       list: [literature('42', '6')],
       total: 1
     })
-    const { wrapper } = await mountLiteratures('/literatures?projectId=5&id=42')
+    const { wrapper, router } = await mountLiteratures('/literatures?projectId=5&id=42')
     expect(mocks.literaturesApi.fetchLiteratures).toHaveBeenCalledWith(
       expect.objectContaining({ projectId: '6' })
     )
     expect(wrapper.findComponent('.filter-project').props('modelValue')).toBe('6')
     expect(wrapper.find('.lit-linked [data-lit-id="42"]').exists()).toBe(true)
     expect(wrapper.findComponent({ name: 'ElPagination' }).props('total')).toBe(1)
+    expect(router.currentRoute.value.query).toEqual({ projectId: '6' })
   })
 
   it('快速切换项目时旧列表响应不能覆盖新列表', async () => {
@@ -244,7 +258,7 @@ describe('文献管理项目归属与过滤', () => {
     const { wrapper } = await mountLiteratures()
     await wrapper
       .findAll('button')
-      .find((button) => button.text() === '登记文献')!
+      .find((button) => button.text() === '上传文献')!
       .trigger('click')
     await flushPromises()
     await wrapper.find('.el-dialog input').setValue('新文献')
@@ -299,6 +313,62 @@ describe('文献管理项目归属与过滤', () => {
     old.resolve(literature('42', '5'))
     await flushPromises()
     expect(wrapper.findComponent('.filter-project').props('modelValue')).toBe('6')
+    expect(wrapper.find('.lit-linked').exists()).toBe(false)
+  })
+
+  it('新版项目作用域 URL 与下拉双向同步，不重复请求或重置普通筛选', async () => {
+    const { wrapper, router } = await mountLiteratures('/literatures?projectId=5&source=shell')
+    await wrapper.find('.filter-keyword input').setValue('论文')
+    mocks.literaturesApi.fetchLiteratures.mockClear()
+    wrapper.findComponent('.filter-project').vm.$emit('update:modelValue', '6')
+    await nextTick()
+    wrapper.findComponent('.filter-project').vm.$emit('change', '6')
+    await flushPromises()
+    expect(router.currentRoute.value.query).toEqual({ projectId: '6', source: 'shell' })
+    expect(mocks.literaturesApi.fetchLiteratures).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ projectId: '6', keyword: '论文' })
+    )
+    await router.push('/literatures?projectId=5&source=shell')
+    await flushPromises()
+    expect(wrapper.findComponent('.filter-project').props('modelValue')).toBe('5')
+    expect(mocks.literaturesApi.fetchLiteratures).toHaveBeenLastCalledWith(
+      expect.objectContaining({ projectId: '5' })
+    )
+    wrapper.findComponent('.filter-project').vm.$emit('update:modelValue', '')
+    await nextTick()
+    wrapper.findComponent('.filter-project').vm.$emit('change', '')
+    await flushPromises()
+    expect(router.currentRoute.value.query).toEqual({ source: 'shell' })
+  })
+
+  it('消费深链后重新打开干净URL，不再读详情或滚动；其它query变化也不重定位', async () => {
+    const scroll = vi.spyOn(HTMLElement.prototype, 'scrollIntoView').mockImplementation(() => {})
+    const first = await mountLiteratures('/literatures?projectId=5&id=12&source=review')
+    expect(first.router.currentRoute.value.query).toEqual({ projectId: '5', source: 'review' })
+    expect(first.wrapper.find('.lit-linked').exists()).toBe(true)
+    expect(first.wrapper.find('.pg .panel.gx-panel').exists()).toBe(true)
+    mocks.literaturesApi.fetchLiterature.mockClear()
+    scroll.mockClear()
+    await first.router.replace({
+      query: { ...first.router.currentRoute.value.query, source: 'changed' }
+    })
+    await flushPromises()
+    expect(mocks.literaturesApi.fetchLiterature).not.toHaveBeenCalled()
+    const cleanUrl = first.router.currentRoute.value.fullPath
+    first.wrapper.unmount()
+    const refreshed = await mountLiteratures(cleanUrl)
+    expect(mocks.literaturesApi.fetchLiterature).not.toHaveBeenCalled()
+    expect(scroll).not.toHaveBeenCalled()
+    expect(refreshed.wrapper.find('.lit-linked').exists()).toBe(false)
+  })
+
+  it('目标失效后清除一次性id并保留项目与其它参数，正常列表仍可用', async () => {
+    mocks.literaturesApi.fetchLiterature.mockRejectedValueOnce(new Error('目标不存在'))
+    const { wrapper, router } = await mountLiteratures(
+      '/literatures?projectId=5&id=42&source=review'
+    )
+    expect(router.currentRoute.value.query).toEqual({ projectId: '5', source: 'review' })
+    expect(wrapper.find('[data-lit-id="12"]').exists()).toBe(true)
     expect(wrapper.find('.lit-linked').exists()).toBe(false)
   })
 })

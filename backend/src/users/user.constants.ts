@@ -20,6 +20,76 @@ export const PROFILE_VISIBILITY_LABELS: Record<ProfileVisibility, string> = {
 export const BIO_MAX_LENGTH = 500;
 
 /**
+ * 个人主页板块展示开关（Issue #132）。
+ *
+ * 取值 0/1 与 user.profile_show_* 列一致；开关叠加在 profile_visibility 档位之上，
+ * 仅控制是否对他人展示，本人始终可见。
+ */
+export const PROFILE_SECTION_TOGGLE_VALUES = [0, 1] as const;
+
+export type ProfileSectionToggle =
+  (typeof PROFILE_SECTION_TOGGLE_VALUES)[number];
+
+/** User 模型上的三个板块开关字段名 */
+export const PROFILE_SECTION_KEYS = [
+  'profileShowTeams',
+  'profileShowAchievements',
+  'profileShowStats',
+] as const;
+
+export type ProfileSectionKey = (typeof PROFILE_SECTION_KEYS)[number];
+
+/**
+ * 个人画像可见度（2026-12-19）。
+ *
+ * 三档，仅约束**他人视角**（本人永远看到全量，与 profile_show_* 规则一致）：
+ *   - full   完全可见：日粒度方格 + 数字 + 方向标签明细；
+ *   - coarse 仅粗粒度：同样的方格形状，但不给任何数字、hover 提示与图例；
+ *   - hidden 完全不可见：画像板块整体不返回。
+ *
+ * 取值与 user.profile_portrait_visibility 列注释一致。
+ */
+export const PROFILE_PORTRAIT_VISIBILITIES = [
+  'full',
+  'coarse',
+  'hidden',
+] as const;
+
+export type ProfilePortraitVisibility =
+  (typeof PROFILE_PORTRAIT_VISIBILITIES)[number];
+
+/** 画像标签最多展示几个（超出由前端折叠，后端硬上限） */
+export const PROFILE_TAG_MAX = 12;
+
+/**
+ * 预设研究方向标签（2026-12-19）。
+ *
+ * 用途：**只作可选清单**，绝不自动填充。
+ * 理由：画像是自我声明——替用户挂上他没做过的方向，别人会据此误判他的研究领域。
+ * 所以没有文献标签的人看到的是「一份可以挑的清单 + 引导」，而不是被凑满 12 个。
+ *
+ * 取值刻意与站内已有的标签体系（community_tag 的 course/competition 类）错开：
+ * 那套是「竞赛 / 课程」，这里要的是「研究领域」。
+ */
+export const PRESET_RESEARCH_TAGS = [
+  '机器学习',
+  '大语言模型',
+  '数据挖掘',
+  '知识图谱',
+  '计算机视觉',
+  '自然语言处理',
+  '推荐系统',
+  '软件工程',
+  '分布式系统',
+  '网络安全',
+  '人机交互',
+  '量化分析',
+] as const;
+
+/** 自定义 / 预设标签的单个长度上限（与 user_profile_tag.tag VARCHAR(50) 对齐） */
+export const PROFILE_TAG_LENGTH_MAX = 50;
+
+/**
  * 对外 UID 的字符集：U 前缀 + 10 位数字。
  *
  * 选数字段而非纯随机串的原因：便于人工口述与核对（形如 U0000000123），

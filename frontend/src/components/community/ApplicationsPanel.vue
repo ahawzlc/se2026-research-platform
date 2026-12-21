@@ -1,26 +1,28 @@
 <script setup lang="ts">
 import { onMounted, ref, watch } from 'vue'
+import { useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
+import { Users } from '@lucide/vue'
 import { communityApi } from '@/api'
 import type { ApplicationItem, ApplicationStatus, CommunityPostItem } from '@/api/community'
 import { displayNickname } from '@/utils/display'
+import EmptyState from '@/shell/EmptyState.vue'
 
 /**
  * 申请管理面板（卡 E-2，线②）：发帖人在帖子详情的「申请管理」页签里处理申请。
  * 通过 / 拒绝都不可逆，操作前二次确认；首次通过时后端会自动建组并返回邀请码（组长之后可在成员管理页重看）。
+ * 处理完的申请以 160ms 进出动画就地离开列表。
  */
 const props = defineProps<{ post: CommunityPostItem }>()
+const router = useRouter()
 /** 帖子的进度 / 状态 / 待处理数可能变化，请父级重新拉取详情 */
 const emit = defineEmits<{ changed: [] }>()
 
-/** 申请状态中文名与标签配色（枚举与后端 APPLICATION_STATUSES 对齐，不得自造） */
-const STATUS_META: Record<
-  ApplicationStatus,
-  { label: string; tag: 'warning' | 'success' | 'info' }
-> = {
-  pending: { label: '待处理', tag: 'warning' },
-  approved: { label: '已通过', tag: 'success' },
-  rejected: { label: '已拒绝', tag: 'info' }
+/** 申请状态中文名（枚举与后端 APPLICATION_STATUSES 对齐，不得自造） */
+const STATUS_LABELS: Record<ApplicationStatus, string> = {
+  pending: '待处理',
+  approved: '已通过',
+  rejected: '已拒绝'
 }
 const TABS: ApplicationStatus[] = ['pending', 'approved', 'rejected']
 
@@ -117,6 +119,14 @@ async function handleReject(row: ApplicationItem): Promise<void> {
   }
 }
 
+// ---------------------------------------------------------------- 查看申请人主页
+
+/** 点击申请人头像 / 昵称进入个人主页（可见性由个人主页既有后端守卫决定） */
+function openProfile(applicant: { id?: string }): void {
+  if (!applicant?.id) return
+  void router.push({ path: `/profile/${applicant.id}` })
+}
+
 async function copyInviteCode(): Promise<void> {
   await navigator.clipboard.writeText(inviteCode.value)
   ElMessage.success('邀请码已复制')
@@ -128,46 +138,67 @@ onMounted(() => {
 </script>
 
 <template>
-  <el-card shadow="never" class="applications-card">
-    <template #header>
-      <div class="panel-head">
-        <el-radio-group v-model="status" size="small">
-          <el-radio-button v-for="key in TABS" :key="key" :value="key">
-            {{ STATUS_META[key].label }}
-            <span v-if="key === 'pending' && post.pendingCount > 0" class="tab-count">
-              {{ post.pendingCount }}
-            </span>
-          </el-radio-button>
-        </el-radio-group>
-        <span class="capacity">名额 {{ post.recruitedCount }} / {{ post.recruitTotal }}</span>
+  <section class="panel gx-panel">
+    <div class="panel-head">
+      <div class="status-tabs">
+        <button
+          v-for="key in TABS"
+          :key="key"
+          type="button"
+          class="tab-chip"
+          :class="{ 'is-on': status === key }"
+          @click="status = key"
+        >
+          {{ STATUS_LABELS[key] }}
+          <span v-if="key === 'pending' && post.pendingCount > 0" class="tab-count gx-num">
+            {{ post.pendingCount }}
+          </span>
+        </button>
       </div>
-    </template>
+      <span class="capacity">
+        名额
+        <b class="gx-num">{{ post.recruitedCount }} / {{ post.recruitTotal }}</b>
+      </span>
+    </div>
 
-    <el-empty
-      v-if="list.length === 0 && !loading"
-      :description="`暂无${STATUS_META[status].label}的申请`"
-      :image-size="60"
+    <!-- 加载：骨架条，不转圈 -->
+    <div v-if="loading && list.length === 0" class="pg-skeleton" aria-label="正在加载申请">
+      <i></i>
+      <i></i>
+      <i></i>
+      <i></i>
+    </div>
+    <EmptyState
+      v-else-if="list.length === 0"
+      :icon="Users"
+      tint="violet"
+      :title="`暂无${STATUS_LABELS[status]}的申请`"
     />
-    <el-table v-else v-loading="loading" :data="list">
-      <el-table-column label="申请人" min-width="170">
-        <template #default="{ row }">
-          <div class="applicant">
-            <el-avatar :size="30" :src="row.applicant.avatar">
-              {{ displayNickname(row.applicant.nickname).charAt(0) }}
-            </el-avatar>
-            <span class="applicant-name">{{ displayNickname(row.applicant.nickname) }}</span>
-          </div>
-        </template>
-      </el-table-column>
-      <el-table-column label="申请说明" min-width="220" show-overflow-tooltip>
-        <template #default="{ row }">
+    <!-- 处理完的申请从列表里就地离开（160ms） -->
+    <TransitionGroup v-else name="list" tag="ul" class="app-list">
+      <li v-for="row in list" :key="row.id" class="app-row">
+        <div
+          class="applicant"
+          role="link"
+          tabindex="0"
+          :title="`查看 ${displayNickname(row.applicant.nickname)} 的个人主页`"
+          @click="openProfile(row.applicant)"
+          @keydown.enter="openProfile(row.applicant)"
+        >
+          <el-avatar :size="30" :src="row.applicant.avatar">
+            {{ displayNickname(row.applicant.nickname).charAt(0) }}
+          </el-avatar>
+          <span class="applicant-id">
+            <b class="applicant-name">{{ displayNickname(row.applicant.nickname) }}</b>
+            <span class="applicant-more">查看主页</span>
+          </span>
+        </div>
+        <div class="app-note" :title="row.note || undefined">
           <span v-if="row.note">{{ row.note }}</span>
           <span v-else class="muted">（未填写）</span>
-        </template>
-      </el-table-column>
-      <el-table-column label="申请时间" prop="createdAt" width="170" />
-      <el-table-column label="操作" width="200" fixed="right">
-        <template #default="{ row }">
+        </div>
+        <em class="app-time">{{ row.createdAt }}</em>
+        <div class="app-ops">
           <template v-if="row.status === 'pending'">
             <!-- 帖子满员时这里不禁用：申请人若已在课题组里，后端照常通过且不占名额；
                  不在组里的由后端返回 409「帖子已满员，无法再通过申请」 -->
@@ -179,11 +210,11 @@ onMounted(() => {
             </el-button>
           </template>
           <span v-else-if="row.handledAt" class="muted">
-            {{ row.handledAt }} {{ STATUS_META[row.status as ApplicationStatus].label }}
+            {{ row.handledAt }} {{ STATUS_LABELS[row.status as ApplicationStatus] }}
           </span>
-        </template>
-      </el-table-column>
-    </el-table>
+        </div>
+      </li>
+    </TransitionGroup>
 
     <div class="pager">
       <el-pagination
@@ -215,72 +246,190 @@ onMounted(() => {
         <el-button type="primary" @click="createdTeamVisible = false">我已保存</el-button>
       </template>
     </el-dialog>
-  </el-card>
+  </section>
 </template>
 
 <style scoped>
 .panel-head {
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  gap: 12px;
+  gap: 10px;
 }
-
-.tab-count {
-  margin-left: 4px;
+.status-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
 }
-
 .capacity {
+  flex: none;
+  margin-left: auto;
   font-size: 13px;
-  color: #909399;
+  color: var(--gx-ink-3);
+}
+
+/* 状态页签胶囊 */
+.tab-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 28px;
+  padding: 0 14px;
+  border: 0;
+  border-radius: 999px;
+  background: rgb(255 255 255 / 50%);
+  box-shadow:
+    0 1px 0 rgb(255 255 255 / 90%) inset,
+    0 0 0 1px rgb(255 255 255 / 70%);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--gx-ink-3);
+  cursor: pointer;
+  white-space: nowrap;
+  transition:
+    background-color 160ms ease,
+    box-shadow 160ms ease,
+    color 160ms ease;
+}
+.tab-chip:hover {
+  background: rgb(255 255 255 / 72%);
+  color: var(--gx-ink);
+}
+.tab-chip.is-on {
+  background: rgb(37 99 235 / 12%);
+  box-shadow: inset 0 0 0 1.5px var(--gx-cobalt);
+  color: var(--gx-cobalt-deep);
+}
+.tab-count {
+  min-width: 18px;
+  height: 18px;
+  padding: 0 5px;
+  border-radius: 999px;
+  background: var(--gx-coral);
+  font-size: 11px;
+  line-height: 18px;
+  text-align: center;
+  color: #fff;
+}
+
+/* 申请行：面板里的一排发丝行；处理完的申请以 160ms 就地离开 */
+.app-list {
+  position: relative;
+  display: grid;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.app-row {
+  display: grid;
+  grid-template-columns: minmax(150px, auto) minmax(0, 1fr) auto auto;
+  align-items: center;
+  gap: 12px;
+  padding: 9px 12px;
+  border-radius: 12px;
+  background: rgb(255 255 255 / 40%);
+  box-shadow: inset 0 0 0 1px rgb(255 255 255 / 74%);
 }
 
 .applicant {
   display: flex;
   align-items: center;
   gap: 8px;
+  min-width: 0;
+  cursor: pointer;
+}
+.applicant-id {
+  display: grid;
+  min-width: 0;
+  line-height: 1.3;
+}
+.applicant-name {
+  overflow: hidden;
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--gx-ink);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.applicant-more {
+  font-size: 11.5px;
+  color: var(--gx-ink-4);
+}
+.applicant:hover .applicant-name,
+.applicant:hover .applicant-more,
+.applicant:focus-visible .applicant-name,
+.applicant:focus-visible .applicant-more {
+  color: var(--gx-indigo);
+  text-decoration: underline;
 }
 
-.applicant-name {
-  font-weight: 500;
-  color: #303133;
+.app-note {
+  overflow: hidden;
+  font-size: 13px;
+  color: var(--gx-ink-2);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.app-time {
+  flex: none;
+  font-style: normal;
+  font-size: 12px;
+  color: var(--gx-ink-3);
+  white-space: nowrap;
+}
+.app-ops {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 4px;
 }
 
 .muted {
   font-size: 12px;
-  color: #909399;
+  color: var(--gx-ink-3);
 }
 
 .pager {
-  margin-top: 14px;
   display: flex;
   justify-content: flex-end;
+  margin-top: 12px;
 }
 
 .invite-tip {
   margin: 0 0 12px;
   font-size: 13px;
-  color: #606266;
   line-height: 1.8;
+  color: var(--gx-ink-2);
 }
-
+/* 邀请码：面板里的一块浅色区，不是卡片套卡片 */
 .invite-code {
   padding: 14px;
-  text-align: center;
   font-size: 24px;
+  font-weight: 700;
   letter-spacing: 6px;
-  font-weight: 600;
-  color: #303133;
-  background: #f5f7fa;
-  border-radius: 6px;
+  text-align: center;
+  color: var(--gx-ink);
   cursor: pointer;
   user-select: all;
+  background: rgb(37 99 235 / 8%);
+  border-radius: var(--gx-r-sm);
 }
-
 .invite-hint {
   margin: 8px 0 0;
   font-size: 12px;
-  color: #909399;
   text-align: center;
+  color: var(--gx-ink-3);
+}
+
+@media (max-width: 720px) {
+  .app-row {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+  .app-note {
+    grid-column: 1 / -1;
+    grid-row: 2;
+    white-space: normal;
+  }
 }
 </style>

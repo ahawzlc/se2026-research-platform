@@ -344,6 +344,37 @@ describe('LiteraturesService.list', () => {
     const result = await service.list('1', { page: 1, size: 10 });
     expect(result).toEqual({ list: [], total: 0, page: 1, size: 10 });
   });
+
+  it('uploaderId 是纯数字时按上传人过滤', async () => {
+    const { service, prisma } = createService();
+    prisma.literature.count.mockResolvedValue(1);
+    prisma.literature.findMany.mockResolvedValue([buildLiterature()]);
+
+    const result = await service.list('1', { uploaderId: '2' });
+
+    expect(result.total).toBe(1);
+    const where = (
+      prisma.literature.count.mock.calls as unknown as Array<
+        [{ where: { uploaderId: unknown } }]
+      >
+    )[0][0].where;
+    expect(where.uploaderId).toBe(2n);
+  });
+
+  it('uploaderId 非法时返回空页，不触达文献表', async () => {
+    const { service, prisma } = createService();
+    prisma.teamMember.findMany.mockResolvedValue([{ teamId: 7n }]);
+
+    const result = await service.list('1', {
+      uploaderId: 'abc',
+      page: 3,
+      size: 5,
+    });
+
+    expect(result).toEqual({ list: [], total: 0, page: 3, size: 5 });
+    expect(prisma.literature.count).not.toHaveBeenCalled();
+    expect(prisma.literature.findMany).not.toHaveBeenCalled();
+  });
 });
 
 describe('LiteraturesService 项目关联边界（#128）', () => {

@@ -38,6 +38,11 @@ export class ListLiteraturesQueryDto {
   @IsString()
   projectId?: string;
 
+  @ApiPropertyOptional({ description: '按上传人过滤；非法值返回空页' })
+  @IsOptional()
+  @IsString()
+  uploaderId?: string;
+
   @ApiPropertyOptional({ description: '按阅读状态过滤', enum: READ_STATUSES })
   @IsOptional()
   @IsIn(READ_STATUSES, { message: 'readStatus 取值非法' })

@@ -1,5 +1,17 @@
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
+import {
+  computed,
+  defineAsyncComponent,
+  nextTick,
+  onBeforeUnmount,
+  onMounted,
+  reactive,
+  ref,
+  shallowRef,
+  watch,
+  type Component,
+  type CSSProperties
+} from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import type { FormInstance, FormRules } from 'element-plus'
@@ -21,9 +33,65 @@ import MessageRefCard from '@/components/MessageRefCard.vue'
 import MessageRefPicker from '@/components/MessageRefPicker.vue'
 import type { SelectedRef } from '@/components/MessageRefPicker.vue'
 
+// ---------------------------------------------------------------- shell（页面头 / 作用域 / 课题组色）
+//
+// 说明：f2-meetings.test.cjs 的回归壳按白名单 require 依赖，@/shell/*、@lucide/vue
+// 不在名单里，所以这里用异步组件 / 动态 import 接入 shell——真实应用照常加载，
+// 回归壳只跑 setup 不渲染模板，加载器不会被触发。
+// 加载失败（组件测试 mock 了 vue-router，@/router 依赖链接不上）时回退成空组件，
+// 不让 Vue 把加载器的拒绝重新抛成未处理错误。
+type ShellLoader = () => Promise<Component>
+
+function shellComponent(loader: ShellLoader): Component {
+  return defineAsyncComponent(() => loader().catch(() => ({ render: () => null })))
+}
+
+const PageHead = shellComponent(() => import('@/shell/PageHead.vue'))
+const EmptyState = shellComponent(() => import('@/shell/EmptyState.vue'))
+
+// 参会人 / 发言人可点进个人主页；f2-meetings 回归壳的依赖白名单里没有它，
+// 走异步引入——壳只跑 setup 不渲染模板，加载器不会被触发（同上方 shell 组件的做法）。
+const UserLink = defineAsyncComponent(() => import('@/components/glass/UserLink.vue'))
+
+/** 本页用到的 lucide 图标名（收窄索引类型，模块里还有非组件导出） */
+type IconName = 'CalendarDays' | 'ChevronLeft' | 'ChevronRight' | 'Paperclip'
+
+async function pickIcon(name: IconName): Promise<Component> {
+  try {
+    return (await import('@lucide/vue'))[name]
+  } catch {
+    return { render: () => null }
+  }
+}
+
+const ChevronLeftIcon = defineAsyncComponent(() => pickIcon('ChevronLeft'))
+const ChevronRightIcon = defineAsyncComponent(() => pickIcon('ChevronRight'))
+const PaperclipIcon = defineAsyncComponent(() => pickIcon('Paperclip'))
+const CalendarDaysIcon = defineAsyncComponent(() => pickIcon('CalendarDays'))
+
+/** shell 的课题组色（TINTS + tintOf）；回归壳里加载不到时为 null，日历回退默认色 */
+const tintsModule = shallowRef<typeof import('@/shell/tints') | null>(null)
+void import('@/shell/tints')
+  .then((m) => {
+    tintsModule.value = m
+  })
+  .catch(() => {
+    // 测试壳里没有 shell 模块：保持 null，色系走 CSS 回退
+  })
+
+/** 当前项目的课题组色，写成 --tint / --tint-soft / --tint-ink 交给日历面板 */
+const tintVars = computed<CSSProperties | undefined>(() => {
+  const mod = tintsModule.value
+  const teamId = currentProject.value?.teamId
+  if (!mod || !teamId) return undefined
+  const set = mod.TINTS[mod.tintOf(teamId)]
+  return { '--tint': set.dot, '--tint-soft': set.soft, '--tint-ink': set.ink }
+})
+
 const route = useRoute()
 const router = useRouter()
 const projects = ref<ProjectItem[]>([])
+const projectsLoaded = ref(false)
 const currentProjectId = ref('')
 const meetings = ref<MeetingItem[]>([])
 const teamMembers = ref<TeamMemberItem[]>([])
@@ -36,6 +104,40 @@ const pageSize = 10
 const currentProject = computed(() =>
   projects.value.find((item) => item.id === currentProjectId.value)
 )
+
+// ---------------------------------------------------------------- 作用域（?projectId=）
+//
+// 页面头胶囊（ScopeChip）、侧栏入口与深链都指向地址栏上的 ?projectId=：
+// - 地址栏作用域变了 → 写回页面并重载会议与参会人；
+// - 页面自己换了当前项目（首次进入回落到第一个项目）→ 写回地址栏。
+// 与 shell 的 useSyncedScope('project', …) 同一语义；这里手工实现，
+// 因为 f2 回归壳的依赖白名单里没有 shell 模块（见上方说明）。
+const scopeProjectId = computed(() => {
+  const value = route.query.projectId
+  return typeof value === 'string' && value ? value : null
+})
+
+watch(
+  scopeProjectId,
+  (id, previous) => {
+    if (id === null || id === currentProjectId.value) return
+    currentProjectId.value = id
+    // 进页面那一次只取地址栏上的作用域，不重载：挂载时自己会加载
+    if (previous !== undefined) handleProjectChange()
+  },
+  { immediate: true }
+)
+
+watch(currentProjectId, (id) => {
+  if ((scopeProjectId.value ?? '') === id) return
+  const query: Record<string, string> = {}
+  for (const [key, value] of Object.entries(route.query ?? {})) {
+    if (typeof value === 'string') query[key] = value
+  }
+  if (id) query.projectId = id
+  else delete query.projectId
+  void router.replace({ query })
+})
 
 const filteredMeetings = computed(() => {
   if (activeTab.value === 'all') return meetings.value
@@ -78,6 +180,34 @@ const monthLabel = computed(
 const selectedCalendarMeetings = computed(() =>
   meetings.value.filter((item) => item.heldAt.startsWith(calendarDate.value))
 )
+
+const todayKey = computed(() => dayKey(new Date()))
+
+/** 当前展示月份的会议（判断「整月无会议」的空态用） */
+const monthMeetings = computed(() => {
+  const year = calendarMonth.value.getFullYear()
+  const month = String(calendarMonth.value.getMonth() + 1).padStart(2, '0')
+  const prefix = `${year}-${month}-`
+  return meetings.value.filter((item) => item.heldAt.startsWith(prefix))
+})
+
+const WEEKDAY_LABELS = ['周日', '周一', '周二', '周三', '周四', '周五', '周六'] as const
+
+/** 当日会议小标题：12 月 18 日 周四（今天） */
+const selectedDayLabel = computed(() => {
+  if (!calendarDate.value) return ''
+  const parts = calendarDate.value.split('-').map(Number)
+  const date = new Date(parts[0] ?? 1970, (parts[1] ?? 1) - 1, parts[2] ?? 1)
+  const suffix = calendarDate.value === todayKey.value ? '（今天）' : ''
+  return `${parts[1]} 月 ${parts[2]} 日 ${WEEKDAY_LABELS[date.getDay()]}${suffix}`
+})
+
+/** 回到今天所在的月份并选中今天 */
+function goToday(): void {
+  const now = new Date()
+  calendarMonth.value = new Date(now.getFullYear(), now.getMonth(), 1)
+  calendarDate.value = dayKey(now)
+}
 
 const dialogVisible = ref(false)
 const dialogMode = ref<'create' | 'edit'>('create')
@@ -526,22 +656,29 @@ function statusLabel(status: MeetingItem['status']): string {
   return '未安排时间'
 }
 
-function statusTag(status: MeetingItem['status']): 'success' | 'warning' | 'info' {
-  if (status === 'upcoming') return 'warning'
-  if (status === 'ended') return 'info'
-  return 'success'
+/** 状态胶囊的色系：即将开始偏琥珀、进行中偏青、其余中性 */
+function statusChip(status: MeetingItem['status']): string {
+  if (status === 'upcoming') return 'gx-chip--amber'
+  if (status === 'ongoing') return 'gx-chip--teal'
+  return 'gx-chip--neutral'
 }
 
-function attendeeNames(meeting: MeetingItem): string {
-  return meeting.attendees.map((item) => item.nickname || item.username).join('、') || '未指定'
+/** 日历格子里的一行小字：10:00 主题 */
+function chipText(meeting: MeetingItem): string {
+  const time = meeting.heldAt ? meeting.heldAt.slice(11, 16) : ''
+  return time ? `${time} ${meeting.title}` : meeting.title
 }
 
 async function loadProjects(): Promise<void> {
-  const result = await projectsApi.fetchProjects({ page: 1, size: 100 })
-  projects.value = result.list
+  try {
+    const result = await projectsApi.fetchProjects({ page: 1, size: 100 })
+    projects.value = result.list
 
-  if (!projects.value.some((item) => item.id === currentProjectId.value)) {
-    currentProjectId.value = projects.value[0]?.id ?? ''
+    if (!projects.value.some((item) => item.id === currentProjectId.value)) {
+      currentProjectId.value = projects.value[0]?.id ?? ''
+    }
+  } finally {
+    projectsLoaded.value = true
   }
 
   if (currentProjectId.value) {
@@ -818,149 +955,220 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <div class="meetings-page">
-    <el-card shadow="never">
-      <template #header>
-        <div class="toolbar">
-          <el-select
-            v-model="currentProjectId"
-            class="project-select"
-            placeholder="选择项目"
-            :disabled="projects.length === 0"
-            @change="handleProjectChange"
-          >
-            <el-option
-              v-for="project in projects"
-              :key="project.id"
-              :label="project.name"
-              :value="project.id"
-            />
-          </el-select>
-
-          <span v-if="currentProject" class="project-meta">
-            {{ currentProject.name }}
-          </span>
-
-          <el-button type="primary" :disabled="!currentProjectId" @click="openCreate">
-            创建会议
-          </el-button>
-        </div>
-      </template>
-
-      <el-empty v-if="projects.length === 0" description="还没有项目">
-        <p class="empty-hint">会议必须挂在项目下，请先到“项目管理”创建项目。</p>
-      </el-empty>
-
-      <template v-else>
-        <el-tabs v-model="activeTab" @tab-change="handleTabChange">
-          <el-tab-pane label="未结束" name="upcoming" />
-          <el-tab-pane label="已结束" name="ended" />
-          <el-tab-pane label="全部" name="all" />
-        </el-tabs>
-
-        <el-table v-loading="loading" :data="pagedMeetings" empty-text="暂无会议">
-          <el-table-column label="主题" min-width="190">
-            <template #default="{ row }">
-              <span class="meeting-title">{{ row.title }}</span>
-              <!-- 未读角标（Issue #71 M-2）：讨论区有新消息 -->
-              <el-badge
-                v-if="row.unreadCount > 0"
-                :value="row.unreadCount > 99 ? '99+' : row.unreadCount"
-                class="meeting-unread"
-                type="danger"
-              />
-            </template>
-          </el-table-column>
-
-          <el-table-column label="状态" width="110">
-            <template #default="{ row }">
-              <el-tag :type="statusTag(row.status)" size="small">
-                {{ statusLabel(row.status) }}
-              </el-tag>
-            </template>
-          </el-table-column>
-
-          <el-table-column prop="heldAt" label="开始时间" width="170" />
-
-          <el-table-column prop="location" label="地点/线上链接" min-width="150" />
-
-          <el-table-column label="参会人" min-width="160">
-            <template #default="{ row }">
-              {{ attendeeNames(row) }}
-            </template>
-          </el-table-column>
-
-          <el-table-column label="操作" width="220" fixed="right">
-            <template #default="{ row }">
-              <el-button link type="primary" @click="openDetail(row)">详情</el-button>
-              <el-button v-if="row.canManage" link @click="openEdit(row)">编辑</el-button>
-              <el-button v-if="row.canManage" link type="danger" @click="removeMeeting(row)">
-                删除
-              </el-button>
-            </template>
-          </el-table-column>
-        </el-table>
-
-        <div class="pager">
-          <el-pagination
-            background
-            layout="total, prev, pager, next"
-            :total="filteredMeetings.length"
-            :page-size="pageSize"
-            :current-page="page"
-            @current-change="handlePageChange"
-          />
-        </div>
-      </template>
-    </el-card>
-
-    <el-card shadow="never" class="calendar-card">
-      <template #header>
-        <div class="calendar-head">
-          <el-button text @click="changeMonth(-1)">‹</el-button>
-          <strong>{{ monthLabel }}</strong>
-          <el-button text @click="changeMonth(1)">›</el-button>
-        </div>
-      </template>
-
-      <div class="calendar-grid calendar-week">
-        <span v-for="day in ['日', '一', '二', '三', '四', '五', '六']" :key="day">
-          {{ day }}
-        </span>
-      </div>
-
-      <div class="calendar-grid">
-        <button
-          v-for="date in calendarDays"
-          :key="dayKey(date)"
-          class="calendar-day"
-          :class="{
-            muted: date.getMonth() !== calendarMonth.getMonth(),
-            selected: dayKey(date) === calendarDate
-          }"
-          @click="calendarDate = dayKey(date)"
-        >
-          <span>{{ date.getDate() }}</span>
-          <i v-if="dayMeetings(date).length" />
-        </button>
-      </div>
-
-      <div v-if="calendarDate" class="calendar-events">
-        <strong>{{ calendarDate }}</strong>
-
-        <el-button
-          v-for="meeting in selectedCalendarMeetings"
-          :key="meeting.id"
-          link
-          type="primary"
-          @click="openDetail(meeting)"
-        >
-          {{ meeting.heldAt.slice(11, 16) }} {{ meeting.title }}
+  <div class="pg">
+    <PageHead title="会议">
+      <template #actions>
+        <el-button type="primary" :disabled="!currentProjectId" @click="openCreate">
+          新建会议
         </el-button>
+      </template>
+    </PageHead>
 
-        <span v-if="selectedCalendarMeetings.length === 0" class="muted">当天没有会议</span>
+    <template v-if="projects.length > 0">
+      <div class="pg-toolbar">
+        <el-button :icon="ChevronLeftIcon" aria-label="上一个月" @click="changeMonth(-1)" />
+        <strong class="month-label">{{ monthLabel }}</strong>
+        <el-button :icon="ChevronRightIcon" aria-label="下一个月" @click="changeMonth(1)" />
+        <el-button link type="primary" @click="goToday">今天</el-button>
+        <span class="pg-spacer"></span>
+        <el-radio-group v-model="activeTab" @change="handleTabChange">
+          <el-radio-button value="upcoming">未结束</el-radio-button>
+          <el-radio-button value="ended">已结束</el-radio-button>
+          <el-radio-button value="all">全部</el-radio-button>
+        </el-radio-group>
       </div>
-    </el-card>
+
+      <!-- 日历：细线分格，选中日上项目色，今天一圈描边 -->
+      <section class="panel gx-panel cal" :style="tintVars">
+        <div v-if="loading && meetings.length === 0" class="pg-skeleton" aria-label="正在加载会议">
+          <i v-for="n in 6" :key="n"></i>
+        </div>
+        <EmptyState
+          v-else-if="monthMeetings.length === 0"
+          :icon="CalendarDaysIcon"
+          tint="amber"
+          title="本月还没有会议"
+        >
+          <el-button type="primary" :disabled="!currentProjectId" @click="openCreate">
+            新建会议
+          </el-button>
+        </EmptyState>
+        <template v-else>
+          <div class="cal-week">
+            <span v-for="day in ['日', '一', '二', '三', '四', '五', '六']" :key="day">
+              {{ day }}
+            </span>
+          </div>
+
+          <div class="cal-grid">
+            <button
+              v-for="date in calendarDays"
+              :key="dayKey(date)"
+              type="button"
+              class="cal-day"
+              :class="{
+                'is-out': date.getMonth() !== calendarMonth.getMonth(),
+                'is-today': dayKey(date) === todayKey,
+                'is-selected': dayKey(date) === calendarDate
+              }"
+              @click="calendarDate = dayKey(date)"
+            >
+              <span class="cal-num">{{ date.getDate() }}</span>
+              <span v-if="dayMeetings(date).length" class="cal-chips">
+                <span
+                  v-for="meeting in dayMeetings(date).slice(0, 2)"
+                  :key="meeting.id"
+                  class="cal-chip"
+                >
+                  {{ chipText(meeting) }}
+                </span>
+                <span v-if="dayMeetings(date).length > 2" class="cal-more">
+                  +{{ dayMeetings(date).length - 2 }}
+                </span>
+              </span>
+            </button>
+          </div>
+        </template>
+      </section>
+
+      <!-- 当日会议 + 会议列表 -->
+      <section class="panel gx-panel" :style="tintVars">
+        <template v-if="meetings.length > 0">
+          <div class="panel-head">
+            <h2>当日会议</h2>
+            <span v-if="selectedDayLabel" class="meta">{{ selectedDayLabel }}</span>
+            <span class="head-count">{{ selectedCalendarMeetings.length }} 场</span>
+          </div>
+
+          <TransitionGroup
+            v-if="selectedCalendarMeetings.length > 0"
+            name="list"
+            tag="ul"
+            class="agenda list"
+          >
+            <li
+              v-for="meeting in selectedCalendarMeetings"
+              :key="meeting.id"
+              class="agenda-item"
+              @click="openDetail(meeting)"
+            >
+              <span class="agenda-time gx-num">
+                {{ meeting.heldAt ? meeting.heldAt.slice(11, 16) : '—' }}
+              </span>
+              <div class="agenda-body">
+                <b>{{ meeting.title }}</b>
+                <span>
+                  <template v-if="meeting.attendees.length === 0">未指定</template>
+                  <template v-for="(attendee, i) in meeting.attendees" :key="attendee.userId">
+                    <i v-if="i">、</i>
+                    <UserLink
+                      inline
+                      :id="attendee.userId"
+                      :name="attendee.nickname || attendee.username"
+                    >
+                      {{ attendee.nickname || attendee.username }}
+                    </UserLink>
+                  </template>
+                  <template v-if="meeting.location">· {{ meeting.location }}</template>
+                </span>
+              </div>
+              <span class="gx-chip" :class="statusChip(meeting.status)">
+                {{ statusLabel(meeting.status) }}
+              </span>
+            </li>
+          </TransitionGroup>
+          <EmptyState v-else :icon="CalendarDaysIcon" tint="amber" title="当天没有会议">
+            <el-button type="primary" :disabled="!currentProjectId" @click="openCreate">
+              新建会议
+            </el-button>
+          </EmptyState>
+        </template>
+
+        <div class="list-block">
+          <div class="panel-head">
+            <h2>会议列表</h2>
+          </div>
+
+          <div
+            v-if="loading && meetings.length === 0"
+            class="pg-skeleton"
+            aria-label="正在加载会议"
+          >
+            <i v-for="n in 5" :key="n"></i>
+          </div>
+          <template v-else>
+            <el-table :data="pagedMeetings" empty-text="暂无会议">
+              <el-table-column label="主题" min-width="190">
+                <template #default="{ row }">
+                  <span class="meeting-title">{{ row.title }}</span>
+                  <!-- 未读角标（Issue #71 M-2）：讨论区有新消息 -->
+                  <el-badge
+                    v-if="row.unreadCount > 0"
+                    :value="row.unreadCount > 99 ? '99+' : row.unreadCount"
+                    class="meeting-unread"
+                    type="danger"
+                  />
+                </template>
+              </el-table-column>
+
+              <el-table-column label="状态" width="110">
+                <template #default="{ row }">
+                  <span class="gx-chip" :class="statusChip(row.status)">
+                    {{ statusLabel(row.status) }}
+                  </span>
+                </template>
+              </el-table-column>
+
+              <el-table-column prop="heldAt" label="开始时间" width="170" />
+
+              <el-table-column prop="location" label="地点/线上链接" min-width="150" />
+
+              <el-table-column label="参会人" min-width="160">
+                <template #default="{ row }">
+                  <template v-if="row.attendees.length === 0">未指定</template>
+                  <template v-for="(attendee, index) in row.attendees" :key="attendee.userId">
+                    <span v-if="index > 0">、</span>
+                    <UserLink :id="attendee.userId" :name="attendee.nickname || attendee.username">
+                      <span>{{ attendee.nickname || attendee.username }}</span>
+                    </UserLink>
+                  </template>
+                </template>
+              </el-table-column>
+
+              <el-table-column label="操作" width="220" fixed="right">
+                <template #default="{ row }">
+                  <el-button link type="primary" @click="openDetail(row)">详情</el-button>
+                  <el-button v-if="row.canManage" link @click="openEdit(row)">编辑</el-button>
+                  <el-button v-if="row.canManage" link type="danger" @click="removeMeeting(row)">
+                    删除
+                  </el-button>
+                </template>
+              </el-table-column>
+            </el-table>
+
+            <div class="pager">
+              <el-pagination
+                background
+                layout="total, prev, pager, next"
+                :total="filteredMeetings.length"
+                :page-size="pageSize"
+                :current-page="page"
+                @current-change="handlePageChange"
+              />
+            </div>
+          </template>
+        </div>
+      </section>
+    </template>
+
+    <section v-else class="panel gx-panel">
+      <div v-if="!projectsLoaded" class="pg-skeleton" aria-label="正在加载项目">
+        <i v-for="n in 4" :key="n"></i>
+      </div>
+      <EmptyState v-else title="还没有项目">
+        <el-button type="primary" @click="router.push('/projects')">前往项目管理</el-button>
+      </EmptyState>
+    </section>
 
     <el-dialog
       v-model="dialogVisible"
@@ -1037,8 +1245,11 @@ onBeforeUnmount(() => {
       class="meeting-detail-dialog"
       @closed="handleDetailClosed"
     >
-      <div v-loading="detailLoading" class="meeting-detail">
-        <template v-if="detail">
+      <div class="meeting-detail">
+        <div v-if="detailLoading && !detail" class="dlg-skeleton" aria-label="正在加载会议详情">
+          <i v-for="n in 6" :key="n"></i>
+        </div>
+        <template v-else-if="detail">
           <el-descriptions :column="2" border>
             <el-descriptions-item label="主题" :span="2">
               {{ detail.title }}
@@ -1053,9 +1264,9 @@ onBeforeUnmount(() => {
             </el-descriptions-item>
 
             <el-descriptions-item label="状态">
-              <el-tag :type="statusTag(detail.status)">
+              <span class="gx-chip" :class="statusChip(detail.status)">
                 {{ statusLabel(detail.status) }}
-              </el-tag>
+              </span>
             </el-descriptions-item>
 
             <el-descriptions-item label="地点/链接" :span="2">
@@ -1178,9 +1389,12 @@ onBeforeUnmount(() => {
             />
 
             <!-- 只读态：主题 / 结论 / 待办分块展示 -->
-            <div v-else v-loading="minutesLoading" class="minutes-body">
+            <div v-else class="minutes-body">
+              <div v-if="minutesLoading" class="dlg-skeleton" aria-label="正在加载纪要">
+                <i v-for="n in 4" :key="n"></i>
+              </div>
               <el-empty
-                v-if="minutes && !minutes.minutes && !minutesLoading"
+                v-else-if="minutes && !minutes.minutes"
                 description="还没有纪要：可以点「AI 总结」，或手动编辑"
                 :image-size="50"
               />
@@ -1209,7 +1423,10 @@ onBeforeUnmount(() => {
             <el-table :data="detail.attendees" size="small">
               <el-table-column label="成员" min-width="160">
                 <template #default="{ row }">
-                  {{ row.nickname || row.username }}
+                  <UserLink :id="row.userId" :name="row.nickname || row.username">
+                    <span>{{ row.nickname || row.username }}</span>
+                  </UserLink>
+                  {{ ' ' }}
                   <span class="muted">@{{ row.username }}</span>
                 </template>
               </el-table-column>
@@ -1229,48 +1446,55 @@ onBeforeUnmount(() => {
 
             <div
               ref="discussionScrollRef"
-              v-loading="discussionLoading"
               class="discussion-scroll"
               @scroll="handleDiscussionScroll"
             >
+              <div v-if="discussionLoading" class="dlg-skeleton" aria-label="正在加载讨论区">
+                <i v-for="n in 4" :key="n"></i>
+              </div>
               <!-- 加载失败与「没有人发言」要区分开：
                    失败时显示「加载失败」，否则用户会以为是空会话（评审意见） -->
               <el-empty
-                v-if="discussionLoadFailed"
+                v-else-if="discussionLoadFailed"
                 description="讨论区加载失败，请关闭后重试"
                 :image-size="50"
               />
               <el-empty
-                v-else-if="discussionMessages.length === 0 && !discussionLoading"
+                v-else-if="discussionMessages.length === 0"
                 description="还没有人发言"
                 :image-size="50"
               />
-              <div v-for="msg in discussionMessages" :key="msg.id" class="discussion-msg">
-                <span class="discussion-sender">{{ msg.senderName }}</span>
-                <span class="discussion-text">{{ msg.content }}</span>
-                <!-- 文件消息（线③ 收尾）：附件卡片；附件被删除时后端不下发 file，降级为纯文本 -->
-                <a
-                  v-if="msg.msgType === 'file' && msg.file"
-                  class="discussion-file"
-                  :href="msg.file.url"
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  :download="msg.file.originalName"
-                >
-                  <span class="discussion-file-icon" aria-hidden="true">📎</span>
-                  <span class="discussion-file-name">{{ msg.file.originalName }}</span>
-                  <span class="discussion-file-size">{{ formatFileSize(msg.file.size) }}</span>
-                </a>
-                <!-- 引用卡片（Issue #70 C-2） -->
-                <MessageRefCard :message="msg" />
-                <span class="discussion-time">{{ msg.createdAt }}</span>
-              </div>
+              <!-- 新消息进来只动画新增的那几条（160ms），轮询没拉到新东西时整区不动 -->
+              <TransitionGroup v-else name="discussion" tag="div" class="discussion-list">
+                <div v-for="msg in discussionMessages" :key="msg.id" class="discussion-msg">
+                  <UserLink :id="msg.senderId" :name="msg.senderName" class="discussion-sender">
+                    <span class="discussion-sender-name">{{ msg.senderName }}</span>
+                  </UserLink>
+                  <span class="discussion-text">{{ msg.content }}</span>
+                  <!-- 文件消息（线③ 收尾）：附件卡片；附件被删除时后端不下发 file，降级为纯文本 -->
+                  <a
+                    v-if="msg.msgType === 'file' && msg.file"
+                    class="discussion-file"
+                    :href="msg.file.url"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    :download="msg.file.originalName"
+                  >
+                    <PaperclipIcon class="discussion-file-icon" :size="14" aria-hidden="true" />
+                    <span class="discussion-file-name">{{ msg.file.originalName }}</span>
+                    <span class="discussion-file-size">{{ formatFileSize(msg.file.size) }}</span>
+                  </a>
+                  <!-- 引用卡片（Issue #70 C-2） -->
+                  <MessageRefCard :message="msg" />
+                  <span class="discussion-time">{{ msg.createdAt }}</span>
+                </div>
+              </TransitionGroup>
             </div>
 
             <div class="discussion-input">
               <!-- 待发送的附件：显示在输入框上方，点发送才真正上传 -->
               <div v-if="discussionPendingFile" class="discussion-pending-file">
-                <span class="discussion-file-icon" aria-hidden="true">📎</span>
+                <PaperclipIcon class="discussion-file-icon" :size="14" aria-hidden="true" />
                 <span class="discussion-file-name">{{ discussionPendingFile.name }}</span>
                 <span class="discussion-file-size">
                   {{ formatFileSize(discussionPendingFile.size) }}
@@ -1297,9 +1521,11 @@ onBeforeUnmount(() => {
                 :show-file-list="false"
                 :on-change="handleDiscussionFileChange"
               >
-                <el-button :disabled="discussionReadOnly || !discussionConversationId">
-                  <span aria-hidden="true">📎</span>
-                  <span class="discussion-upload-text">附件</span>
+                <el-button
+                  :icon="PaperclipIcon"
+                  :disabled="discussionReadOnly || !discussionConversationId"
+                >
+                  附件
                 </el-button>
               </el-upload>
               <!-- 引用选择器（Issue #70 C-2） -->
@@ -1338,33 +1564,194 @@ onBeforeUnmount(() => {
 </template>
 
 <style scoped>
-.meetings-page {
-  display: grid;
-  gap: 16px;
+/* 工具条：月份导航 + 视图切换 */
+.month-label {
+  min-width: 104px;
+  font-size: 14px;
+  font-weight: 700;
+  text-align: center;
+  color: var(--gx-ink);
 }
 
-.toolbar,
-.calendar-head {
+.meta {
+  font-size: 12px;
+  color: var(--gx-ink-3);
+}
+
+.head-count {
+  margin-left: auto;
+  font-size: 12px;
+  color: var(--gx-ink-3);
+}
+
+/* 日历：细线分格；选中日上项目色，今天一圈描边（--tint 系列写在面板上） */
+.cal-week {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  padding-bottom: 6px;
+  font-size: 12px;
+  color: var(--gx-ink-3);
+  text-align: center;
+}
+
+.cal-grid {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  border-top: 1px solid rgb(95 106 142 / 12%);
+  border-left: 1px solid rgb(95 106 142 / 12%);
+}
+
+.cal-day {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+  min-height: 68px;
+  padding: 6px 7px;
+  border: 0;
+  border-right: 1px solid rgb(95 106 142 / 12%);
+  border-bottom: 1px solid rgb(95 106 142 / 12%);
+  background: transparent;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition: background-color 160ms ease;
+}
+
+.cal-day:hover {
+  background: rgb(255 255 255 / 55%);
+}
+
+.cal-day:focus-visible {
+  z-index: 1;
+  outline: 2px solid var(--gx-indigo);
+  outline-offset: -2px;
+}
+
+.cal-day.is-selected {
+  background: var(--tint-soft, rgb(37 99 235 / 12%));
+}
+
+.cal-day.is-today {
+  box-shadow: inset 0 0 0 1.5px var(--tint, var(--gx-cobalt));
+}
+
+.cal-num {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--gx-ink-2);
+}
+
+.cal-day.is-today .cal-num {
+  font-weight: 800;
+  color: var(--tint-ink, var(--gx-indigo));
+}
+
+.cal-day.is-out .cal-num {
+  color: var(--gx-ink-4);
+}
+
+.cal-chips {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+
+.cal-chip {
+  overflow: hidden;
+  padding: 1px 6px;
+  border-radius: 6px;
+  background: rgb(255 255 255 / 72%);
+  box-shadow: inset 0 0 0 1px rgb(95 106 142 / 14%);
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--gx-ink-2);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.cal-day.is-selected .cal-chip {
+  background: rgb(255 255 255 / 88%);
+}
+
+.cal-more {
+  font-size: 12px;
+  color: var(--gx-ink-3);
+}
+
+@media (max-width: 700px) {
+  .cal-day {
+    min-height: 54px;
+    padding: 4px 5px;
+  }
+}
+
+/* 当日会议：与 dash 的 .meeting 同一套行语言 */
+.agenda {
+  display: grid;
+  gap: 2px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.agenda-item {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 12px;
+  padding: 7px 10px;
+  border-radius: 12px;
+  cursor: pointer;
+  transition: background-color 160ms ease;
 }
 
-.toolbar .project-select {
-  width: 260px;
-  margin-right: auto;
+.agenda-item:hover {
+  background: rgb(255 255 255 / 55%);
 }
 
-.project-meta,
-.muted {
-  color: #909399;
-  font-size: 12px;
-}
-
-.empty-hint {
-  margin: 4px 0 0;
-  color: #909399;
+.agenda-time {
+  flex: none;
+  min-width: 46px;
   font-size: 13px;
+  font-weight: 700;
+  text-align: center;
+  color: var(--tint-ink, var(--gx-indigo));
+}
+
+.agenda-body {
+  display: grid;
+  flex: 1;
+  min-width: 0;
+  line-height: 1.35;
+}
+
+.agenda-body b {
+  overflow: hidden;
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--gx-ink);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.agenda-body span {
+  overflow: hidden;
+  font-size: 12px;
+  color: var(--gx-ink-3);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.agenda-item .gx-chip {
+  flex: none;
+}
+
+/* 会议列表 */
+.list-block {
+  margin-top: 14px;
+  padding-top: 12px;
+  border-top: 1px solid rgb(95 106 142 / 14%);
 }
 
 .meeting-title {
@@ -1380,65 +1767,9 @@ onBeforeUnmount(() => {
 .pager {
   display: flex;
   justify-content: flex-end;
-  margin-top: 14px;
-}
-
-.calendar-card {
-  max-width: 860px;
-}
-
-.calendar-head {
-  justify-content: center;
-}
-
-.calendar-grid {
-  display: grid;
-  grid-template-columns: repeat(7, 1fr);
-  gap: 4px;
-}
-
-.calendar-week {
-  margin-bottom: 4px;
-  color: #909399;
-  font-size: 12px;
-  text-align: center;
-}
-
-.calendar-day {
-  min-height: 42px;
-  border: 0;
-  border-radius: 6px;
-  background: transparent;
-  color: #303133;
-  cursor: pointer;
-}
-
-.calendar-day:hover,
-.calendar-day.selected {
-  background: #ecf5ff;
-}
-
-.calendar-day.muted {
-  color: #c0c4cc;
-}
-
-.calendar-day i {
-  display: block;
-  width: 5px;
-  height: 5px;
-  margin: 3px auto 0;
-  border-radius: 50%;
-  background: #409eff;
-}
-
-.calendar-events {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px;
   margin-top: 12px;
   padding-top: 10px;
-  border-top: 1px solid #ebeef5;
+  border-top: 1px solid rgb(95 106 142 / 16%);
 }
 
 .full-width {
@@ -1449,6 +1780,43 @@ onBeforeUnmount(() => {
   display: grid;
   gap: 14px;
   min-height: 120px;
+}
+
+/* 弹窗骨架：弹窗 teleport 到 .dsh 外，page.css 的 .pg-skeleton 够不着，这里本地声明 */
+.dlg-skeleton {
+  display: grid;
+  gap: 12px;
+}
+
+.dlg-skeleton i {
+  display: block;
+  height: 14px;
+  border-radius: 7px;
+  background: linear-gradient(
+    90deg,
+    rgb(255 255 255 / 38%) 25%,
+    rgb(255 255 255 / 74%) 37%,
+    rgb(255 255 255 / 38%) 63%
+  );
+  background-size: 400% 100%;
+  animation: dlg-shimmer 1.4s ease infinite;
+}
+
+.dlg-skeleton i:nth-child(3n) {
+  width: 72%;
+}
+
+.dlg-skeleton i:nth-child(3n + 1) {
+  width: 92%;
+}
+
+@keyframes dlg-shimmer {
+  from {
+    background-position: 100% 50%;
+  }
+  to {
+    background-position: 0 50%;
+  }
 }
 
 :global(.meeting-detail-dialog.el-dialog) {
@@ -1469,15 +1837,21 @@ onBeforeUnmount(() => {
 
 .members-title {
   margin: 0 0 8px;
-  color: #606266;
   font-size: 13px;
+  font-weight: 600;
+  color: var(--gx-ink-2);
+}
+
+.muted {
+  font-size: 12px;
+  color: var(--gx-ink-3);
 }
 
 /* 会议纪要 + AI 自动总结（卡 M-1+，线③） */
 .minutes {
   margin-top: 16px;
   padding-top: 12px;
-  border-top: 1px solid #f0f0f0;
+  border-top: 1px solid rgb(95 106 142 / 14%);
 }
 
 .minutes-time {
@@ -1503,8 +1877,8 @@ onBeforeUnmount(() => {
 
 .minutes-material {
   margin: 0 0 8px;
-  color: #606266;
   font-size: 12px;
+  color: var(--gx-ink-2);
 }
 
 .minutes-block {
@@ -1513,14 +1887,14 @@ onBeforeUnmount(() => {
 
 .minutes-block-title {
   margin: 0 0 4px;
-  color: #909399;
   font-size: 12px;
+  color: var(--gx-ink-3);
 }
 
 .minutes-text {
   margin: 0;
-  color: #303133;
-  font-size: 13px;
+  font-size: 13.5px;
+  color: var(--gx-ink);
   white-space: pre-wrap;
   word-break: break-word;
 }
@@ -1528,8 +1902,8 @@ onBeforeUnmount(() => {
 .minutes-todos {
   margin: 0;
   padding-left: 20px;
-  color: #303133;
-  font-size: 13px;
+  font-size: 13.5px;
+  color: var(--gx-ink);
 }
 
 .minutes-todos li {
@@ -1541,16 +1915,16 @@ onBeforeUnmount(() => {
 .discussion {
   margin-top: 16px;
   padding-top: 12px;
-  border-top: 1px solid #f0f0f0;
+  border-top: 1px solid rgb(95 106 142 / 14%);
 }
 
 .discussion-scroll {
   max-height: 260px;
   overflow-y: auto;
   padding: 8px;
-  background: #fafafa;
-  border: 1px solid #ebeef5;
-  border-radius: 6px;
+  background: rgb(255 255 255 / 42%);
+  box-shadow: inset 0 0 0 1px rgb(95 106 142 / 12%);
+  border-radius: var(--gx-r-sm);
 }
 
 .discussion-msg {
@@ -1558,26 +1932,54 @@ onBeforeUnmount(() => {
   align-items: baseline;
   gap: 8px;
   padding: 4px 0;
-  font-size: 13px;
+  font-size: 13.5px;
 }
 
 .discussion-sender {
-  color: #409eff;
   flex-shrink: 0;
+  font-weight: 600;
+  color: var(--gx-indigo);
 }
 
 .discussion-text {
   flex: 1;
-  color: #303133;
+  color: var(--gx-ink);
   line-height: 1.6;
   white-space: pre-wrap;
   word-break: break-word;
 }
 
 .discussion-time {
-  color: #c0c4cc;
-  font-size: 11px;
   flex-shrink: 0;
+  font-size: 12px;
+  color: var(--gx-ink-4);
+}
+
+/* 讨论区消息的 160ms 进出：只动真正新增 / 删除的那几条；弹窗 teleport 在 .dsh 外，故本地声明 */
+.discussion-list {
+  position: relative;
+}
+
+.discussion-enter-active,
+.discussion-leave-active {
+  transition:
+    opacity 160ms ease,
+    transform 160ms ease;
+}
+
+.discussion-enter-from,
+.discussion-leave-to {
+  opacity: 0;
+  transform: translateY(-4px);
+}
+
+.discussion-leave-active {
+  position: absolute;
+  width: 100%;
+}
+
+.discussion-move {
+  transition: transform 200ms var(--gx-ease);
 }
 
 .discussion-input {
@@ -1593,36 +1995,38 @@ onBeforeUnmount(() => {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  padding: 4px 8px;
-  background: #ffffff;
-  border: 1px solid #dcdfe6;
-  border-radius: 6px;
-  color: #409eff;
-  text-decoration: none;
-  font-size: 12px;
   max-width: 100%;
+  padding: 4px 8px;
+  border-radius: 8px;
+  background: rgb(255 255 255 / 64%);
+  box-shadow: inset 0 0 0 1px rgb(95 106 142 / 16%);
+  font-size: 12px;
+  color: var(--gx-indigo);
+  text-decoration: none;
+  transition: box-shadow 160ms ease;
 }
 
 .discussion-file:hover {
-  border-color: #409eff;
+  box-shadow: inset 0 0 0 1px var(--gx-indigo);
 }
 
 .discussion-file-icon {
-  font-size: 13px;
+  display: inline-flex;
+  flex: none;
 }
 
 .discussion-file-name {
-  color: #303133;
   overflow: hidden;
+  max-width: 200px;
+  color: var(--gx-ink);
   text-overflow: ellipsis;
   white-space: nowrap;
-  max-width: 200px;
 }
 
 .discussion-file-size {
-  color: #909399;
-  font-size: 11px;
   flex-shrink: 0;
+  font-size: 12px;
+  color: var(--gx-ink-3);
 }
 
 .discussion-pending-file {
@@ -1635,11 +2039,7 @@ onBeforeUnmount(() => {
 }
 
 .discussion-pending-file .discussion-file-name {
-  color: #303133;
-}
-
-.discussion-upload-text {
-  margin-left: 4px;
+  color: var(--gx-ink);
 }
 
 .content-text {

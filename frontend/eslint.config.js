@@ -34,7 +34,27 @@ export default tseslint.config(
         File: 'readonly',
         Blob: 'readonly',
         createImageBitmap: 'readonly',
-        URL: 'readonly'
+        URL: 'readonly',
+        // 对外首页顶栏导航随滚动高亮（LandingView）
+        IntersectionObserver: 'readonly',
+        // 对外首页的滚动视差、指针视差与翻页（LandingView）
+        requestAnimationFrame: 'readonly',
+        cancelAnimationFrame: 'readonly',
+        PointerEvent: 'readonly',
+        WheelEvent: 'readonly',
+        KeyboardEvent: 'readonly',
+        // 对外首页按屏更新地址栏锚点（LandingView）
+        location: 'readonly',
+        history: 'readonly',
+        // 全站侧栏的高亮块随导航尺寸重新定位（ShellSidebar）
+        ResizeObserver: 'readonly',
+        Node: 'readonly',
+        // 头像 / 名字点进个人主页（UserLink）；页面交接时克隆旧页、等新页取数（AppShell）
+        MouseEvent: 'readonly',
+        Element: 'readonly',
+        Event: 'readonly',
+        URLSearchParams: 'readonly',
+        performance: 'readonly'
       }
     }
   },

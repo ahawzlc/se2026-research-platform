@@ -2,6 +2,7 @@ import { Body, Controller, Get, Param, Put, Query } from '@nestjs/common';
 import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
 import { UsersService } from './users.service';
 import { UpdateUserProfileDto } from './dto/update-user-profile.dto';
+import { UpdateProfileTagsDto } from './dto/update-profile-tags.dto';
 import { FindUserByUidDto } from './dto/find-user-by-uid.dto';
 import { CurrentUser } from '../common/decorators/current-user.decorator';
 import type { CurrentUserPayload } from '../common/decorators/current-user.decorator';
@@ -42,11 +43,40 @@ export class UsersController {
     return this.users.profileByUid(user.userId, query.uid);
   }
 
+  @Get('me/profile-tag-candidates')
+  @ApiOperation({
+    summary: '个人画像标签候选（我的文献标签 + 已勾选 + 默认值）',
+  })
+  profileTagCandidates(@CurrentUser() user: CurrentUserPayload) {
+    return this.users.getProfileTagCandidates(user.userId);
+  }
+
+  @Put('me/profile-tags')
+  @ApiOperation({ summary: '保存个人画像展示标签（全量覆盖，幂等）' })
+  updateProfileTags(
+    @CurrentUser() user: CurrentUserPayload,
+    @Body() dto: UpdateProfileTagsDto,
+  ) {
+    return this.users.updateProfileTags(user.userId, dto.tags);
+  }
+
   @Get(':id')
   @ApiOperation({
     summary: '查看他人主页（可见范围由对方设置决定：public/friends/private）',
   })
   detail(@CurrentUser() user: CurrentUserPayload, @Param('id') id: string) {
     return this.users.profileById(user.userId, id);
+  }
+
+  @Get(':id/profile-sections')
+  @ApiOperation({
+    summary:
+      '个人主页内容板块（课题组/成果/参与足迹/画像；本人全量+开关设置，他人按开关与画像可见度裁剪）',
+  })
+  profileSections(
+    @CurrentUser() user: CurrentUserPayload,
+    @Param('id') id: string,
+  ) {
+    return this.users.getProfileSections(user.userId, id);
   }
 }

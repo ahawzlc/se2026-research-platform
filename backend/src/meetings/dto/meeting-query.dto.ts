@@ -1,5 +1,13 @@
 import { Type } from 'class-transformer';
-import { IsInt, IsOptional, IsString, Max, Min } from 'class-validator';
+import {
+  IsIn,
+  IsInt,
+  IsOptional,
+  IsString,
+  Matches,
+  Max,
+  Min,
+} from 'class-validator';
 import { ApiPropertyOptional } from '@nestjs/swagger';
 
 /** 会议列表查询参数（分页约定见 docs/01 第四节） */
@@ -23,4 +31,27 @@ export class ListMeetingsQueryDto {
   @IsOptional()
   @IsString()
   projectId?: string;
+
+  @ApiPropertyOptional({
+    description: '召开日期下界（北京时间 yyyy-MM-dd，含当天）',
+  })
+  @IsOptional()
+  @Matches(/^\d{4}-\d{2}-\d{2}$/, { message: 'from 需为 yyyy-MM-dd 日期' })
+  from?: string;
+
+  @ApiPropertyOptional({
+    description: '召开日期上界（北京时间 yyyy-MM-dd，含当天）',
+  })
+  @IsOptional()
+  @Matches(/^\d{4}-\d{2}-\d{2}$/, { message: 'to 需为 yyyy-MM-dd 日期' })
+  to?: string;
+
+  @ApiPropertyOptional({
+    description: '按召开时间排序方向',
+    enum: ['asc', 'desc'],
+    default: 'desc',
+  })
+  @IsOptional()
+  @IsIn(['asc', 'desc'], { message: 'order 取值非法' })
+  order?: 'asc' | 'desc';
 }

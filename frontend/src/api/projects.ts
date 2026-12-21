@@ -77,7 +77,9 @@ export interface MilestonePayload {
 }
 
 /** 项目列表（分页，仅本课题组可见） */
-export function fetchProjects(query?: PageQuery & { status?: ProjectStatus; keyword?: string }) {
+export function fetchProjects(
+  query?: PageQuery & { status?: ProjectStatus; keyword?: string; teamId?: string }
+) {
   return http.get<PageResult<ProjectItem>>('/api/v1/projects', { params: query })
 }
 

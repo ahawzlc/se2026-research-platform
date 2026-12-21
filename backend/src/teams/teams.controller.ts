@@ -38,7 +38,9 @@ export class TeamsController {
   }
 
   @Get('my')
-  @ApiOperation({ summary: '当前用户加入的课题组列表（含本人角色）' })
+  @ApiOperation({
+    summary: '当前用户加入的课题组列表（含本人角色与有效成员数）',
+  })
   my(@CurrentUser() user: CurrentUserPayload) {
     return this.teams.myTeams(user.userId);
   }

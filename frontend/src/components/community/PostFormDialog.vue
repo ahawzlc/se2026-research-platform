@@ -182,6 +182,6 @@ async function handleSubmit(): Promise<void> {
 .field-hint {
   margin-left: 12px;
   font-size: 12px;
-  color: #909399;
+  color: var(--gx-ink-3);
 }
 </style>

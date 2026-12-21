@@ -44,7 +44,8 @@ export class MeetingsController {
 
   @Get()
   @ApiOperation({
-    summary: '会议列表（分页；可按项目过滤；仅返回本课题组可见的会议）',
+    summary:
+      '会议列表（分页；可按项目过滤；from/to 按北京时间自然日限定 heldAt，order=asc 正序，默认倒序）',
   })
   list(
     @CurrentUser() user: CurrentUserPayload,

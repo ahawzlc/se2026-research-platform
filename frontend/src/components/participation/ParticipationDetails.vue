@@ -6,6 +6,7 @@ import {
   type ParticipationSummary
 } from '@/api/stats'
 import type { PageResult } from '@/api/types'
+import UserLink from '@/components/glass/UserLink.vue'
 
 const props = defineProps<{
   teamId: string
@@ -50,9 +51,6 @@ const reasons: Record<string, string> = {
 }
 const names = computed(
   () => new Map(props.members.map((member) => [member.userId, member.nickname]))
-)
-const title = computed(() =>
-  userId.value ? `${names.value.get(userId.value) ?? userId.value} · 行为明细` : '行为明细'
 )
 const dimensionSummary = computed(() => {
   if (!userId.value || weekStart.value) return null
@@ -143,7 +141,16 @@ watch(
 </script>
 
 <template>
-  <el-drawer v-model="open" :title="title" size="min(880px, 100vw)" destroy-on-close>
+  <el-drawer v-model="open" size="min(880px, 100vw)" destroy-on-close>
+    <template #header>
+      <template v-if="userId">
+        <UserLink :id="userId" :name="names.get(userId) ?? userId">
+          <span>{{ names.get(userId) ?? userId }}</span>
+        </UserLink>
+        {{ ' · 行为明细' }}
+      </template>
+      <span v-else>行为明细</span>
+    </template>
     <div class="detail-toolbar">
       <el-select
         v-model="dimension"
@@ -198,7 +205,13 @@ watch(
     <div v-else v-loading="loading" class="detail-results">
       <el-table :data="rows" empty-text="没有符合条件的行为记录" row-key="id">
         <el-table-column prop="createdAt" label="发生时间" min-width="166" />
-        <el-table-column v-if="!userId" prop="member" label="成员" min-width="100" />
+        <el-table-column v-if="!userId" label="成员" min-width="100">
+          <template #default="{ row }">
+            <UserLink :id="row.userId" :name="row.member">
+              <span>{{ row.member }}</span>
+            </UserLink>
+          </template>
+        </el-table-column>
         <el-table-column prop="label" label="行为" min-width="104" />
         <el-table-column label="行为来源" min-width="175" show-overflow-tooltip>
           <template #default="{ row }">
@@ -241,7 +254,7 @@ watch(
   min-height: 100px;
 }
 .source-link {
-  color: var(--el-color-primary-dark-2);
+  color: var(--gx-indigo);
   text-underline-offset: 3px;
 }
 .source-link:hover,

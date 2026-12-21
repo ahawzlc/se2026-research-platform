@@ -5,8 +5,16 @@ import {
   IsString,
   MaxLength,
 } from 'class-validator';
+import { Type } from 'class-transformer';
 import { ApiPropertyOptional } from '@nestjs/swagger';
-import { BIO_MAX_LENGTH, PROFILE_VISIBILITIES } from '../user.constants';
+import {
+  BIO_MAX_LENGTH,
+  PROFILE_PORTRAIT_VISIBILITIES,
+  PROFILE_SECTION_TOGGLE_VALUES,
+  PROFILE_VISIBILITIES,
+  type ProfilePortraitVisibility,
+  type ProfileSectionToggle,
+} from '../user.constants';
 
 /**
  * 更新个人主页资料（线③ 卡 E-3）。
@@ -56,4 +64,48 @@ export class UpdateUserProfileDto {
     message: `可见范围必须是 ${PROFILE_VISIBILITIES.join(' / ')} 之一`,
   })
   profileVisibility?: (typeof PROFILE_VISIBILITIES)[number];
+
+  @ApiPropertyOptional({
+    description: '个人主页「加入的课题组」板块展示开关：1 展示 / 0 仅本人可见',
+    enum: PROFILE_SECTION_TOGGLE_VALUES,
+  })
+  @IsOptional()
+  @Type(() => Number)
+  @IsIn(PROFILE_SECTION_TOGGLE_VALUES, {
+    message: 'profileShowTeams 只能是 0 或 1',
+  })
+  profileShowTeams?: ProfileSectionToggle;
+
+  @ApiPropertyOptional({
+    description: '个人主页「取得的成果」板块展示开关：1 展示 / 0 仅本人可见',
+    enum: PROFILE_SECTION_TOGGLE_VALUES,
+  })
+  @IsOptional()
+  @Type(() => Number)
+  @IsIn(PROFILE_SECTION_TOGGLE_VALUES, {
+    message: 'profileShowAchievements 只能是 0 或 1',
+  })
+  profileShowAchievements?: ProfileSectionToggle;
+
+  @ApiPropertyOptional({
+    description: '个人主页「参与足迹」板块展示开关：1 展示 / 0 仅本人可见',
+    enum: PROFILE_SECTION_TOGGLE_VALUES,
+  })
+  @IsOptional()
+  @Type(() => Number)
+  @IsIn(PROFILE_SECTION_TOGGLE_VALUES, {
+    message: 'profileShowStats 只能是 0 或 1',
+  })
+  profileShowStats?: ProfileSectionToggle;
+
+  @ApiPropertyOptional({
+    description:
+      '个人画像可见度：full 完全可见 / coarse 仅粗粒度 / hidden 不可见（仅约束他人视角，本人始终可见全量）',
+    enum: PROFILE_PORTRAIT_VISIBILITIES,
+  })
+  @IsOptional()
+  @IsIn(PROFILE_PORTRAIT_VISIBILITIES, {
+    message: `画像可见度必须是 ${PROFILE_PORTRAIT_VISIBILITIES.join(' / ')} 之一`,
+  })
+  profilePortraitVisibility?: ProfilePortraitVisibility;
 }

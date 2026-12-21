@@ -1,17 +1,21 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, ref, watch } from 'vue'
-import { useRoute, useRouter } from 'vue-router'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { useRouter } from 'vue-router'
 import { useUserStore } from '@/store/user'
 import { ElMessage } from 'element-plus'
+import { Radar, TriangleAlert, Users } from '@lucide/vue'
 import { fetchMyTeams, type MyTeamItem } from '@/api/teams'
 import {
   fetchAllParticipationDetails,
   fetchParticipation,
   type ParticipationSummary
 } from '@/api/stats'
+import EmptyState from '@/shell/EmptyState.vue'
+import PageHead from '@/shell/PageHead.vue'
+import { useSyncedScope } from '@/shell/useScope'
 import ParticipationChart from '@/components/participation/ParticipationChart.vue'
 import ParticipationDetails from '@/components/participation/ParticipationDetails.vue'
-import ParticipationMethod from '@/components/participation/ParticipationMethod.vue'
+import UserLink from '@/components/glass/UserLink.vue'
 import {
   buildParticipationCsv,
   buildWeeklyReportMarkdown,
@@ -26,13 +30,15 @@ import {
   weeklyOption
 } from '@/components/participation/chart-options'
 
+// docs/03 第七节：参与度图表必须附带的固定说明文案（summary 里有后端口径时优先用后端的）
 const disclaimer = '本图表反映成员在平台内的协作行为分布，仅作团队过程参考，不构成科研贡献评价。'
-const route = useRoute()
+
 const router = useRouter()
 const userStore = useUserStore()
 const teams = ref<MyTeamItem[]>([])
 const teamId = ref('')
-const teamsAttempt = ref(0)
+// 当前课题组跟地址栏的 ?teamId= 同步：页面头胶囊、侧栏入口、深链都指向同一个组
+useSyncedScope('team', teamId)
 const teamsLoading = ref(false)
 const teamsFailed = ref(false)
 const summary = ref<ParticipationSummary | null>(null)
@@ -41,7 +47,6 @@ const summaryLoading = ref(false)
 const summaryFailed = ref(false)
 const selectedUserId = ref('')
 const detailsOpen = ref(false)
-const methodOpen = ref(false)
 const detailFilter = ref<{ userId?: string; dimension?: string; weekStart?: string }>({})
 const weeklyReportLoading = ref(false)
 const weeklyReportOpen = ref(false)
@@ -73,43 +78,31 @@ const selectedDimensions = computed(
     })) ?? []
 )
 
-watch(
-  teamsAttempt,
-  async (_attempt, _previous, onCleanup) => {
-    let active = true
-    onCleanup(() => {
-      active = false
-    })
-    teamsLoading.value = true
-    teamsFailed.value = false
-    try {
-      const data = await fetchMyTeams()
-      if (!active) return
-      teams.value = data
-      teamId.value = data.find((item) => item.id === route.query.teamId)?.id ?? data[0]?.id ?? ''
-    } catch {
-      if (active) teamsFailed.value = true
-    } finally {
-      if (active) teamsLoading.value = false
+async function loadTeams(): Promise<void> {
+  teamsLoading.value = true
+  teamsFailed.value = false
+  try {
+    const data = await fetchMyTeams()
+    teams.value = data
+    if (!data.some((item) => item.id === teamId.value)) {
+      // 没带 ?teamId= 或组不在名单里：回落到第一个组，teamId 变化会触发下面的加载
+      teamId.value = data[0]?.id ?? ''
+    } else {
+      // 地址栏上的组本来就有效：汇总数据还没加载过，这里补一次触发
+      summaryAttempt.value += 1
     }
-  },
-  { immediate: true }
-)
-
-watch(
-  () => route.query.teamId,
-  (id) => {
-    const match = teams.value.find((item) => item.id === id)
-    if (match) teamId.value = match.id
+  } catch {
+    teamsFailed.value = true
+  } finally {
+    teamsLoading.value = false
   }
-)
+}
 
 watch([teamId, summaryAttempt], async ([id], [previousId], onCleanup) => {
   const request = new window.AbortController()
   onCleanup(() => request.abort())
   if (id !== previousId) {
     detailsOpen.value = false
-    methodOpen.value = false
     summary.value = null
     selectedUserId.value = ''
   }
@@ -124,17 +117,15 @@ watch([teamId, summaryAttempt], async ([id], [previousId], onCleanup) => {
       // 默认选中自己：自己暂无数据时才回退到第一个有数据的成员（通常是组长）
       selectedUserId.value =
         data.members.find((member) => member.userId === userStore.userInfo?.id && member.hasData)
-          ?.userId ?? data.members.find((member) => member.hasData)?.userId ?? ''
+          ?.userId ??
+        data.members.find((member) => member.hasData)?.userId ??
+        ''
   } catch {
     if (!request.signal.aborted) summaryFailed.value = true
   } finally {
     if (!request.signal.aborted) summaryLoading.value = false
   }
 })
-
-function selectTeam() {
-  void router.replace({ query: { ...route.query, teamId: teamId.value } })
-}
 
 function showDetails(filter: typeof detailFilter.value = {}) {
   detailFilter.value = filter
@@ -255,147 +246,151 @@ function downloadWeeklyReport(): void {
 
 watch(teamId, () => weeklyReportController?.abort())
 onBeforeUnmount(() => weeklyReportController?.abort())
+
+onMounted(() => {
+  void loadTeams()
+})
 </script>
 
 <template>
-  <section class="participation" aria-labelledby="participation-title">
-    <header class="page-card overview">
-      <div class="heading">
-        <div class="intro">
-          <span class="eyebrow">团队协作 · 参与度分析</span>
-          <h1 id="participation-title">团队参与度画像</h1>
-          <p>从任务推进到讨论互动，查看每条行为如何计入画像。</p>
-        </div>
-        <div v-if="teams.length" class="actions">
-          <el-select
-            v-model="teamId"
-            aria-label="选择课题组"
-            class="team-picker"
-            :disabled="summaryLoading || weeklyReportLoading"
-            @change="selectTeam"
-          >
-            <el-option v-for="item in teams" :key="item.id" :label="item.name" :value="item.id" />
-          </el-select>
-          <el-button
-            :loading="summaryLoading"
-            :disabled="weeklyReportLoading"
-            @click="summaryAttempt++"
-          >
-            刷新数据
-          </el-button>
-          <el-button
-            :disabled="!summary || summaryLoading || weeklyReportLoading"
-            @click="exportCsv"
-          >
-            导出 CSV
-          </el-button>
-          <el-button
-            type="primary"
-            :loading="weeklyReportLoading"
-            :disabled="!summary || summaryLoading"
-            @click="generateWeeklyReport"
-          >
-            生成本周周报
-          </el-button>
-        </div>
-      </div>
-      <div class="disclaimer">
-        <span>{{ summary?.disclaimer ?? disclaimer }}</span>
-        <el-button v-if="summary" type="primary" link @click="methodOpen = true">
-          查看统计口径
+  <div class="pg">
+    <PageHead title="参与度画像">
+      <template #actions>
+        <el-button :disabled="!summary || summaryLoading || weeklyReportLoading" @click="exportCsv">
+          导出 CSV
         </el-button>
-      </div>
-    </header>
-
-    <div v-if="!summary && (teamsLoading || summaryLoading)" class="page-card" aria-live="polite">
-      <el-skeleton :rows="7" animated />
-    </div>
-    <el-result
-      v-else-if="!summary && (teamsFailed || summaryFailed)"
-      class="page-card"
-      icon="error"
-      title="参与度数据加载失败"
-    >
-      <template #extra>
-        <el-button @click="teamsFailed ? teamsAttempt++ : summaryAttempt++">重试</el-button>
-      </template>
-    </el-result>
-    <el-empty
-      v-else-if="!teams.length"
-      class="page-card"
-      description="加入或创建课题组后即可查看参与度"
-    >
-      <el-button type="primary" @click="router.push({ name: 'members' })">前往课题组成员</el-button>
-    </el-empty>
-
-    <Transition name="participation-enter">
-      <div v-if="summary" :key="summary.teamId" class="data-stack" :aria-busy="summaryLoading">
-        <el-alert
-          v-if="summaryFailed"
-          type="warning"
-          title="刷新失败，当前显示上次成功加载的数据"
-          :closable="false"
-          show-icon
-        />
-        <div class="metric-grid" aria-label="团队统计概览">
-          <div class="page-card metric">
-            <span>有效行为</span>
-            <strong>
-              {{ summary.sampleSize }}
-              <small>条</small>
-            </strong>
-          </div>
-          <div class="page-card metric">
-            <span>有记录的成员</span>
-            <strong>
-              {{ activeMembers.length }}
-              <small>/ {{ summary.memberCount }} 人</small>
-            </strong>
-          </div>
-          <div class="page-card metric">
-            <span>有记录的周</span>
-            <strong>
-              {{ summary.weekly.length }}
-              <small>周</small>
-            </strong>
-          </div>
-        </div>
-
-        <el-empty
-          v-if="!summary.hasData"
-          class="page-card"
-          description="当前课题组暂无有效行为记录"
+        <el-button
+          type="primary"
+          :loading="weeklyReportLoading"
+          :disabled="!summary || summaryLoading"
+          @click="generateWeeklyReport"
         >
-          <div class="empty-actions">
-            <el-button type="primary" @click="router.push({ name: 'tasks' })">
-              前往任务看板
-            </el-button>
+          生成本周周报
+        </el-button>
+      </template>
+    </PageHead>
+
+    <!-- 工具条：概览数字 + 成员筛选 + 刷新 -->
+    <div v-if="summary" class="pg-toolbar">
+      <span class="gx-chip gx-chip--cobalt">
+        有效行为&nbsp;
+        <b class="gx-num">{{ summary.sampleSize }}</b>
+        &nbsp;条
+      </span>
+      <span class="gx-chip gx-chip--neutral">
+        有记录成员&nbsp;
+        <b class="gx-num">{{ activeMembers.length }}</b>
+        &nbsp;/&nbsp;{{ summary.memberCount }}
+      </span>
+      <span class="gx-chip gx-chip--teal">
+        活跃&nbsp;
+        <b class="gx-num">{{ summary.weekly.length }}</b>
+        &nbsp;周
+      </span>
+      <span class="pg-spacer"></span>
+      <el-select
+        v-if="activeMembers.length"
+        v-model="selectedUserId"
+        aria-label="选择画像成员"
+        class="member-picker"
+      >
+        <el-option
+          v-for="member in activeMembers"
+          :key="member.userId"
+          :label="member.nickname"
+          :value="member.userId"
+        />
+      </el-select>
+      <el-button link :loading="summaryLoading" @click="summaryAttempt++">刷新数据</el-button>
+    </div>
+
+    <!-- 加载：骨架条 -->
+    <section v-if="!summary && (teamsLoading || summaryLoading)" class="panel gx-panel">
+      <div class="pg-skeleton" aria-label="正在加载参与度数据">
+        <i v-for="n in 6" :key="n"></i>
+      </div>
+    </section>
+
+    <!-- 失败：一句话 + 重试 -->
+    <section v-else-if="!teams.length && teamsFailed" class="panel gx-panel">
+      <EmptyState :icon="TriangleAlert" tint="coral" title="参与度数据加载失败">
+        <el-button type="primary" @click="loadTeams">重试</el-button>
+      </EmptyState>
+    </section>
+    <section v-else-if="!teams.length" class="panel gx-panel">
+      <EmptyState :icon="Users" tint="violet" title="还没有可统计的课题组">
+        <el-button type="primary" @click="router.push({ name: 'members' })">
+          前往课题组成员
+        </el-button>
+      </EmptyState>
+    </section>
+    <section v-else-if="!summary && summaryFailed" class="panel gx-panel">
+      <EmptyState :icon="TriangleAlert" tint="coral" title="参与度数据加载失败">
+        <el-button type="primary" @click="summaryAttempt++">重试</el-button>
+      </EmptyState>
+    </section>
+
+    <template v-else-if="summary">
+      <el-alert
+        v-if="summaryFailed"
+        type="warning"
+        title="刷新失败，当前显示上次成功加载的数据"
+        :closable="false"
+        show-icon
+      />
+
+      <!-- 没有任何有效行为 -->
+      <section v-if="!summary.hasData" class="panel gx-panel">
+        <EmptyState :icon="Radar" tint="sky" title="当前课题组暂无有效行为记录">
+          <el-button type="primary" @click="router.push({ name: 'tasks' })">前往任务看板</el-button>
+          <el-button @click="showDetails()">查看行为明细</el-button>
+        </EmptyState>
+      </section>
+
+      <template v-else>
+        <!-- 样本量不足：一句话空态，不再展示画像图 -->
+        <section v-if="summary.insufficientSample" class="panel gx-panel">
+          <EmptyState
+            :icon="TriangleAlert"
+            tint="amber"
+            :title="`有效行为 ${summary.sampleSize} 条，暂未达到 ${summary.sampleThreshold} 条的画像样本量`"
+          >
             <el-button @click="showDetails()">查看行为明细</el-button>
-          </div>
-        </el-empty>
+          </EmptyState>
+        </section>
+
         <template v-else>
-          <el-alert
-            v-if="summary.insufficientSample"
-            type="warning"
-            :closable="false"
-            show-icon
-            :title="`样本量较小：已计入 ${summary.sampleSize} 条行为（参考阈值 ${summary.sampleThreshold} 条），请结合实际协作情况解读。`"
-          />
-          <section class="charts">
-            <article class="page-card chart-card">
-              <div class="chart-heading">
-                <div>
-                  <h2>成员六维画像</h2>
-                  <p>按各维度组内最大值换算为 0–100。</p>
-                </div>
-                <el-select v-model="selectedUserId" aria-label="选择画像成员" class="member-picker">
-                  <el-option
-                    v-for="member in activeMembers"
-                    :key="member.userId"
-                    :label="member.nickname"
-                    :value="member.userId"
-                  />
-                </el-select>
+          <div class="duo">
+            <section class="panel gx-panel">
+              <div class="panel-head">
+                <h2>成员参与指数分布</h2>
+                <span class="gx-chip gx-chip--neutral">{{ activeMembers.length }} 人有记录</span>
+                <!-- docs/03 第七节：横向排行仅展示分布，标注「仅供参考」 -->
+                <span class="gx-chip gx-chip--neutral">仅供参考</span>
+                <button class="panel-more" type="button" @click="showDetails()">行为明细</button>
+              </div>
+              <ParticipationChart
+                :option="distribution"
+                label="成员参与指数分布柱状图"
+                @select="selectBar"
+              />
+            </section>
+
+            <section class="panel gx-panel">
+              <div class="panel-head">
+                <h2>成员六维画像</h2>
+                <span v-if="selectedMember" class="gx-chip gx-chip--sky">
+                  <UserLink :id="selectedMember.userId" :name="selectedMember.nickname">
+                    <span>{{ selectedMember.nickname }}</span>
+                  </UserLink>
+                </span>
+                <button
+                  class="panel-more"
+                  type="button"
+                  @click="showDetails({ userId: selectedUserId })"
+                >
+                  行为明细
+                </button>
               </div>
               <ParticipationChart v-if="radar" :option="radar" label="成员六维参与度雷达图" />
               <div class="dimension-grid">
@@ -407,74 +402,69 @@ onBeforeUnmount(() => weeklyReportController?.abort())
                   @click="showDetails({ userId: selectedUserId, dimension: item.key })"
                 >
                   <span>{{ item.label }}</span>
-                  <strong>{{ ((item.value?.normalized ?? 0) * 100).toFixed(0) }}</strong>
+                  <strong class="gx-num">
+                    {{ ((item.value?.normalized ?? 0) * 100).toFixed(0) }}
+                  </strong>
                 </button>
               </div>
-            </article>
-            <article class="page-card chart-card">
-              <div class="chart-heading">
-                <div>
-                  <h2>成员参与指数分布</h2>
-                  <p>点击成员柱形可下钻至计入明细。</p>
-                </div>
-                <el-tag type="info" effect="plain" size="small">仅供参考</el-tag>
-              </div>
-              <ParticipationChart
-                :option="distribution"
-                label="成员参与指数分布柱状图"
-                @select="selectBar"
-              />
-              <p class="chart-note">
-                指数仅在本组统计范围内比较。暂无有效行为的成员可在成员列表查看。
-              </p>
-            </article>
-          </section>
+            </section>
+          </div>
 
-          <section class="page-card chart-card">
-            <div class="chart-heading">
-              <div>
-                <h2>每周有效行为</h2>
-                <p>按北京时间周一归组。点击数据点查看对应周明细。</p>
-              </div>
-              <el-button size="small" @click="selectWeek(summary.weekly.length - 1)">
+          <section class="panel gx-panel">
+            <div class="panel-head">
+              <h2>每周有效行为</h2>
+              <span class="gx-chip gx-chip--teal">{{ summary.weekly.length }} 周</span>
+              <button
+                class="panel-more"
+                type="button"
+                @click="selectWeek(summary.weekly.length - 1)"
+              >
                 查看最近活跃周
-              </el-button>
+              </button>
             </div>
             <ParticipationChart :option="weekly" label="每周有效行为趋势图" @select="selectWeek" />
           </section>
 
-          <section class="page-card chart-card">
-            <div class="chart-heading table-heading">
-              <div>
-                <h2>成员明细</h2>
-                <p>{{ team?.name }} · {{ summary.memberCount }} 位成员</p>
-              </div>
-              <el-button size="small" @click="showDetails()">查看团队行为</el-button>
-            </div>
-            <el-table :data="summary.members" row-key="userId" max-height="420">
-              <el-table-column prop="nickname" label="成员" min-width="120" />
-              <el-table-column label="综合参与指数（0–100）" min-width="155">
-                <template #default="{ row }">
-                  <span :class="{ muted: row.index === null }">
-                    {{ row.index === null ? '暂无有效记录' : (row.index * 100).toFixed(1) }}
-                  </span>
-                </template>
-              </el-table-column>
-              <el-table-column label="操作" min-width="100" align="right">
-                <template #default="{ row }">
-                  <el-button
-                    link
-                    type="primary"
-                    :aria-label="`查看 ${row.nickname} 的行为明细`"
-                    @click="showDetails({ userId: row.userId })"
-                  >
-                    行为明细
-                  </el-button>
-                </template>
-              </el-table-column>
-            </el-table>
-          </section>
+          <!-- docs/03 第七节：全部图表附带的固定说明文案 -->
+          <p class="chart-disclaimer">{{ summary?.disclaimer ?? disclaimer }}</p>
         </template>
+
+        <section class="panel gx-panel">
+          <div class="panel-head">
+            <h2>成员明细</h2>
+            <span class="gx-chip gx-chip--neutral">
+              {{ team?.name }} · {{ summary.memberCount }} 位成员
+            </span>
+            <button class="panel-more" type="button" @click="showDetails()">查看团队行为</button>
+          </div>
+          <el-table :data="summary.members" row-key="userId" max-height="420">
+            <el-table-column label="成员" min-width="120">
+              <template #default="{ row }">
+                <UserLink :id="row.userId" :name="row.nickname">
+                  <span>{{ row.nickname }}</span>
+                </UserLink>
+              </template>
+            </el-table-column>
+            <el-table-column label="综合参与指数（0–100）" min-width="155">
+              <template #default="{ row }">
+                <span v-if="row.index === null" class="muted">暂无有效记录</span>
+                <span v-else class="gx-num">{{ (row.index * 100).toFixed(1) }}</span>
+              </template>
+            </el-table-column>
+            <el-table-column label="操作" min-width="100" align="right">
+              <template #default="{ row }">
+                <el-button
+                  link
+                  type="primary"
+                  :aria-label="`查看 ${row.nickname} 的行为明细`"
+                  @click="showDetails({ userId: row.userId })"
+                >
+                  行为明细
+                </el-button>
+              </template>
+            </el-table-column>
+          </el-table>
+        </section>
 
         <ParticipationDetails
           v-model="detailsOpen"
@@ -484,19 +474,13 @@ onBeforeUnmount(() => weeklyReportController?.abort())
           :members="summary.members"
           :weeks="summary.weekly"
         />
-        <ParticipationMethod
-          v-model="methodOpen"
-          :dimensions="summary.dimensions"
-          :version="summary.modelVersion"
-          :threshold="summary.sampleThreshold"
-        />
-      </div>
-    </Transition>
+      </template>
+    </template>
 
     <el-dialog
       v-model="weeklyReportOpen"
       title="本周参与度周报 · Markdown 预览"
-      width="min(760px, calc(100vw - 32px))"
+      width="min(720px, calc(100vw - 32px))"
       destroy-on-close
     >
       <div class="weekly-report-preview" aria-label="Markdown 周报预览">
@@ -519,164 +503,66 @@ onBeforeUnmount(() => weeklyReportController?.abort())
         <el-button type="primary" @click="downloadWeeklyReport">下载 .md</el-button>
       </template>
     </el-dialog>
-  </section>
+  </div>
 </template>
 
 <style scoped>
-.participation,
-.data-stack {
-  display: grid;
-  gap: 16px;
-  min-width: 0;
-}
-.participation {
-  max-width: 1480px;
-  margin: 0 auto;
-}
-.overview {
-  background: linear-gradient(110deg, #fff 55%, var(--el-color-primary-light-9));
-}
-.heading,
-.chart-heading,
-.actions,
-.disclaimer,
-.empty-actions {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 12px;
-}
-.heading,
-.chart-heading,
-.disclaimer {
-  justify-content: space-between;
-}
-.heading {
-  margin-bottom: 18px;
-}
-.eyebrow {
-  color: var(--el-color-primary-dark-2);
-  font-size: 12px;
-  font-weight: 600;
-}
-h1,
-h2,
-p {
-  margin: 0;
-}
-h1 {
-  margin-top: 6px;
-  font-size: clamp(22px, 3vw, 28px);
-  font-weight: 650;
-  letter-spacing: -0.02em;
-}
-h2 {
-  font-size: 16px;
-}
-p,
-.muted {
-  color: var(--el-text-color-secondary);
-}
-p {
-  margin-top: 6px;
-  line-height: 1.5;
-}
-.disclaimer {
-  padding: 9px 12px;
-  border-radius: 6px;
-  background: var(--el-fill-color-light);
-  color: var(--el-text-color-regular);
-  font-size: 12px;
-}
-.actions {
-  flex-wrap: wrap;
-  max-width: 100%;
-}
-.actions .el-button {
-  flex: none;
-}
-.team-picker {
-  width: 200px;
-  min-width: 0;
-}
 .member-picker {
-  width: 144px;
+  width: 160px;
 }
-.metric-grid {
+.duo {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 12px;
-}
-.metric {
-  display: grid;
-  gap: 8px;
-  padding: 14px 18px;
-}
-.metric span {
-  font-size: 12px;
-  color: var(--el-text-color-secondary);
-}
-.metric strong {
-  font-size: 24px;
-  font-variant-numeric: tabular-nums;
-}
-.metric small {
-  color: var(--el-text-color-regular);
-  font-size: 12px;
-  font-weight: 400;
-}
-.charts {
-  display: grid;
-  grid-template-columns: 1.07fr 1fr;
+  grid-template-columns: minmax(0, 1.07fr) minmax(0, 1fr);
   gap: 16px;
-}
-.chart-card {
   min-width: 0;
 }
-.chart-heading {
-  min-height: 42px;
-}
-.chart-note {
-  background: var(--el-fill-color-light);
-  border-radius: 6px;
-  padding: 10px 12px;
+/* 图表区的固定说明文案（docs/03 第七节）：一行淡字，不抢主视觉 */
+.chart-disclaimer {
+  margin: 2px 2px 0;
   font-size: 12px;
+  line-height: 1.6;
+  color: var(--gx-ink-3);
+}
+.muted {
+  color: var(--gx-ink-4);
 }
 .dimension-grid {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 6px;
+  margin-top: 10px;
 }
 .dimension-grid button {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 4px;
-  padding: 8px;
+  padding: 8px 10px;
   min-width: 0;
-  border: 1px solid var(--el-border-color-lighter);
-  border-radius: 6px;
-  background: var(--el-fill-color-light);
-  color: var(--el-text-color-regular);
+  border: 0;
+  border-radius: 10px;
+  background: rgb(255 255 255 / 55%);
+  box-shadow: inset 0 0 0 1px rgb(255 255 255 / 74%);
+  color: var(--gx-ink-2);
   cursor: pointer;
   font: inherit;
   font-size: 12px;
-  transition:
-    background 160ms ease,
-    border-color 160ms ease;
+  transition: background-color 160ms ease;
 }
 .dimension-grid button:hover,
 .dimension-grid button:focus-visible {
-  background: var(--el-color-primary-light-9);
-  border-color: var(--el-color-primary-light-5);
+  background: rgb(37 99 235 / 8%);
 }
 .dimension-grid strong {
-  color: var(--el-color-primary-dark-2);
-  font-variant-numeric: tabular-nums;
+  color: var(--gx-cobalt);
 }
-.table-heading {
-  margin-bottom: 8px;
+.panel-more {
+  padding: 0;
+  border: 0;
+  background: none;
+  cursor: pointer;
 }
+
 .weekly-report-preview {
   display: grid;
   gap: 10px;
@@ -721,44 +607,21 @@ p {
   max-height: 240px;
   overflow: auto;
   padding: 12px;
-  border-radius: 6px;
-  background: var(--el-fill-color-light);
+  border-radius: var(--gx-r-sm);
+  background: rgb(95 106 142 / 9%);
   color: var(--el-text-color-primary);
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
-.participation-enter-enter-active {
-  transition:
-    opacity 220ms ease,
-    transform 220ms ease;
-}
-.participation-enter-enter-from {
-  opacity: 0;
-  transform: translateY(5px);
-}
+
 @media (max-width: 1120px) {
-  .charts {
+  .duo {
     grid-template-columns: minmax(0, 1fr);
   }
 }
 @media (max-width: 720px) {
-  .metric-grid {
-    gap: 6px;
-  }
-  .metric {
-    padding: 10px 8px;
-  }
-  .metric strong {
-    font-size: 19px;
-  }
-  .page-card:not(.metric) {
-    padding: 14px;
-  }
-}
-@media (prefers-reduced-motion: reduce) {
-  .participation-enter-enter-active,
-  .dimension-grid button {
-    transition: none;
+  .dimension-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }
 </style>

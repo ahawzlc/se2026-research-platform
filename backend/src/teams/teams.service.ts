@@ -33,6 +33,8 @@ export interface MyTeamItem {
   name: string;
   description: string;
   role: string;
+  /** 有效成员数（deleted=0 且用户未注销），前端列表展示用 */
+  memberCount: number;
   joinedAt: string;
 }
 
@@ -197,7 +199,12 @@ export class TeamsService {
       throw BizException.conflict('已在课题组中');
     }
 
-    return this.toMyTeamItem(team, 'member', new Date());
+    return this.toMyTeamItem(
+      team,
+      'member',
+      new Date(),
+      await this.activeMemberCount(team.id),
+    );
   }
 
   /** 当前用户加入的课题组（组本身已删的不再返回） */
@@ -207,9 +214,19 @@ export class TeamsService {
       include: { team: true },
       orderBy: { createdAt: 'asc' },
     });
-    return memberships
-      .filter((item) => item.team.deleted === 0)
-      .map((item) => this.toMyTeamItem(item.team, item.role, item.createdAt));
+    const active = memberships.filter((item) => item.team.deleted === 0);
+    // 一次 groupBy 拿齐各组成员数，避免逐组 count 的 N+1
+    const counts = await this.countActiveMembersByTeam(
+      active.map((item) => item.team.id),
+    );
+    return active.map((item) =>
+      this.toMyTeamItem(
+        item.team,
+        item.role,
+        item.createdAt,
+        counts.get(item.team.id.toString()) ?? 0,
+      ),
+    );
   }
 
   /** 成员列表：仅本组成员可看（红线 9：查询必须带团队归属校验） */
@@ -549,12 +566,44 @@ export class TeamsService {
     };
   }
 
-  private toMyTeamItem(team: Team, role: string, joinedAt: Date): MyTeamItem {
+  /** 单个课题组的有效成员数：成员行未删且用户未注销（memberCount 口径） */
+  private async activeMemberCount(teamId: bigint): Promise<number> {
+    return this.prisma.teamMember.count({
+      where: { teamId, deleted: 0, user: { deleted: 0 } },
+    });
+  }
+
+  /** 一批课题组的有效成员数（key 为 id 字符串），供 myTeams 一次查齐 */
+  private async countActiveMembersByTeam(
+    teamIds: bigint[],
+  ): Promise<Map<string, number>> {
+    const counts = new Map<string, number>();
+    if (teamIds.length === 0) {
+      return counts;
+    }
+    const groups = await this.prisma.teamMember.groupBy({
+      by: ['teamId'],
+      where: { teamId: { in: teamIds }, deleted: 0, user: { deleted: 0 } },
+      _count: { _all: true },
+    });
+    for (const group of groups) {
+      counts.set(group.teamId.toString(), group._count._all);
+    }
+    return counts;
+  }
+
+  private toMyTeamItem(
+    team: Team,
+    role: string,
+    joinedAt: Date,
+    memberCount: number,
+  ): MyTeamItem {
     return {
       id: toIdString(team.id),
       name: team.name,
       description: team.description,
       role,
+      memberCount,
       joinedAt: formatDateTime(joinedAt),
     };
   }

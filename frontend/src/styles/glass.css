@@ -1,0 +1,705 @@
+/*
+ * Labloom 玻璃风格基础层（world: frosted workspace）
+ * 所有类名以 gx- 前缀命名，只被 /welcome、/home、/login 及其子组件引用，
+ * 不影响 Element Plus 既有页面。令牌挂在 :root 上，便于在设计模式里直接调参。
+ */
+
+/* ---------- 自托管字体（仅拉丁字形，中文回落到系统字体栈） ---------- */
+@font-face {
+  font-family: 'Gabarito';
+  font-style: normal;
+  font-weight: 500;
+  font-display: swap;
+  src: url('../assets/glass/fonts/gabarito-latin-500-normal.woff2') format('woff2');
+}
+@font-face {
+  font-family: 'Gabarito';
+  font-style: normal;
+  font-weight: 700;
+  font-display: swap;
+  src: url('../assets/glass/fonts/gabarito-latin-700-normal.woff2') format('woff2');
+}
+@font-face {
+  font-family: 'Gabarito';
+  font-style: normal;
+  font-weight: 800;
+  font-display: swap;
+  src: url('../assets/glass/fonts/gabarito-latin-800-normal.woff2') format('woff2');
+}
+@font-face {
+  font-family: 'Italianno';
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+  src: url('../assets/glass/fonts/italianno-latin-400-normal.woff2') format('woff2');
+}
+
+/* ---------- 令牌 ---------- */
+:root {
+  /* 品牌三色（docs/27 冻结）与数据色 */
+  --gx-cobalt: #2563eb;
+  --gx-cobalt-deep: #1d4ed8;
+  --gx-sky: #38bdf8;
+  --gx-indigo: #4f46e5;
+  --gx-violet: #8b7cf6;
+  --gx-teal: #2dd4bf;
+  --gx-amber: #fbbf24;
+  --gx-coral: #fb7185;
+  --gx-peach: #fdba74;
+
+  /* 墨色：正文及以上的文字只用前三级 */
+  --gx-ink: #141a3a;
+  --gx-ink-2: #3d4568;
+  --gx-ink-3: #4f5a82;
+  --gx-ink-4: #9aa2c2;
+
+  /* 玻璃 */
+  --gx-mist: #eef1fb;
+  --gx-glass: rgb(255 255 255 / 46%);
+  --gx-glass-strong: rgb(255 255 255 / 66%);
+  --gx-glass-soft: rgb(255 255 255 / 26%);
+  --gx-glass-edge: rgb(255 255 255 / 84%);
+  --gx-glass-edge-soft: rgb(255 255 255 / 56%);
+  --gx-blur: 18px;
+
+  --gx-r-xl: 30px;
+  --gx-r-lg: 24px;
+  --gx-r-md: 18px;
+  --gx-r-sm: 12px;
+
+  --gx-shadow:
+    0 1px 0 rgb(255 255 255 / 92%) inset, 0 30px 64px -34px rgb(30 41 92 / 40%),
+    0 10px 26px -16px rgb(30 41 92 / 16%);
+  --gx-shadow-tight:
+    0 1px 0 rgb(255 255 255 / 92%) inset, 0 16px 34px -22px rgb(30 41 92 / 36%),
+    0 4px 12px -8px rgb(30 41 92 / 14%);
+  --gx-shadow-primary: 0 14px 28px -12px rgb(37 99 235 / 60%);
+
+  --gx-font-ui:
+    -apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'MiSans',
+    'HarmonyOS Sans SC', 'Microsoft YaHei UI', 'Microsoft YaHei', 'Segoe UI', sans-serif;
+  --gx-font-display: 'Gabarito', var(--gx-font-ui);
+  --gx-font-script: 'Italianno', 'Snell Roundhand', 'Apple Chancery', cursive;
+
+  --gx-ease: cubic-bezier(0.16, 1, 0.3, 1);
+  --gx-ease-io: cubic-bezier(0.65, 0, 0.35, 1);
+  --gx-dur-1: 140ms;
+  --gx-dur-2: 240ms;
+  --gx-dur-3: 420ms;
+  --gx-dur-4: 720ms;
+}
+
+/* ---------- 页面根 ---------- */
+.gx {
+  min-height: 100%;
+  color: var(--gx-ink);
+  font-family: var(--gx-font-ui);
+  font-size: 15px;
+  line-height: 1.6;
+  -webkit-font-smoothing: antialiased;
+  isolation: isolate;
+}
+.gx ::selection {
+  background: rgb(79 70 229 / 22%);
+}
+.gx :focus-visible {
+  outline: 2px solid var(--gx-indigo);
+  outline-offset: 3px;
+}
+/* :where 让重置的优先级低于 .gx-btn--* 这类单类选择器 */
+:where(.gx) button {
+  font: inherit;
+  color: inherit;
+}
+
+/* ---------- 背景：品牌色雾面（只用钴蓝 / 天青 / 靛紫） ---------- */
+.gx-bg {
+  position: fixed;
+  inset: 0;
+  z-index: -1;
+  overflow: hidden;
+  background: linear-gradient(165deg, #e3ebfb 0%, #dde3fa 46%, #e2e0fb 76%, #eae6fb 100%);
+}
+.gx-bg i {
+  position: absolute;
+  border-radius: 50%;
+  will-change: transform;
+  animation: gx-drift 44s var(--gx-ease-io) infinite alternate;
+}
+/* 左上：天青压着钴蓝的一片冷光 */
+.gx-bg i:nth-child(1) {
+  width: 68vmax;
+  height: 68vmax;
+  left: -20vmax;
+  top: -26vmax;
+  background: radial-gradient(closest-side, rgb(56 189 248 / 46%), transparent 72%);
+}
+.gx-bg i:nth-child(2) {
+  width: 56vmax;
+  height: 56vmax;
+  left: -8vmax;
+  top: 2vmax;
+  background: radial-gradient(closest-side, rgb(37 99 235 / 24%), transparent 72%);
+  animation-delay: -14s;
+  animation-duration: 52s;
+}
+/* 右下：靛紫 */
+.gx-bg i:nth-child(3) {
+  width: 62vmax;
+  height: 62vmax;
+  right: -22vmax;
+  bottom: -28vmax;
+  background: radial-gradient(closest-side, rgb(99 102 241 / 34%), transparent 72%);
+  animation-delay: -26s;
+  animation-duration: 60s;
+}
+.gx-bg--app i:nth-child(1) {
+  left: -22vmax;
+  top: -12vmax;
+}
+.gx-bg--app i:nth-child(2) {
+  left: -10vmax;
+  top: 20vmax;
+}
+.gx-bg--auth i:nth-child(3) {
+  right: -10vmax;
+  bottom: -12vmax;
+}
+
+@keyframes gx-drift {
+  0% {
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+  50% {
+    transform: translate3d(2.5vmax, -1.5vmax, 0) scale(1.04);
+  }
+  100% {
+    transform: translate3d(-1.5vmax, 2vmax, 0) scale(0.98);
+  }
+}
+
+/* ---------- 玻璃面板 ---------- */
+.gx-panel {
+  position: relative;
+  border-radius: var(--gx-r-lg);
+  background: linear-gradient(
+    135deg,
+    var(--gx-glass-strong),
+    var(--gx-glass) 60%,
+    var(--gx-glass-soft)
+  );
+  -webkit-backdrop-filter: blur(var(--gx-blur)) saturate(165%);
+  backdrop-filter: blur(var(--gx-blur)) saturate(165%);
+  box-shadow: var(--gx-shadow);
+}
+.gx-panel::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  padding: 1px;
+  background: linear-gradient(
+    140deg,
+    var(--gx-glass-edge),
+    var(--gx-glass-edge-soft) 45%,
+    rgb(255 255 255 / 30%)
+  );
+  -webkit-mask:
+    linear-gradient(#000 0 0) content-box,
+    linear-gradient(#000 0 0);
+  -webkit-mask-composite: xor;
+  mask-composite: exclude;
+  pointer-events: none;
+}
+.gx-panel--strong {
+  background: linear-gradient(135deg, rgb(255 255 255 / 84%), rgb(255 255 255 / 60%));
+}
+.gx-panel--flat {
+  background: rgb(255 255 255 / 46%);
+}
+.gx-tight {
+  box-shadow: var(--gx-shadow-tight);
+}
+
+/* 面板顶部的受光高光 */
+.gx-sheen {
+  position: relative;
+  overflow: hidden;
+}
+.gx-sheen::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  background: linear-gradient(180deg, rgb(255 255 255 / 52%), rgb(255 255 255 / 0%) 32%);
+  pointer-events: none;
+}
+
+/* ---------- 文字 ---------- */
+.gx-display {
+  font-family: var(--gx-font-display);
+  font-weight: 800;
+  letter-spacing: -0.02em;
+  line-height: 1.05;
+}
+.gx-num {
+  font-family: var(--gx-font-display);
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.01em;
+}
+.gx-script {
+  font-family: var(--gx-font-script);
+  font-weight: 400;
+  line-height: 0.72;
+  letter-spacing: 0;
+  color: var(--gx-indigo);
+}
+.gx-muted {
+  color: var(--gx-ink-3);
+}
+
+/* ---------- 品牌 ---------- */
+.gx-brand {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  color: var(--gx-ink);
+  text-decoration: none;
+  line-height: 1;
+}
+.gx-brand img {
+  display: block;
+  width: var(--gx-brand-size, 32px);
+  height: var(--gx-brand-size, 32px);
+  border-radius: 24%;
+  box-shadow:
+    0 1px 0 rgb(255 255 255 / 90%) inset,
+    0 0 0 1px rgb(226 232 240 / 90%),
+    0 6px 14px -8px rgb(30 41 92 / 35%);
+}
+.gx-brand-word {
+  font-family: var(--gx-font-display);
+  font-weight: 700;
+  font-size: calc(var(--gx-brand-size, 32px) * 0.78);
+  letter-spacing: -0.02em;
+  color: var(--gx-ink);
+  transform: translateY(-0.04em);
+}
+
+/* ---------- 按钮 ---------- */
+.gx-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  height: 46px;
+  padding: 0 24px;
+  border: 0;
+  border-radius: 999px;
+  font-size: 15px;
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+  text-decoration: none;
+  position: relative;
+  overflow: hidden;
+  transition:
+    transform var(--gx-dur-2) var(--gx-ease),
+    box-shadow var(--gx-dur-2) var(--gx-ease),
+    background-color var(--gx-dur-2) var(--gx-ease);
+}
+.gx-btn:active {
+  transform: translateY(1px) scale(0.985);
+}
+.gx-btn:disabled {
+  cursor: not-allowed;
+  opacity: 0.7;
+}
+.gx-btn--primary {
+  color: #fff;
+  background: linear-gradient(135deg, var(--gx-cobalt) 0%, var(--gx-indigo) 100%);
+  box-shadow:
+    var(--gx-shadow-primary),
+    0 1px 0 rgb(255 255 255 / 35%) inset;
+}
+.gx-btn--primary::after {
+  content: '';
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: -80%;
+  width: 60%;
+  background: linear-gradient(100deg, transparent, rgb(255 255 255 / 38%), transparent);
+  transform: skewX(-18deg);
+  transition: left 620ms var(--gx-ease);
+}
+.gx-btn--primary:hover {
+  box-shadow:
+    0 20px 34px -14px rgb(37 99 235 / 70%),
+    0 1px 0 rgb(255 255 255 / 35%) inset;
+}
+.gx-btn--primary:hover::after {
+  left: 130%;
+}
+.gx-btn--glass {
+  color: var(--gx-ink);
+  background: rgb(255 255 255 / 60%);
+  -webkit-backdrop-filter: blur(14px) saturate(160%);
+  backdrop-filter: blur(14px) saturate(160%);
+  box-shadow:
+    0 1px 0 rgb(255 255 255 / 95%) inset,
+    0 0 0 1px rgb(255 255 255 / 70%),
+    0 10px 22px -14px rgb(30 41 92 / 30%);
+}
+.gx-btn--glass:hover {
+  background: rgb(255 255 255 / 82%);
+}
+.gx-btn--sm {
+  height: 36px;
+  padding: 0 16px;
+  font-size: 13px;
+}
+.gx-btn--lg {
+  height: 54px;
+  padding: 0 30px;
+  font-size: 16px;
+}
+
+/* ---------- 徽标 / 状态胶囊 ---------- */
+.gx-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 24px;
+  padding: 0 10px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1;
+  white-space: nowrap;
+  color: var(--gx-ink-2);
+  background: rgb(255 255 255 / 62%);
+  box-shadow: inset 0 0 0 1px rgb(255 255 255 / 80%);
+}
+.gx-chip::before {
+  content: '';
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: currentColor;
+  opacity: 0.9;
+}
+.gx-chip--bare::before {
+  display: none;
+}
+.gx-chip--cobalt {
+  color: #1d4ed8;
+  background: rgb(37 99 235 / 11%);
+}
+.gx-chip--sky {
+  color: #0369a1;
+  background: rgb(56 189 248 / 16%);
+}
+.gx-chip--teal {
+  color: #0f766e;
+  background: rgb(45 212 191 / 15%);
+}
+.gx-chip--amber {
+  color: #92400e;
+  background: rgb(251 191 36 / 20%);
+}
+.gx-chip--coral {
+  color: #be123c;
+  background: rgb(251 113 133 / 15%);
+}
+.gx-chip--violet {
+  color: #5b21b6;
+  background: rgb(139 124 246 / 16%);
+}
+.gx-chip--neutral {
+  color: var(--gx-ink-3);
+  background: rgb(255 255 255 / 55%);
+}
+
+/* ---------- 图标底座 ---------- */
+.gx-tile {
+  display: inline-grid;
+  place-items: center;
+  width: 40px;
+  height: 40px;
+  flex: none;
+  border-radius: 13px;
+  color: var(--gx-tile-ink, var(--gx-cobalt));
+  background: var(--gx-tile-bg, rgb(37 99 235 / 11%));
+  box-shadow:
+    inset 0 0 0 1px rgb(255 255 255 / 70%),
+    0 6px 14px -10px rgb(30 41 92 / 40%);
+}
+.gx-tile--sky {
+  --gx-tile-ink: #0369a1;
+  --gx-tile-bg: rgb(56 189 248 / 18%);
+}
+.gx-tile--teal {
+  --gx-tile-ink: #0f766e;
+  --gx-tile-bg: rgb(45 212 191 / 18%);
+}
+.gx-tile--amber {
+  --gx-tile-ink: #92400e;
+  --gx-tile-bg: rgb(251 191 36 / 24%);
+}
+.gx-tile--coral {
+  --gx-tile-ink: #be123c;
+  --gx-tile-bg: rgb(251 113 133 / 18%);
+}
+.gx-tile--violet {
+  --gx-tile-ink: #5b21b6;
+  --gx-tile-bg: rgb(139 124 246 / 18%);
+}
+.gx-tile--peach {
+  --gx-tile-ink: #9a3412;
+  --gx-tile-bg: rgb(253 186 116 / 28%);
+}
+
+/* ---------- 头像 ---------- */
+.gx-avatar {
+  --gx-avatar-hue: 226;
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  width: var(--gx-avatar-size, 28px);
+  height: var(--gx-avatar-size, 28px);
+  border-radius: 50%;
+  /* 首字在七种色相的渐变底上最低 4.7:1 */
+  color: hsl(var(--gx-avatar-hue) 70% 24%);
+  background: linear-gradient(
+    140deg,
+    hsl(var(--gx-avatar-hue) 90% 92%),
+    hsl(calc(var(--gx-avatar-hue) + 30) 85% 84%)
+  );
+  box-shadow:
+    inset 0 0 0 1px rgb(255 255 255 / 80%),
+    0 2px 6px -3px rgb(30 41 92 / 40%);
+  /* 「+N」这类文字不小于 11px */
+  font-size: max(11px, calc(var(--gx-avatar-size, 28px) * 0.42));
+  font-weight: 700;
+  line-height: 1;
+}
+.gx-avatar--img {
+  object-fit: cover;
+  background: none;
+}
+.gx-stack {
+  display: inline-flex;
+  align-items: center;
+}
+.gx-stack > * + * {
+  margin-left: -8px;
+}
+.gx-stack > * {
+  box-shadow:
+    0 0 0 2px rgb(255 255 255 / 90%),
+    0 2px 6px -3px rgb(30 41 92 / 40%);
+}
+
+/* ---------- 进场：上浮 + 去模糊（由 .is-in 触发，JS 未接管时保持可见） ---------- */
+.gx-armed .gx-rise {
+  opacity: 0;
+  transform: translate3d(0, 34px, 0) scale(0.98);
+  filter: blur(12px);
+  transition:
+    opacity var(--gx-dur-4) var(--gx-ease),
+    transform var(--gx-dur-4) var(--gx-ease),
+    filter var(--gx-dur-4) var(--gx-ease);
+  transition-delay: calc(var(--i, 0) * 80ms);
+}
+.gx-armed .is-in .gx-rise {
+  opacity: 1;
+  transform: none;
+  filter: blur(0);
+}
+
+/* ---------- 挂载即进场（纯 CSS，不依赖脚本） ---------- */
+.gx-enter {
+  animation: gx-enter 640ms var(--gx-ease) both;
+  animation-delay: calc(var(--i, 0) * 70ms);
+}
+@keyframes gx-enter {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 22px, 0);
+    filter: blur(8px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+    filter: blur(0);
+  }
+}
+
+/* ---------- 漂浮循环 ---------- */
+.gx-float {
+  animation: gx-float var(--gx-float-dur, 7s) var(--gx-ease-io) infinite;
+  animation-delay: var(--gx-float-delay, 0s);
+}
+@keyframes gx-float {
+  0%,
+  100% {
+    transform: translate3d(0, 0, 0) rotate(var(--gx-tilt, 0deg));
+  }
+  50% {
+    transform: translate3d(0, -10px, 0) rotate(var(--gx-tilt, 0deg));
+  }
+}
+.gx-ping::after {
+  content: '';
+  position: absolute;
+  inset: -2px;
+  margin: auto;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--gx-coral);
+  box-shadow: 0 0 0 0 rgb(251 113 133 / 60%);
+  animation: gx-ping 2.4s ease-out infinite;
+}
+@keyframes gx-ping {
+  0% {
+    box-shadow: 0 0 0 0 rgb(251 113 133 / 55%);
+  }
+  60%,
+  100% {
+    box-shadow: 0 0 0 9px rgb(251 113 133 / 0%);
+  }
+}
+
+/* ---------- 表单 ---------- */
+.gx-field {
+  display: grid;
+  gap: 6px;
+}
+.gx-field label {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--gx-ink-2);
+  padding-left: 4px;
+}
+.gx-control {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  height: 46px;
+  padding: 0 15px;
+  border-radius: 15px;
+  background: rgb(255 255 255 / 58%);
+  box-shadow:
+    inset 0 1px 0 rgb(255 255 255 / 90%),
+    inset 0 0 0 1px rgb(255 255 255 / 75%);
+  transition:
+    box-shadow var(--gx-dur-2) var(--gx-ease),
+    background-color var(--gx-dur-2) var(--gx-ease);
+}
+.gx-control > svg {
+  color: var(--gx-ink-4);
+  flex: none;
+  transition: color var(--gx-dur-2) var(--gx-ease);
+}
+.gx-control input {
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+  border: 0;
+  outline: 0;
+  background: transparent;
+  font: inherit;
+  font-size: 15px;
+  color: var(--gx-ink);
+  caret-color: var(--gx-indigo);
+}
+.gx-control input::placeholder {
+  color: var(--gx-ink-3);
+}
+.gx-control:focus-within {
+  background: rgb(255 255 255 / 78%);
+  box-shadow:
+    inset 0 1px 0 rgb(255 255 255 / 90%),
+    inset 0 0 0 1.5px var(--gx-indigo),
+    0 0 0 5px rgb(79 70 229 / 12%);
+}
+.gx-control:focus-within > svg {
+  color: var(--gx-indigo);
+}
+.gx-control--error {
+  box-shadow:
+    inset 0 1px 0 rgb(255 255 255 / 90%),
+    inset 0 0 0 1.5px var(--gx-coral),
+    0 0 0 5px rgb(251 113 133 / 12%);
+}
+.gx-eye {
+  display: grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  border: 0;
+  border-radius: 9px;
+  background: transparent;
+  color: var(--gx-ink-3);
+  cursor: pointer;
+}
+.gx-eye:hover {
+  background: rgb(30 41 92 / 6%);
+}
+.gx-error {
+  min-height: 17px;
+  padding-left: 4px;
+  font-size: 12.5px;
+  color: #be123c;
+  animation: gx-shake 360ms var(--gx-ease);
+}
+@keyframes gx-shake {
+  0%,
+  100% {
+    transform: translateX(0);
+  }
+  25% {
+    transform: translateX(-4px);
+  }
+  60% {
+    transform: translateX(3px);
+  }
+}
+
+/* ---------- 滚动条 / 减弱动效 ---------- */
+.gx ::-webkit-scrollbar {
+  width: 10px;
+  height: 10px;
+}
+.gx ::-webkit-scrollbar-thumb {
+  border-radius: 999px;
+  background: rgb(93 106 150 / 35%);
+  border: 3px solid transparent;
+  background-clip: content-box;
+}
+.gx ::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .gx-bg i,
+  .gx-float,
+  .gx-ping::after {
+    animation: none !important;
+  }
+  .gx-armed .gx-rise {
+    transform: none;
+    filter: none;
+    transition: opacity 260ms ease-out;
+    transition-delay: calc(var(--i, 0) * 30ms);
+  }
+  .gx-btn--primary::after {
+    display: none;
+  }
+  .gx-enter {
+    animation: none;
+  }
+}

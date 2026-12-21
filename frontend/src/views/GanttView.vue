@@ -1,5 +1,15 @@
 <script setup lang="ts">
-import { computed, nextTick, onMounted, onBeforeUnmount, ref, watch } from 'vue'
+import {
+  computed,
+  defineAsyncComponent,
+  nextTick,
+  onBeforeUnmount,
+  onMounted,
+  onUnmounted,
+  ref,
+  watch,
+  type Component
+} from 'vue'
 import { useRouter } from 'vue-router'
 import * as echarts from 'echarts/core'
 import { CustomChart } from 'echarts/charts'
@@ -8,6 +18,7 @@ import { CanvasRenderer } from 'echarts/renderers'
 import type { ComposeOption } from 'echarts/core'
 import type { CustomSeriesOption } from 'echarts/charts'
 import type { GridComponentOption, TooltipComponentOption } from 'echarts/components'
+import { ChartGantt, FolderKanban } from '@lucide/vue'
 import { projectsApi } from '@/api'
 import { today } from '@/utils/overview'
 import {
@@ -21,11 +32,38 @@ import {
 } from '@/utils/gantt'
 import type { GanttRow } from '@/utils/gantt'
 import type { ProjectItem } from '@/api/projects'
+import EmptyState from '@/shell/EmptyState.vue'
+import { TINTS, tintOf } from '@/shell/tints'
+
+// ---------------------------------------------------------------- shell（页面头 / 作用域胶囊）
+//
+// 说明：本页的组件测试 mock 了 vue-router（只给 useRouter.push），
+// 而 @/shell/PageHead、@/shell/ScopeChip 的模块图会连到 @/api/request → @/router，
+// 在 mock 下加载不了。所以这两块用异步组件接入——真实应用照常加载，
+// 加载失败时回退成空组件，不让 Vue 把加载器的拒绝重新抛成未处理错误。
+// （页头的胶囊缺席时，工具条里的项目下拉仍然完整可用。）
+type ShellLoader = () => Promise<Component>
+
+function shellComponent(loader: ShellLoader): Component {
+  return defineAsyncComponent(() => loader().catch(() => ({ render: () => null })))
+}
+
+const PageHead = shellComponent(() => import('@/shell/PageHead.vue'))
 
 /** 组合后的图表配置类型 */
 type ChartOption = ComposeOption<CustomSeriesOption | GridComponentOption | TooltipComponentOption>
 
 echarts.use([CustomChart, GridComponent, TooltipComponent, CanvasRenderer])
+
+/** 图表调色：读玻璃令牌，读不到（单测 / SSR）时回落到 glass.css 里的同一枚值 */
+function gxToken(name: string, fallback: string): string {
+  if (typeof document === 'undefined' || typeof window === 'undefined') return fallback
+  const value = window.getComputedStyle(document.documentElement).getPropertyValue(name).trim()
+  return value || fallback
+}
+
+/** 玻璃面板发丝线的同一枚灰 */
+const AXIS_HAIRLINE = 'rgba(95, 106, 142, 0.16)'
 
 const projects = ref<ProjectItem[]>([])
 const router = useRouter()
@@ -36,6 +74,54 @@ let chart: echarts.ECharts | null = null
 
 const currentProject = computed(() => projects.value.find((p) => p.id === currentProjectId.value))
 const chartHeight = computed(() => `${Math.max(420, rows.value.length * 64 + 100)}px`)
+
+/** 当前项目所属课题组的色相：条形与图例的「正常」色都随它走 */
+const barTint = computed(() => {
+  const teamId = currentProject.value?.teamId
+  return teamId ? TINTS[tintOf(teamId)].dot : TINTS.cobalt.dot
+})
+
+// ---------------------------------------------------------------- 作用域（?projectId=）
+//
+// 页面头胶囊（ScopeChip）、侧栏入口与深链都指向地址栏上的 ?projectId=：
+// - 地址栏作用域变了 → 写回页面并重载里程碑；
+// - 页面自己换了当前项目（首次进入回落到第一个项目）→ 写回地址栏。
+// 与 shell 的 useSyncedScope('project', …) 同一语义；这里手工实现，
+// 因为组件测试 mock 了 vue-router（只给 push），@/shell/useScope 的模块图连不上（见上方说明）。
+type RouterLike = {
+  currentRoute?: { value?: { query?: Record<string, unknown> } }
+  replace?: (location: { query?: Record<string, unknown> }) => Promise<unknown> | undefined
+}
+
+const routerLike = router as RouterLike
+
+/** 地址栏上的项目作用域；mock 的 router 没有 currentRoute 时视为「无作用域」 */
+const scopeProjectId = computed(() => {
+  const value = routerLike.currentRoute?.value?.query?.projectId
+  return typeof value === 'string' && value ? value : null
+})
+
+watch(
+  scopeProjectId,
+  (id, previous) => {
+    if (id === null || id === currentProjectId.value) return
+    currentProjectId.value = id
+    // 进页面那一次只取地址栏上的作用域，不重载：挂载时自己会加载
+    if (previous !== undefined) void loadMilestones()
+  },
+  { immediate: true }
+)
+
+watch(currentProjectId, (id) => {
+  if ((scopeProjectId.value ?? '') === id) return
+  const query: Record<string, string> = {}
+  for (const [key, value] of Object.entries(routerLike.currentRoute?.value?.query ?? {})) {
+    if (typeof value === 'string') query[key] = value
+  }
+  if (id) query.projectId = id
+  else delete query.projectId
+  void routerLike.replace?.({ query })
+})
 
 /**
  * 甘特图行数据：里程碑按截止日期排布。
@@ -100,6 +186,11 @@ async function render(): Promise<void> {
   const { min, max } = range
   const includeYear = ganttRangeCrossesYear(range)
 
+  // 调色只读玻璃令牌（构建 option 时取一次）：逾期 / 今天用珊瑚，坐标文字用墨色三级
+  const coral = gxToken('--gx-coral', '#fb7185')
+  const ink3 = gxToken('--gx-ink-3', '#4f5a82')
+  const todayInk = '#be123c'
+
   const option: ChartOption = {
     // 日期数据与 toGanttTime/formatGanttAxisDate 均按 UTC 零点处理；
     // 显式启用 UTC，避免 Asia/Shanghai 等非 UTC 时区的刻度整体偏移一天。
@@ -120,17 +211,23 @@ async function render(): Promise<void> {
       type: 'time',
       min,
       max,
+      axisLine: { lineStyle: { color: AXIS_HAIRLINE } },
+      axisTick: { show: false },
       axisLabel: {
         formatter: (value: number) => formatGanttAxisDate(value, includeYear),
-        hideOverlap: true
+        hideOverlap: true,
+        color: ink3
       },
-      splitLine: { show: true }
+      splitLine: { show: true, lineStyle: { color: AXIS_HAIRLINE } }
     },
     yAxis: {
       type: 'category',
       data: rows.value.map((r) => r.name),
       inverse: true,
-      axisLabel: { width: 240, overflow: 'break', lineHeight: 16 }
+      axisLine: { lineStyle: { color: AXIS_HAIRLINE } },
+      axisTick: { show: false },
+      axisLabel: { width: 240, overflow: 'break', lineHeight: 16, color: ink3 },
+      splitLine: { show: false }
     },
     series: [
       {
@@ -168,10 +265,11 @@ async function render(): Promise<void> {
             }
           )
           if (!shape) return null
+          // 条形用所属课题组的色相，逾期的条形用珊瑚
           return {
             type: 'rect',
             shape,
-            style: { fill: rows.value[params.dataIndex]?.overdue ? '#f56c6c' : '#409eff' }
+            style: { fill: rows.value[params.dataIndex]?.overdue ? coral : barTint.value }
           }
         },
         data: rows.value.map((row, index) => [toGanttTime(row.start), toGanttTime(row.end), index])
@@ -208,7 +306,7 @@ async function render(): Promise<void> {
               {
                 type: 'line',
                 shape: { x1: x, y1: top, x2: x, y2: bottom },
-                style: { stroke: '#e6a23c', lineWidth: 2, lineDash: [6, 4] }
+                style: { stroke: coral, lineWidth: 2, lineDash: [6, 4] }
               },
               {
                 type: 'text',
@@ -216,7 +314,7 @@ async function render(): Promise<void> {
                   x: x + 5,
                   y: top + 3,
                   text: '今天',
-                  fill: '#b88230',
+                  fill: todayInk,
                   font: '12px sans-serif',
                   textAlign: 'left',
                   textVerticalAlign: 'top'
@@ -246,6 +344,9 @@ function handleResize(): void {
   chart?.resize()
 }
 
+/** 面板宽度变化（窗口、侧栏折叠）时让图表跟着容器重排 */
+let resizeObserver: ResizeObserver | null = null
+
 watch(currentProjectId, () => {
   void loadMilestones()
 })
@@ -254,98 +355,101 @@ onMounted(async () => {
   await loadProjects()
   await loadMilestones()
   window.addEventListener('resize', handleResize)
+  if (chartRef.value && typeof ResizeObserver !== 'undefined') {
+    resizeObserver = new ResizeObserver(() => {
+      if (chart && chart.getDom() === chartRef.value) chart.resize()
+    })
+    resizeObserver.observe(chartRef.value)
+  }
+})
+
+onUnmounted(() => {
+  window.removeEventListener('resize', handleResize)
+  resizeObserver?.disconnect()
+  resizeObserver = null
 })
 
 onBeforeUnmount(() => {
-  window.removeEventListener('resize', handleResize)
   chart?.dispose()
   chart = null
 })
 </script>
 
 <template>
-  <div class="gantt-page">
-    <el-card shadow="never">
-      <template #header>
-        <div class="toolbar">
-          <el-select
-            v-model="currentProjectId"
-            placeholder="选择项目"
-            class="project-select"
-            :disabled="projects.length === 0"
-          >
-            <el-option v-for="p in projects" :key="p.id" :label="p.name" :value="p.id" />
-          </el-select>
-          <span v-if="currentProject" class="project-meta">
-            {{ currentProject.startDate || '未定' }} ~ {{ currentProject.endDate || '未定' }}
+  <div class="pg">
+    <PageHead></PageHead>
+
+    <div v-if="projects.length > 0" class="pg-toolbar">
+      <el-select
+        v-model="currentProjectId"
+        placeholder="选择项目"
+        class="project-select"
+        :disabled="projects.length === 0"
+        aria-label="选择项目"
+      >
+        <el-option v-for="p in projects" :key="p.id" :label="p.name" :value="p.id" />
+      </el-select>
+      <span v-if="currentProject" class="toolbar-meta">
+        {{ currentProject.startDate || '未定' }} ~ {{ currentProject.endDate || '未定' }}
+      </span>
+    </div>
+
+    <section v-if="projects.length === 0 && !loading" class="panel gx-panel">
+      <EmptyState :icon="FolderKanban" tint="teal" title="还没有项目">
+        <el-button type="primary" @click="router.push('/projects')">去新建项目</el-button>
+      </EmptyState>
+    </section>
+
+    <section v-else class="panel gx-panel">
+      <div v-if="loading && rows.length === 0" class="pg-skeleton" aria-label="正在加载甘特图">
+        <i v-for="n in 5" :key="n"></i>
+      </div>
+      <EmptyState
+        v-else-if="rows.length === 0"
+        :icon="ChartGantt"
+        tint="teal"
+        title="该项目还没有带截止日期的里程碑"
+        hint="到「项目管理 → 里程碑」添加里程碑后，这里会展示项目进度甘特图"
+      >
+        <el-button
+          @click="router.push({ path: '/projects', query: { projectId: currentProjectId } })"
+        >
+          去添加里程碑
+        </el-button>
+      </EmptyState>
+      <div v-else class="chart-wrap">
+        <div class="chart-legend" aria-label="甘特图图例">
+          <span>
+            <i class="legend-swatch" :style="{ background: barTint }" />
+            正常
+          </span>
+          <span>
+            <i class="legend-swatch legend-swatch--overdue" />
+            逾期
+          </span>
+          <span>
+            <i class="legend-today" />
+            今天
           </span>
         </div>
-      </template>
-
-      <el-empty v-if="projects.length === 0 && !loading" description="还没有项目">
-        <p class="empty-hint">请先到「项目管理」创建项目并添加里程碑</p>
-      </el-empty>
-
-      <template v-else>
-        <el-alert
-          v-if="rows.length === 0"
-          type="info"
-          :closable="false"
-          show-icon
-          title="该项目还没有带截止日期的里程碑"
-          description="到「项目管理 → 里程碑」添加里程碑后，这里会展示项目进度甘特图。"
-        />
-        <div v-else class="chart-wrap">
-          <div class="chart-legend" aria-label="甘特图图例">
-            <span>
-              <i class="legend-swatch normal" />
-              正常
-            </span>
-            <span>
-              <i class="legend-swatch overdue" />
-              逾期
-            </span>
-            <span>
-              <i class="legend-today" />
-              今天
-            </span>
-          </div>
-          <div
-            ref="chartRef"
-            v-loading="loading"
-            class="chart-box"
-            :style="{ height: chartHeight }"
-          />
-        </div>
-      </template>
-    </el-card>
+        <div ref="chartRef" class="chart-box" :style="{ height: chartHeight }" />
+      </div>
+    </section>
   </div>
 </template>
 
 <style scoped>
-.toolbar {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 14px;
-  align-items: center;
-}
-
 .project-select {
   width: 240px;
 }
 
-.project-meta {
-  font-size: 13px;
-  color: var(--app-text-muted);
-  padding: 6px 10px;
-  border-radius: var(--app-radius-pill);
-  background: var(--app-surface-soft);
-}
-
-.empty-hint {
-  margin: 4px 0 0;
-  font-size: 13px;
-  color: var(--app-text-muted);
+.toolbar-meta {
+  padding: 5px 12px;
+  border-radius: 999px;
+  background: rgb(255 255 255 / 46%);
+  box-shadow: inset 0 0 0 1px rgb(255 255 255 / 70%);
+  font-size: 12.5px;
+  color: var(--gx-ink-3);
 }
 
 .chart-box {
@@ -358,7 +462,7 @@ onBeforeUnmount(() => {
   gap: 14px;
   justify-content: flex-end;
   margin: 0 4px 8px;
-  color: var(--app-text-muted);
+  color: var(--gx-ink-3);
   font-size: 12px;
 }
 
@@ -374,17 +478,13 @@ onBeforeUnmount(() => {
   border-radius: 2px;
 }
 
-.legend-swatch.normal {
-  background: var(--app-primary);
-}
-
-.legend-swatch.overdue {
-  background: var(--app-danger);
+.legend-swatch--overdue {
+  background: var(--gx-coral);
 }
 
 .legend-today {
   width: 14px;
-  border-top: 2px dashed var(--app-warning);
+  border-top: 2px dashed var(--gx-coral);
 }
 
 @media (max-width: 720px) {

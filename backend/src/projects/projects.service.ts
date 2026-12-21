@@ -93,10 +93,20 @@ export class ProjectsService {
       };
     }
 
+    const page = query.page ?? 1;
+    const size = query.size ?? 10;
     const where: Prisma.ProjectWhereInput = {
       teamId: { in: teamIds },
       deleted: 0,
     };
+    if (query.teamId) {
+      // 显式限定课题组：非法值或不是本人所在组都按空页返回（与文献列表同口径）
+      const teamId = parseId(query.teamId);
+      if (teamId === null || !teamIds.includes(teamId)) {
+        return { list: [], total: 0, page, size };
+      }
+      where.teamId = teamId;
+    }
     if (query.status) {
       where.status = query.status;
     }
@@ -104,8 +114,6 @@ export class ProjectsService {
       where.name = { contains: query.keyword };
     }
 
-    const page = query.page ?? 1;
-    const size = query.size ?? 10;
     const [total, rows] = await Promise.all([
       this.prisma.project.count({ where }),
       this.prisma.project.findMany({

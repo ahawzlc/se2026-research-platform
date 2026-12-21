@@ -19,6 +19,7 @@ import { formatFileSize } from '@/utils/display'
 
 const mocks = vi.hoisted(() => ({
   route: { query: {} as Record<string, string> },
+  router: { replace: vi.fn().mockResolvedValue(undefined) },
   literaturesApi: {
     fetchLiteratures: vi.fn(),
     fetchLiterature: vi.fn(),
@@ -40,7 +41,7 @@ const mocks = vi.hoisted(() => ({
 
 const { literaturesApi, projectsApi, teamsApi } = mocks
 
-vi.mock('vue-router', () => ({ useRoute: () => mocks.route }))
+vi.mock('vue-router', () => ({ useRoute: () => mocks.route, useRouter: () => mocks.router }))
 
 vi.mock('@/api', () => ({
   literaturesApi: mocks.literaturesApi,

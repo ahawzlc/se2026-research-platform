@@ -132,12 +132,12 @@ onBeforeUnmount(() => ++requestId)
   overflow: auto;
 }
 .summary {
-  color: var(--app-text-secondary);
+  color: var(--gx-ink-3);
   margin: 0 0 16px;
 }
 .literature-link,
 a {
-  color: var(--el-color-primary);
+  color: var(--gx-cobalt);
   overflow-wrap: anywhere;
 }
 .tags {

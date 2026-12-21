@@ -1,15 +1,20 @@
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { authApi, conversationsApi, fileApi, projectsApi } from '@/api'
+import { Inbox, MessageCircle, MessagesSquare, Paperclip } from '@lucide/vue'
+import { authApi, conversationsApi, fileApi, projectsApi, teamsApi } from '@/api'
 import type { ConversationItem, ConversationType, MessageItem } from '@/api/conversations'
+import type { MyTeamItem } from '@/api/teams'
 import type { ProjectItem } from '@/api/projects'
 import { useUserStore } from '@/store/user'
-import { useTeamStore } from '@/store/team'
 import { formatFileSize } from '@/utils/display'
+import UserLink from '@/components/glass/UserLink.vue'
+import IconTile from '@/components/glass/IconTile.vue'
+import { ICONS } from '@/components/glass/icons'
 import MessageRefCard from '@/components/MessageRefCard.vue'
 import MessageRefPicker from '@/components/MessageRefPicker.vue'
 import type { SelectedRef } from '@/components/MessageRefPicker.vue'
+import EmptyState from '@/shell/EmptyState.vue'
 
 /** 会话类型中文名与标签配色（comment 为 B-3 任务评论复用的锚定会话，零未读） */
 const TYPE_META: Record<
@@ -27,8 +32,68 @@ const POLL_INTERVAL_MS = 30_000
 
 const userStore = useUserStore()
 const route = useRoute()
-const myUserId = computed(() => userStore.userInfo?.id ?? '')
 const router = useRouter()
+
+// ---------------------------------------------------------------- 作用域
+
+/**
+ * 筛选来自地址栏（全站外壳的口径）：
+ *   ?projectId= → 项目讨论（只看锚定在该项目上的讨论区）；
+ *   ?teamId=    → 按课题组筛（页面头胶囊之外的第二维，工具条上的安静下拉）。
+ * 都没有 = 「全部」，照旧展示用户能看到的所有协作讨论区。
+ *
+ * 注意：作用域直接从 useRoute().query 读写，**不引 @/shell/useScope**——
+ * 本页的组件测试（test/messages-view.test.ts）把 vue-router mock 成只有
+ * useRoute / useRouter 两个导出，而壳的作用域链会连到真实 router
+ * （@/store/scope → @/api/teams → request → @/router），单测里模块一加载就崩。
+ * 这里的行为与 useScope / useSyncedScope 一致：读 URL、写回 URL、互相跟随。
+ */
+const myUserId = computed(() => userStore.userInfo?.id ?? '')
+
+function readScopeId(key: string): string {
+  const value = route.query[key]
+  return typeof value === 'string' && value ? value : ''
+}
+
+const projectId = computed(() => readScopeId('projectId'))
+const teamIdOnUrl = computed(() => readScopeId('teamId'))
+/** 带项目作用域时页面就是「项目讨论」 */
+const pageTitle = computed(() => (projectId.value ? '项目讨论' : '协作消息'))
+
+/** 我加入的课题组（筛选下拉与项目胶囊色点的选项） */
+const teams = ref<MyTeamItem[]>([])
+/** 我能看到的项目（页面头项目胶囊的选项） */
+const projects = ref<ProjectItem[]>([])
+
+/** 改作用域 = 改地址栏参数（保留 conversation / peer 等其他参数） */
+function replaceScope(patch: { projectId?: string | null; teamId?: string | null }): void {
+  const query: Record<string, string> = {}
+  for (const [key, value] of Object.entries(route.query ?? {})) {
+    if (typeof value === 'string') query[key] = value
+  }
+  if (patch.projectId !== undefined) {
+    if (patch.projectId) query.projectId = patch.projectId
+    else delete query.projectId
+  }
+  if (patch.teamId !== undefined) {
+    if (patch.teamId) query.teamId = patch.teamId
+    else delete query.teamId
+  }
+  void router.replace({ query })
+}
+
+/** 课题组筛选与地址栏 ?teamId= 互相跟随（下拉、侧栏入口、深链指向同一个组） */
+const teamFilter = ref('')
+watch(
+  teamIdOnUrl,
+  (id) => {
+    if (teamFilter.value !== id) teamFilter.value = id
+  },
+  { immediate: true }
+)
+watch(teamFilter, (id) => {
+  if (teamIdOnUrl.value !== id) replaceScope({ teamId: id || null })
+})
 
 // ---------------------------------------------------------------- 会话列表
 
@@ -41,34 +106,29 @@ const activeId = ref('')
  * 这里只留协作讨论区三类——项目讨论区 / 会议讨论区 / 任务评论。
  */
 type ScopeKey = 'all' | 'group' | 'meeting' | 'comment'
-const SCOPE_META: Record<ScopeKey, { label: string; type?: ConversationType }> = {
-  all: { label: '全部' },
-  group: { label: '项目讨论区', type: 'group' },
-  meeting: { label: '会议讨论区', type: 'meeting' },
-  comment: { label: '任务评论', type: 'comment' }
-}
+const TYPE_TABS: Array<{ key: ScopeKey; label: string; type?: ConversationType }> = [
+  { key: 'all', label: '全部' },
+  { key: 'group', label: '项目讨论区', type: 'group' },
+  { key: 'meeting', label: '会议讨论区', type: 'meeting' },
+  { key: 'comment', label: '任务评论', type: 'comment' }
+]
 const activeScope = ref<ScopeKey>('all')
-
-/**
- * 课题组筛选（Issue #68 C-1 多课题组筛选）。
- *
- * 空的表示「全部课题组」——身处多个课题组的同学需要能按组筛。
- */
-const teamFilter = ref('')
-
-/** 我加入的课题组（顶栏切换器同源） */
-const teamStore = useTeamStore()
+const activeType = computed(() => TYPE_TABS.find((tab) => tab.key === activeScope.value)?.type)
 
 const activeConversation = computed(() => conversations.value.find((c) => c.id === activeId.value))
 
-/** 按类型 Tab + 课题组筛选后的会话 */
+/** 按类型 Tab + 课题组 / 项目作用域筛选后的会话 */
 const visibleConversations = computed(() => {
-  const scope = SCOPE_META[activeScope.value]
+  const type = activeType.value
   return conversations.value.filter((c) => {
     // 私信归 /chat：本页「全部」页签也不能漏出来（#108 D3）
     if (c.type === 'private') return false
-    if (scope.type && c.type !== scope.type) return false
+    if (type && c.type !== type) return false
     if (teamFilter.value && c.teamId !== teamFilter.value) return false
+    // 项目作用域：只看锚定在该项目上的讨论区（会话的 ref 指向项目本身）
+    if (projectId.value && !(c.refType === 'project' && c.refId === projectId.value)) {
+      return false
+    }
     return true
   })
 })
@@ -289,7 +349,6 @@ async function scrollToBottom(): Promise<void> {
 const groupVisible = ref(false)
 const groupLoading = ref(false)
 const groupProjectId = ref('')
-const projects = ref<ProjectItem[]>([])
 
 /**
  * 入口接缝（线② 卡 E-1「私信 TA」）：带 /messages?peer=<userId> 进入时，
@@ -310,11 +369,9 @@ async function openPeerFromRoute(): Promise<void> {
 }
 
 function openGroupDialog(): void {
-  groupProjectId.value = ''
+  // 项目作用域下默认就选当前项目
+  groupProjectId.value = projectId.value ?? ''
   groupVisible.value = true
-  if (projects.value.length === 0) {
-    void projectsApi.fetchProjects({ page: 1, size: 100 }).then((r) => (projects.value = r.list))
-  }
 }
 
 async function handleGroupCreate(): Promise<void> {
@@ -354,13 +411,22 @@ async function openFromRoute(): Promise<void> {
 }
 
 onMounted(async () => {
-  // userInfo 只在内存，刷新后凭 token 回填（同 BasicLayout 的做法）
+  // userInfo 只在内存，刷新后凭 token 回填（同外壳顶栏的做法）
   if (userStore.token && !userStore.userInfo) {
     await authApi
       .fetchMe()
       .then((info) => userStore.setUserInfo(info))
       .catch(() => {})
   }
+  // 课题组下拉与项目胶囊的选项（顶栏切换器已不存在，这里自行拉一份）
+  void teamsApi
+    .fetchMyTeams()
+    .then((list) => (teams.value = list))
+    .catch(() => {})
+  void projectsApi
+    .fetchProjects({ page: 1, size: 100 })
+    .then((r) => (projects.value = r.list))
+    .catch(() => {})
   await loadConversations()
   // 两个直达参数都要处理：
   //   ?conversation=<id> → 本卡（线③ E-3）：从好友页 / 个人主页跳过来
@@ -379,96 +445,102 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <div class="messages-page">
-    <!-- 左栏：会话列表 -->
-    <el-card shadow="never" class="conv-card" :body-style="{ padding: 0 }">
-      <template #header>
-        <div class="conv-header">
-          <span class="conv-title">协作讨论区</span>
-          <div class="conv-actions">
-            <el-button size="small" @click="router.push('/friends')">好友</el-button>
-            <el-button size="small" @click="router.push('/chat')">私信聊天</el-button>
-            <el-button size="small" type="primary" @click="openGroupDialog">讨论区</el-button>
-          </div>
-        </div>
-      </template>
-
-      <!-- 类型 Tab + 课题组筛选（Issue #68 C-1） -->
-      <div class="conv-filters">
-        <el-radio-group v-model="activeScope" size="small">
-          <el-radio-button v-for="(meta, key) in SCOPE_META" :key="key" :value="key">
-            {{ meta.label }}
-          </el-radio-button>
-        </el-radio-group>
-        <el-select
-          v-model="teamFilter"
-          size="small"
-          clearable
-          placeholder="全部课题组"
-          class="team-filter"
-        >
-          <el-option
-            v-for="team in teamStore.teams"
-            :key="team.id"
-            :label="team.name"
-            :value="team.id"
-          />
-        </el-select>
+  <div class="pg pg--fill">
+    <!-- 页面头：与外壳 PageHead / ScopeChip 同一套类名与公式（详见 script「作用域」一节：
+         本页组件测试 mock 了 vue-router，壳的作用域组件链在单测环境加载即崩，故就地拼装） -->
+    <header class="pg-head">
+      <IconTile :icon="ICONS.Inbox" tint="violet" :size="36" />
+      <h1 class="pg-title">{{ pageTitle }}</h1>
+      <div class="pg-actions">
+        <el-button type="primary" @click="openGroupDialog">发起讨论</el-button>
       </div>
+    </header>
 
-      <div v-loading="listLoading" class="conv-list">
-        <el-empty
-          v-if="visibleConversations.length === 0 && !listLoading"
-          description="暂无会话"
-          :image-size="60"
+    <!-- 筛选：类型页签 + 课题组下拉；项目作用域下列表只有一个讨论区，不再摆筛选 -->
+    <div v-if="!projectId" class="pg-toolbar">
+      <div class="type-tabs" role="tablist" aria-label="会话类型">
+        <button
+          v-for="tab in TYPE_TABS"
+          :key="tab.key"
+          type="button"
+          class="type-chip"
+          :class="{ 'is-on': activeScope === tab.key }"
+          @click="activeScope = tab.key"
         >
-          <p class="empty-hint">点右上角「讨论区」发起第一个讨论区；私信在「私信聊天」页</p>
-        </el-empty>
+          {{ tab.label }}
+        </button>
+      </div>
+      <span class="pg-spacer"></span>
+      <el-select
+        v-model="teamFilter"
+        size="small"
+        clearable
+        placeholder="全部课题组"
+        class="team-select"
+        aria-label="按课题组筛选"
+      >
+        <el-option v-for="team in teams" :key="team.id" :label="team.name" :value="team.id" />
+      </el-select>
+    </div>
+
+    <div class="msg-layout">
+      <!-- 左栏：会话列表 -->
+      <section class="panel gx-panel msg-side" aria-label="会话列表">
         <div
-          v-for="conv in visibleConversations"
-          :key="conv.id"
-          class="conv-item"
-          :class="{ 'is-active': conv.id === activeId }"
-          @click="openConversation(conv)"
+          v-if="listLoading && visibleConversations.length === 0"
+          class="pg-skeleton side-skeleton"
+          aria-label="正在加载会话"
         >
-          <div class="conv-line">
-            <el-tag
-              size="small"
-              :type="TYPE_META[conv.type as ConversationType].tag"
-              effect="plain"
-            >
-              {{ TYPE_META[conv.type as ConversationType].label }}
-            </el-tag>
-            <span class="conv-name">
-              {{ conv.title || TYPE_META[conv.type as ConversationType].label }}
-            </span>
-            <!-- 课题组标签（Issue #68 C-1）：同一会话在不同人视角下所属组可能不同 -->
-            <el-tag v-if="conv.teamName" size="small" type="info" effect="plain">
-              {{ conv.teamName }}
-            </el-tag>
-            <el-badge
-              v-if="conv.unreadCount > 0"
-              :value="conv.unreadCount > 99 ? '99+' : conv.unreadCount"
-              class="conv-badge"
-            />
-          </div>
-          <div class="conv-preview">
-            <span class="preview-text">{{ conv.lastMessage || '还没有消息' }}</span>
-            <span class="preview-time">{{ conv.lastMessageAt || conv.updatedAt }}</span>
+          <i v-for="n in 5" :key="n"></i>
+        </div>
+        <div v-else-if="visibleConversations.length === 0" class="side-empty">
+          <EmptyState
+            :icon="Inbox"
+            tint="violet"
+            :title="projectId ? '该项目还没有讨论区' : '还没有会话'"
+          >
+            <el-button type="primary" @click="openGroupDialog">发起讨论</el-button>
+          </EmptyState>
+        </div>
+        <div v-else class="conv-list">
+          <div
+            v-for="conv in visibleConversations"
+            :key="conv.id"
+            class="conv-item"
+            :class="{ 'is-active': conv.id === activeId }"
+            @click="openConversation(conv)"
+          >
+            <div class="conv-line">
+              <el-tag
+                size="small"
+                :type="TYPE_META[conv.type as ConversationType].tag"
+                effect="plain"
+              >
+                {{ TYPE_META[conv.type as ConversationType].label }}
+              </el-tag>
+              <span class="conv-name">
+                {{ conv.title || TYPE_META[conv.type as ConversationType].label }}
+              </span>
+              <!-- 课题组标签（Issue #68 C-1）：同一会话在不同人视角下所属组可能不同 -->
+              <span v-if="conv.teamName" class="conv-team">{{ conv.teamName }}</span>
+              <el-badge
+                v-if="conv.unreadCount > 0"
+                :value="conv.unreadCount > 99 ? '99+' : conv.unreadCount"
+                class="conv-badge"
+              />
+            </div>
+            <div class="conv-preview">
+              <span class="preview-text">{{ conv.lastMessage || '还没有消息' }}</span>
+              <span class="preview-time">{{ conv.lastMessageAt || conv.updatedAt }}</span>
+            </div>
           </div>
         </div>
-      </div>
-    </el-card>
+      </section>
 
-    <!-- 右栏：消息区 -->
-    <el-card
-      shadow="never"
-      class="chat-card"
-      :body-style="{ padding: 0, display: 'flex', flexDirection: 'column', height: '100%' }"
-    >
-      <template #header>
-        <div class="chat-header">
-          <template v-if="activeConversation">
+      <!-- 右栏：消息区 -->
+      <section class="panel gx-panel msg-main">
+        <template v-if="activeConversation">
+          <header class="msg-head">
             <el-tag
               size="small"
               :type="TYPE_META[activeConversation.type as ConversationType].tag"
@@ -476,108 +548,135 @@ onBeforeUnmount(() => {
             >
               {{ TYPE_META[activeConversation.type as ConversationType].label }}
             </el-tag>
-            <span class="chat-name">
+            <h2 class="msg-title">
               {{
                 activeConversation.title ||
                 TYPE_META[activeConversation.type as ConversationType].label
               }}
+            </h2>
+            <span v-if="activeConversation.teamName" class="msg-team">
+              {{ activeConversation.teamName }}
             </span>
-          </template>
-          <span v-else class="chat-name muted">选择左侧会话开始</span>
-          <span class="chat-hint">消息不计入参与度统计</span>
-        </div>
-      </template>
+          </header>
 
-      <div v-if="activeConversation" class="chat-body">
-        <div ref="scrollRef" v-loading="messagesLoading" class="msg-scroll">
-          <el-empty
-            v-if="messages.length === 0 && !messagesLoading"
-            description="还没有消息，发第一条吧"
-            :image-size="60"
-          />
-          <div
-            v-for="msg in messages"
-            :key="msg.id"
-            class="msg-row"
-            :class="{ 'is-mine': msg.senderId === myUserId }"
-          >
-            <div class="msg-bubble">
-              <div v-if="msg.senderId !== myUserId" class="msg-sender">{{ msg.senderName }}</div>
-              <div class="msg-content">{{ msg.content }}</div>
-              <!-- 文件消息（线③ 收尾）：附件卡片；附件被删除时后端不下发 file，降级为纯文本 -->
-              <a
-                v-if="msg.msgType === 'file' && msg.file"
-                class="msg-file"
-                :href="msg.file.url"
-                target="_blank"
-                rel="noopener noreferrer"
-                :download="msg.file.originalName"
+          <div ref="scrollRef" class="msg-scroll">
+            <div v-if="messagesLoading" class="pg-skeleton msg-skeleton" aria-label="正在加载消息">
+              <i v-for="n in 4" :key="n"></i>
+            </div>
+            <EmptyState
+              v-else-if="messages.length === 0"
+              :icon="MessageCircle"
+              tint="violet"
+              title="还没有消息，发第一条吧"
+            />
+            <TransitionGroup v-else name="list" tag="div" class="msg-flow">
+              <div
+                v-for="msg in messages"
+                :key="msg.id"
+                class="msg-row"
+                :class="{ 'is-mine': msg.senderId === myUserId }"
               >
-                <span class="msg-file-icon" aria-hidden="true">📎</span>
-                <span class="msg-file-name">{{ msg.file.originalName }}</span>
-                <span class="msg-file-size">{{ formatFileSize(msg.file.size) }}</span>
-              </a>
-              <!-- 引用卡片（Issue #70 C-2）：引用项目 / 成果 / 文献，新标签页打开 -->
-              <MessageRefCard :message="msg" />
-              <div class="msg-time">{{ msg.createdAt }}</div>
+                <UserLink
+                  :id="msg.senderId"
+                  :name="msg.senderName || '?'"
+                  :size="28"
+                  class="msg-avatar"
+                />
+                <div class="msg-body">
+                  <div class="msg-meta">
+                    <UserLink :id="msg.senderId" :name="msg.senderName">
+                      <b>{{ msg.senderName }}</b>
+                    </UserLink>
+                    <span class="msg-time">{{ msg.createdAt }}</span>
+                  </div>
+                  <div class="msg-zone">
+                    <div class="msg-content">{{ msg.content }}</div>
+                    <!-- 文件消息（线③ 收尾）：附件卡片；附件被删除时后端不下发 file，降级为纯文本 -->
+                    <a
+                      v-if="msg.msgType === 'file' && msg.file"
+                      class="msg-file"
+                      :href="msg.file.url"
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      :download="msg.file.originalName"
+                    >
+                      <Paperclip :size="14" aria-hidden="true" />
+                      <span class="msg-file-name">{{ msg.file.originalName }}</span>
+                      <span class="msg-file-size">{{ formatFileSize(msg.file.size) }}</span>
+                    </a>
+                    <!-- 引用（Issue #70 C-2）：引用项目 / 成果 / 文献，新标签页打开 -->
+                    <MessageRefCard :message="msg" />
+                  </div>
+                </div>
+              </div>
+            </TransitionGroup>
+          </div>
+
+          <div class="msg-input">
+            <!-- 只读会话（会议已结束/已删除）：禁用输入框并说明原因。
+                 不这样做的话，用户在这里选附件 → 回车，会先上传成功再被 403 拒掉，
+                 file 表里多一行没人引用的孤儿文件。 -->
+            <p v-if="activeReadOnly" class="msg-readonly-hint">
+              {{ activeReadOnlyReason || '该讨论区只读，不能发言' }}
+            </p>
+            <!-- 待发送的附件（线③ 收尾）：显示在输入框上方，点发送才真正上传 -->
+            <div v-if="pendingFile" class="msg-pending-file">
+              <Paperclip :size="14" aria-hidden="true" />
+              <span class="msg-file-name">{{ pendingFile.name }}</span>
+              <span class="msg-file-size">{{ formatFileSize(pendingFile.size) }}</span>
+              <el-button link type="danger" @click="handleFileRemove">移除</el-button>
+            </div>
+            <el-input
+              v-model="draft"
+              type="textarea"
+              :rows="2"
+              maxlength="2000"
+              :disabled="activeReadOnly"
+              :placeholder="
+                activeReadOnly
+                  ? activeReadOnlyReason || '该讨论区只读，不能发言'
+                  : '输入消息，Enter 发送，Shift+Enter 换行'
+              "
+              @keydown.enter.exact.prevent="handleSend"
+            />
+            <div class="msg-tools">
+              <el-upload
+                ref="uploadRef"
+                class="msg-upload"
+                :auto-upload="false"
+                :show-file-list="false"
+                :on-change="handleFileChange"
+              >
+                <el-button :disabled="!activeId || activeReadOnly">
+                  <Paperclip :size="14" aria-hidden="true" />
+                  <span class="msg-upload-text">附件</span>
+                </el-button>
+              </el-upload>
+              <!-- 引用选择器（Issue #70 C-2） -->
+              <MessageRefPicker v-model="pendingRef" :disabled="!activeId || activeReadOnly" />
+              <span class="tools-spacer"></span>
+              <el-button
+                type="primary"
+                :loading="sending"
+                :disabled="!draft.trim() || !activeId || activeReadOnly"
+                @click="handleSend"
+              >
+                发送
+              </el-button>
             </div>
           </div>
-        </div>
-        <div class="msg-input">
-          <!-- 只读会话（会议已结束/已删除）：禁用输入框并说明原因。
-               不这样做的话，用户在这里选附件 → 回车，会先上传成功再被 403 拒掉，
-               file 表里多一行没人引用的孤儿文件。 -->
-          <p v-if="activeReadOnly" class="msg-readonly-hint">
-            {{ activeReadOnlyReason || '该讨论区只读，不能发言' }}
-          </p>
-          <!-- 待发送的附件（线③ 收尾）：显示在输入框上方，点发送才真正上传 -->
-          <div v-if="pendingFile" class="msg-pending-file">
-            <span class="msg-file-icon" aria-hidden="true">📎</span>
-            <span class="msg-file-name">{{ pendingFile.name }}</span>
-            <span class="msg-file-size">{{ formatFileSize(pendingFile.size) }}</span>
-            <el-button link type="danger" @click="handleFileRemove">移除</el-button>
-          </div>
-          <el-input
-            v-model="draft"
-            type="textarea"
-            :rows="2"
-            maxlength="2000"
-            :disabled="activeReadOnly"
-            :placeholder="
-              activeReadOnly
-                ? activeReadOnlyReason || '该讨论区只读，不能发言'
-                : '输入消息，Enter 发送，Shift+Enter 换行'
-            "
-            @keydown.enter.exact.prevent="handleSend"
-          />
-          <el-upload
-            ref="uploadRef"
-            class="msg-upload"
-            :auto-upload="false"
-            :show-file-list="false"
-            :on-change="handleFileChange"
-          >
-            <el-button :disabled="!activeId || activeReadOnly">
-              <span aria-hidden="true">📎</span>
-              <span class="msg-upload-text">附件</span>
-            </el-button>
-          </el-upload>
-          <!-- 引用选择器（Issue #70 C-2） -->
-          <MessageRefPicker v-model="pendingRef" :disabled="!activeId || activeReadOnly" />
-          <el-button
-            type="primary"
-            :loading="sending"
-            :disabled="!draft.trim() || !activeId || activeReadOnly"
-            @click="handleSend"
-          >
-            发送
-          </el-button>
-        </div>
-      </div>
-      <div v-else class="chat-empty">
-        <el-empty description="从左侧选择一个讨论区，或新建项目讨论区" />
-      </div>
-    </el-card>
+        </template>
+        <EmptyState
+          v-else
+          class="msg-none"
+          :icon="MessagesSquare"
+          tint="violet"
+          title="从左侧选择一个讨论区"
+        >
+          <el-button type="primary" @click="openGroupDialog">发起讨论</el-button>
+        </EmptyState>
+      </section>
+    </div>
 
     <!-- 进入项目讨论区 -->
     <el-dialog v-model="groupVisible" title="项目讨论区" width="440px">
@@ -601,304 +700,349 @@ onBeforeUnmount(() => {
 </template>
 
 <style scoped>
-.messages-page {
+/* 两栏填满页头以下的空间，各自在内部滚动（外壳占视口，页面不再算高度） */
+.msg-layout {
   display: flex;
-  gap: 16px;
-  height: calc(100vh - 140px);
-  align-items: stretch;
-}
-
-.conv-card {
-  width: 320px;
-  flex-shrink: 0;
-  display: flex;
-  flex-direction: column;
-}
-
-.conv-card :deep(.el-card__body) {
   flex: 1;
+  gap: 12px;
+  min-height: 0;
+}
+.msg-side {
+  flex: none;
+  width: 320px;
+  min-height: 0;
+  padding: 0;
   overflow: hidden;
 }
-
-.conv-header {
+.msg-main {
   display: flex;
+  flex: 1;
   flex-direction: column;
-  align-items: stretch;
-  gap: 10px;
-}
-
-.conv-title {
   min-width: 0;
-  font-size: 14px;
-  font-weight: 500;
-  line-height: 1.4;
+  min-height: 0;
+  padding: 0;
 }
 
-.conv-actions {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+/* ---- 工具条 ---- */
+.type-tabs {
+  display: flex;
+  flex-wrap: wrap;
   gap: 6px;
 }
+.type-chip {
+  height: 28px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: 999px;
+  font: inherit;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--gx-ink-2);
+  background: rgb(255 255 255 / 46%);
+  box-shadow: inset 0 0 0 1px rgb(255 255 255 / 70%);
+  cursor: pointer;
+  transition:
+    background-color 160ms ease,
+    box-shadow 160ms ease,
+    color 160ms ease;
+}
+.type-chip:hover {
+  background: rgb(255 255 255 / 66%);
+}
+.type-chip.is-on {
+  background: rgb(37 99 235 / 12%);
+  box-shadow: inset 0 0 0 1.5px var(--gx-cobalt);
+  color: var(--gx-ink);
+}
+.team-select {
+  width: 168px;
+}
 
-.conv-actions :deep(.el-button) {
+/* 项目胶囊的下拉面板挂在 body 下（.dsh 的同名规则够不着），这里按 scoped 再描一遍 */
+.scope-option {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
   min-width: 0;
-  margin-left: 0;
-  padding-right: 6px;
-  padding-left: 6px;
+}
+.scope-dot {
+  flex: none;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
 }
 
-/* 类型 Tab + 课题组筛选（Issue #68 C-1） */
-.conv-filters {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  padding: 8px 12px;
-  border-bottom: 1px solid #ebeef5;
+/* ---- 左栏：会话列表 ---- */
+.side-skeleton {
+  padding: 12px 14px;
 }
-
-.team-filter {
-  width: 100%;
+.side-skeleton i {
+  height: 40px;
+  border-radius: 10px;
 }
-
+.side-empty {
+  padding: 12px;
+}
 .conv-list {
   height: 100%;
   overflow-y: auto;
 }
-
-.empty-hint {
-  margin: 4px 0 0;
-  font-size: 12px;
-  color: #909399;
-}
-
 .conv-item {
   padding: 10px 14px;
+  border-bottom: 1px solid rgb(95 106 142 / 10%);
   cursor: pointer;
-  border-bottom: 1px solid #f0f0f0;
+  transition: background-color 160ms ease;
 }
-
 .conv-item:hover {
-  background: #f5f7fa;
+  background: rgb(255 255 255 / 50%);
 }
-
 .conv-item.is-active {
-  background: #ecf5ff;
+  background: rgb(37 99 235 / 8%);
+  box-shadow: inset 2px 0 0 var(--gx-cobalt);
 }
-
 .conv-line {
   display: flex;
   align-items: center;
   gap: 6px;
+  min-width: 0;
 }
-
+.conv-line .el-tag {
+  flex: none;
+}
 .conv-name {
   flex: 1;
+  min-width: 0;
   overflow: hidden;
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--gx-ink);
   text-overflow: ellipsis;
   white-space: nowrap;
-  font-size: 13px;
-  font-weight: 500;
-  color: #303133;
 }
-
+.conv-team {
+  flex: none;
+  max-width: 88px;
+  overflow: hidden;
+  font-size: 12px;
+  color: var(--gx-ink-3);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.conv-badge {
+  flex: none;
+}
 .conv-preview {
-  margin-top: 4px;
   display: flex;
-  justify-content: space-between;
   gap: 8px;
+  justify-content: space-between;
+  margin-top: 4px;
 }
-
 .preview-text {
   flex: 1;
+  min-width: 0;
   overflow: hidden;
+  font-size: 12px;
+  color: var(--gx-ink-3);
   text-overflow: ellipsis;
   white-space: nowrap;
-  font-size: 12px;
-  color: #909399;
 }
-
 .preview-time {
-  font-size: 11px;
-  color: #c0c4cc;
-  flex-shrink: 0;
+  flex: none;
+  font-size: 12px;
+  color: var(--gx-ink-4);
 }
 
-.chat-card {
-  flex: 1;
-  min-width: 0;
+/* ---- 右栏：头部 ---- */
+.msg-head {
   display: flex;
-  flex-direction: column;
-}
-
-.chat-card :deep(.el-card__body) {
-  flex: 1;
-  min-height: 0;
-}
-
-.chat-header {
-  display: flex;
+  flex: none;
   align-items: center;
   gap: 8px;
+  min-width: 0;
+  padding: 12px 16px;
+  border-bottom: 1px solid rgb(95 106 142 / 14%);
 }
-
-.chat-name {
-  font-size: 14px;
-  font-weight: 500;
-  color: #303133;
+.msg-title {
+  overflow: hidden;
+  margin: 0;
+  font-size: 15px;
+  font-weight: 700;
+  color: var(--gx-ink);
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
-
-.chat-hint {
-  margin-left: auto;
+.msg-team {
+  flex: none;
+  overflow: hidden;
   font-size: 12px;
-  color: #c0c4cc;
+  color: var(--gx-ink-3);
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
-.muted {
-  color: #909399;
-  font-weight: 400;
-}
-
-.chat-body {
-  flex: 1;
-  min-height: 0;
-  display: flex;
-  flex-direction: column;
-}
-
+/* ---- 右栏：消息流 ---- */
 .msg-scroll {
   flex: 1;
+  min-height: 0;
   overflow-y: auto;
   padding: 14px 16px;
 }
-
+.msg-skeleton i {
+  height: 44px;
+  border-radius: 10px;
+}
+.msg-none {
+  flex: 1;
+  justify-items: center;
+  align-content: center;
+}
+.msg-flow {
+  display: grid;
+  gap: 14px;
+}
 .msg-row {
   display: flex;
-  margin-bottom: 10px;
+  gap: 10px;
+  min-width: 0;
 }
-
-.msg-row.is-mine {
-  justify-content: flex-end;
+.msg-avatar {
+  flex: none;
+  margin-top: 2px;
 }
-
-.msg-bubble {
-  max-width: 72%;
-  padding: 8px 12px;
-  background: #f4f4f5;
-  border-radius: 8px;
+.msg-body {
+  flex: 1;
+  min-width: 0;
 }
-
-.is-mine .msg-bubble {
-  background: #ecf5ff;
+.msg-meta {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
 }
-
-.msg-sender {
+.msg-meta b {
+  overflow: hidden;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--gx-ink-2);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.msg-time {
+  flex: none;
   font-size: 12px;
-  color: #909399;
-  margin-bottom: 2px;
+  color: var(--gx-ink-4);
 }
-
+/* 自己发的消息用项目色浅浅铺一层；别人的就写在玻璃上 */
+.is-mine .msg-zone {
+  padding: 8px 12px;
+  border-radius: var(--gx-r-sm);
+  background: rgb(37 99 235 / 8%);
+}
 .msg-content {
-  font-size: 14px;
-  color: #303133;
+  font-size: 13.5px;
   line-height: 1.6;
+  color: var(--gx-ink);
   white-space: pre-wrap;
   word-break: break-word;
 }
-
-/* 附件卡片（线③ 收尾） */
+/* 附件：一块带发丝边的浅色区，不是气泡里再套卡 */
 .msg-file {
   display: inline-flex;
   align-items: center;
   gap: 6px;
+  max-width: 100%;
   margin-top: 6px;
   padding: 6px 10px;
-  background: #ffffff;
-  border: 1px solid #dcdfe6;
-  border-radius: 6px;
-  color: #409eff;
+  border-radius: var(--gx-r-sm);
+  background: rgb(255 255 255 / 55%);
+  box-shadow: inset 0 0 0 1px rgb(95 106 142 / 16%);
+  font-size: 12.5px;
+  color: var(--gx-indigo);
   text-decoration: none;
-  font-size: 13px;
-  max-width: 100%;
+  transition: box-shadow 160ms ease;
 }
-
 .msg-file:hover {
-  border-color: #409eff;
+  box-shadow: inset 0 0 0 1.5px rgb(79 70 229 / 45%);
 }
-
-.msg-file-icon {
-  font-size: 14px;
+.msg-file :deep(svg) {
+  flex: none;
 }
-
 .msg-file-name {
-  color: #303133;
   overflow: hidden;
+  max-width: 220px;
+  font-weight: 600;
+  color: var(--gx-ink);
   text-overflow: ellipsis;
   white-space: nowrap;
-  max-width: 220px;
 }
-
 .msg-file-size {
-  color: #909399;
+  flex: none;
   font-size: 12px;
-  flex-shrink: 0;
+  color: var(--gx-ink-3);
 }
 
-/* 待发送的附件（选中但还没上传） */
+/* ---- 右栏：输入区 ---- */
+.msg-input {
+  display: grid;
+  flex: none;
+  gap: 8px;
+  padding: 10px 14px 12px;
+  border-top: 1px solid rgb(95 106 142 / 14%);
+}
+.msg-readonly-hint {
+  margin: 0;
+  font-size: 12px;
+  color: var(--gx-ink-3);
+}
 .msg-pending-file {
   display: flex;
   align-items: center;
   gap: 8px;
-  width: 100%;
-  padding: 4px 0;
-  font-size: 13px;
+  padding: 6px 10px;
+  border-radius: var(--gx-r-sm);
+  background: rgb(255 255 255 / 55%);
+  box-shadow: inset 0 0 0 1px rgb(95 106 142 / 16%);
+  font-size: 12.5px;
 }
-
-/* 只读会话的说明（线③ PR #51 评审） */
-.msg-readonly-hint {
-  margin: 0 0 2px;
-  width: 100%;
-  color: #909399;
-  font-size: 12px;
-}
-
-.msg-pending-file .msg-file-name {
-  color: #303133;
-}
-
-.msg-time {
-  margin-top: 2px;
-  font-size: 11px;
-  color: #c0c4cc;
-  text-align: right;
-}
-
-.msg-input {
-  display: flex;
-  gap: 10px;
-  padding: 10px 12px;
-  border-top: 1px solid #f0f0f0;
-  align-items: flex-end;
-  flex-wrap: wrap;
-}
-
-.msg-upload-text {
-  margin-left: 4px;
-}
-
-.chat-empty {
-  flex: 1;
+.msg-tools {
   display: flex;
   align-items: center;
-  justify-content: center;
+  gap: 8px;
+}
+.msg-upload {
+  flex: none;
+}
+.msg-upload :deep(.el-button) {
+  margin-right: 0;
+}
+.msg-upload :deep(.el-button + .el-button) {
+  margin-left: 0;
+}
+.tools-spacer {
+  flex: 1;
+}
+.msg-input :deep(.el-textarea__inner) {
+  min-height: 44px;
+  resize: vertical;
 }
 
+/* ---- 弹窗 ---- */
 .full-width {
   width: 100%;
 }
-
 .dialog-hint {
   margin: 10px 0 0;
   font-size: 12px;
-  color: #909399;
+  color: var(--gx-ink-3);
+}
+
+@media (max-width: 900px) {
+  .msg-layout {
+    flex-direction: column;
+  }
+  .msg-side {
+    width: auto;
+    flex: none;
+    max-height: 40vh;
+  }
 }
 </style>

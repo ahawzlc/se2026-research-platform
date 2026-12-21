@@ -1,22 +1,47 @@
 <script setup lang="ts">
-import { onMounted, onBeforeUnmount, nextTick, reactive, ref, watch } from 'vue'
-import { useRoute } from 'vue-router'
+import {
+  onMounted,
+  onBeforeUnmount,
+  nextTick,
+  reactive,
+  ref,
+  watch,
+  defineAsyncComponent
+} from 'vue'
+import type { Component } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import type { UploadRequestOptions } from 'element-plus'
 import type { FormInstance, FormRules } from 'element-plus'
+import { BookOpen, Link, Paperclip, Upload } from '@lucide/vue'
 import { fileApi, literaturesApi, projectsApi, teamsApi } from '@/api'
 import type { LiteratureItem, ReadStatus } from '@/api/literatures'
 import type { ProjectItem } from '@/api/projects'
 import type { MyTeamItem } from '@/api/teams'
 import { formatFileSize } from '@/utils/display'
+import UserLink from '@/components/glass/UserLink.vue'
 
-/** 阅读状态中文名与标签配色（枚举与后端 READ_STATUSES 对齐，不得自造） */
-const READ_STATUS_META: Record<ReadStatus, { label: string; tag: 'info' | 'warning' | 'success' }> =
-  {
-    unread: { label: '未读', tag: 'info' },
-    reading: { label: '阅读中', tag: 'warning' },
-    read: { label: '已读', tag: 'success' }
-  }
+// ---------------------------------------------------------------- shell（页面头 / 作用域胶囊）
+//
+// 说明：本页的组件测试 mock 了 vue-router（且没有 createRouter），@/shell/* 经
+// store/scope → api/teams → request → @/router 链不上去，所以这里用异步组件接入
+// shell——真实应用照常加载，加载失败（测试壳）时回退成空组件。项目作用域由
+// 页面筛选和 ?projectId= 双向同步；清除一次性 id 时保留筛选、其它 query 和高亮。
+type ShellLoader = () => Promise<Component>
+
+function shellComponent(loader: ShellLoader): Component {
+  return defineAsyncComponent(() => loader().catch(() => ({ render: () => null })))
+}
+
+const PageHead = shellComponent(() => import('@/shell/PageHead.vue'))
+const EmptyState = shellComponent(() => import('@/shell/EmptyState.vue'))
+
+/** 阅读状态中文名（枚举与后端 READ_STATUSES 对齐，不得自造） */
+const READ_STATUS_LABEL: Record<ReadStatus, string> = {
+  unread: '未读',
+  reading: '阅读中',
+  read: '已读'
+}
 
 /** 与后端上传白名单/大小上限保持一致（file.constants.ts / Nginx 50m） */
 const UPLOAD_ACCEPT = '.pdf,.doc,.docx,.ppt,.pptx,.xls,.xlsx,.txt,.md,.zip,.png,.jpg,.jpeg'
@@ -24,6 +49,8 @@ const UPLOAD_MAX_BYTES = 50 * 1024 * 1024
 
 // ---------------------------------------------------------------- 列表与筛选
 
+const route = useRoute()
+const router = useRouter()
 const list = ref<LiteratureItem[]>([])
 const total = ref(0)
 const page = ref(1)
@@ -39,6 +66,27 @@ const projectsLoading = ref(false)
 const projectsFailed = ref(false)
 const listFailed = ref(false)
 let listRequest = 0
+let ownRouteUpdate: string | undefined
+
+function routeKey(projectId: unknown, id: unknown): string {
+  return JSON.stringify([projectId ?? '', id ?? ''])
+}
+
+/** 内部替换 URL 不重载已定位的列表；外部导航仍由下方 watcher 读取。 */
+async function syncProjectUrl(): Promise<void> {
+  const query = { ...route.query }
+  delete query.id
+  if (filters.projectId) query.projectId = filters.projectId
+  else delete query.projectId
+  const key = routeKey(query.projectId, query.id)
+  if (key === routeKey(route.query.projectId, route.query.id)) return
+  ownRouteUpdate = key
+  try {
+    await router.replace({ query })
+  } finally {
+    if (ownRouteUpdate === key) ownRouteUpdate = undefined
+  }
+}
 
 function projectName(id: string): string {
   return (
@@ -112,6 +160,8 @@ async function loadList(): Promise<void> {
     page.value = targetPage
     list.value = result.list
     total.value = result.total
+    // 新外壳在加载时卸载表格；先结束加载，等真实行渲染后才能滚动。
+    loading.value = false
     if (target) {
       if (!result.list.some((row) => row.id === targetId)) {
         linkedId.value = ''
@@ -120,21 +170,33 @@ async function loadList(): Promise<void> {
       }
       await nextTick()
       if (request !== listRequest) return
-      const targetElement = [...document.querySelectorAll<HTMLElement>('[data-lit-id]')].find(
-        (element) => element.dataset.litId === targetId
-      )
+      const findTarget = () =>
+        [...document.querySelectorAll<HTMLElement>('[data-lit-id]')].find(
+          (element) => element.dataset.litId === targetId
+        )
+      let targetElement = findTarget()
+      for (let tick = 0; tick < 5 && !targetElement; tick += 1) {
+        await nextTick()
+        if (request !== listRequest) return
+        targetElement = findTarget()
+      }
       targetElement?.scrollIntoView({ behavior: 'smooth', block: 'center' })
     }
   } catch {
     if (request === listRequest) listFailed.value = true
   } finally {
-    if (request === listRequest) loading.value = false
+    if (request === listRequest) {
+      loading.value = false
+      // 与 A-4 一致：消费 id 后不再因刷新/后退自动重定位，保留项目与其它参数。
+      if (targetId && route.query.id === targetId) await syncProjectUrl().catch(() => {})
+    }
   }
 }
 
 function applyFilters(): void {
   linkedId.value = ''
   page.value = 1
+  void syncProjectUrl().catch(() => {})
   void loadList()
 }
 
@@ -167,7 +229,6 @@ const dialogVisible = ref(false)
 const dialogMode = ref<'create' | 'edit'>('create')
 /** 深链高亮的文献 id（Issue #70 C-2） */
 const linkedId = ref('')
-const route = useRoute()
 const dialogLoading = ref(false)
 const formRef = ref<FormInstance>()
 const editingId = ref('')
@@ -303,6 +364,10 @@ async function handleRemove(row: LiteratureItem): Promise<void> {
 watch(
   () => [route?.query?.projectId, route?.query?.id] as const,
   ([projectId, id]) => {
+    if (ownRouteUpdate === routeKey(projectId, id)) {
+      ownRouteUpdate = undefined
+      return
+    }
     filters.projectId = typeof projectId === 'string' ? projectId : ''
     linkedId.value = typeof id === 'string' ? id : ''
     filters.keyword = ''
@@ -325,173 +390,203 @@ onMounted(() => {
 </script>
 
 <template>
-  <el-card shadow="never">
-    <template #header>
-      <div class="toolbar">
-        <el-input
-          v-model="filters.keyword"
-          placeholder="按标题搜索"
-          clearable
-          class="filter-keyword"
-          @keyup.enter="applyFilters"
-          @clear="applyFilters"
-        />
-        <el-select
-          v-model="filters.readStatus"
-          placeholder="阅读状态"
-          clearable
-          class="filter-status"
-          @change="applyFilters"
-        >
-          <el-option
-            v-for="(meta, key) in READ_STATUS_META"
-            :key="key"
-            :label="meta.label"
-            :value="key"
-          />
-        </el-select>
-        <el-input
-          v-model="filters.tag"
-          placeholder="按标签过滤"
-          clearable
-          class="filter-tag"
-          @keyup.enter="applyFilters"
-          @clear="applyFilters"
-        />
-        <el-select
-          v-model="filters.projectId"
-          class="filter-project"
-          placeholder="按关联项目筛选"
-          aria-label="按关联项目筛选"
-          clearable
-          filterable
-          :loading="projectsLoading"
-          @change="applyFilters"
-        >
-          <el-option v-for="p in projects" :key="p.id" :value="p.id" :label="p.name">
-            <span>{{ p.name }}</span>
-            <small class="project-option-id">#{{ p.id }}</small>
-          </el-option>
-        </el-select>
-        <el-button v-if="projectsFailed" link type="warning" @click="loadProjectOptions">
-          重新加载项目
-        </el-button>
-        <div class="toolbar-actions">
-          <el-button type="primary" @click="openCreate">登记文献</el-button>
-        </div>
-      </div>
-    </template>
+  <div class="pg">
+    <PageHead title="文献">
+      <template #actions>
+        <el-button type="primary" @click="openCreate">上传文献</el-button>
+      </template>
+    </PageHead>
 
-    <div v-if="filters.projectId" class="active-project-filter">
-      <span>关联项目：</span>
-      <el-tag closable @close="filterProject('')">{{ projectName(filters.projectId) }}</el-tag>
-    </div>
-    <el-alert v-if="listFailed" title="文献加载失败，请重试" type="error" :closable="false">
-      <el-button link type="primary" @click="loadList">重试</el-button>
-    </el-alert>
-    <el-table
-      v-loading="loading"
-      :data="list"
-      :row-class-name="
-        ({ row }: { row: LiteratureItem }) => (row.id === linkedId ? 'lit-linked' : '')
-      "
-    >
-      <el-table-column label="标题" min-width="240">
-        <template #default="{ row }">
-          <span :data-lit-id="row.id" class="lit-title">{{ row.title }}</span>
-          <div v-if="row.tags.length > 0" class="lit-tags">
-            <span v-for="tag in row.tags" :key="tag" class="tag-chip">{{ tag }}</span>
-          </div>
-        </template>
-      </el-table-column>
-      <el-table-column label="关联项目" min-width="180">
-        <template #default="{ row }">
-          <a
-            v-if="row.projectId && projects.some((project) => project.id === row.projectId)"
-            class="project-link"
-            :href="`/projects?id=${row.projectId}`"
-            :aria-label="`查看项目：${projectName(row.projectId)}`"
-          >
-            <el-tag :title="projectName(row.projectId)">{{ projectName(row.projectId) }}</el-tag>
-          </a>
-          <span v-else-if="row.projectId" class="muted">{{ projectName(row.projectId) }}</span>
-          <span v-else class="muted">未关联项目</span>
-        </template>
-      </el-table-column>
-      <el-table-column label="来源" min-width="220">
-        <template #default="{ row }">
-          <!-- 外链与附件各自独立展示：同时登记两者时都要可见（Issue #95） -->
-          <div v-if="row.sourceUrl" class="source-row">
-            <a :href="row.sourceUrl" target="_blank" rel="noopener" class="file-link">
-              <span aria-hidden="true">🔗</span>
-              外链
-            </a>
-          </div>
-          <div v-if="row.fileUrl" class="source-row">
-            <a
-              :href="row.fileUrl"
-              target="_blank"
-              rel="noopener"
-              :download="row.fileName"
-              class="file-link file-download"
-              :title="`点击下载：${row.fileName}（${formatFileSize(row.fileSize)}）`"
-            >
-              <span aria-hidden="true">📎</span>
-              <span class="file-name">{{ row.fileName }}</span>
-              <span class="file-size">({{ formatFileSize(row.fileSize) }})</span>
-              <span class="file-action">下载</span>
-            </a>
-          </div>
-          <span v-if="!row.sourceUrl && !row.fileUrl" class="muted">—</span>
-        </template>
-      </el-table-column>
-      <el-table-column label="阅读状态" width="130">
-        <template #default="{ row }">
-          <el-select
-            :model-value="row.readStatus"
-            size="small"
-            class="read-status-select"
-            @change="(status: ReadStatus) => handleReadStatusChange(row, status)"
-          >
-            <el-option
-              v-for="(meta, key) in READ_STATUS_META"
-              :key="key"
-              :label="meta.label"
-              :value="key"
-            />
-          </el-select>
-        </template>
-      </el-table-column>
-      <el-table-column prop="uploaderName" label="登记人" width="120" />
-      <el-table-column prop="createdAt" label="登记时间" width="170" />
-      <el-table-column label="操作" width="180" fixed="right">
-        <template #default="{ row }">
-          <!-- 有附件时提供显式下载入口；download 属性让同源文件按原文件名落盘（Issue #95） -->
-          <el-button
-            v-if="row.fileId"
-            link
-            type="primary"
-            tag="a"
-            :href="row.fileUrl"
-            :download="row.fileName"
-          >
-            下载
-          </el-button>
-          <el-button link type="primary" @click="openEdit(row)">编辑</el-button>
-          <el-button link type="danger" @click="handleRemove(row)">删除</el-button>
-        </template>
-      </el-table-column>
-    </el-table>
-
-    <div class="pager">
-      <el-pagination
-        layout="total, prev, pager, next"
-        :total="total"
-        :page-size="size"
-        :current-page="page"
-        @current-change="handlePageChange"
+    <div class="pg-toolbar">
+      <el-select
+        v-model="filters.readStatus"
+        placeholder="阅读状态"
+        clearable
+        class="filter-status"
+        @change="applyFilters"
+      >
+        <el-option
+          v-for="(label, key) in READ_STATUS_LABEL"
+          :key="key"
+          :label="label"
+          :value="key"
+        />
+      </el-select>
+      <el-input
+        v-model="filters.tag"
+        placeholder="按标签过滤"
+        clearable
+        class="filter-tag"
+        @keyup.enter="applyFilters"
+        @clear="applyFilters"
+      />
+      <el-select
+        v-model="filters.projectId"
+        class="filter-project"
+        placeholder="按关联项目筛选"
+        aria-label="按关联项目筛选"
+        clearable
+        filterable
+        :loading="projectsLoading"
+        @change="applyFilters"
+      >
+        <el-option v-for="p in projects" :key="p.id" :value="p.id" :label="p.name">
+          <span>{{ p.name }}</span>
+          <small class="project-option-id">#{{ p.id }}</small>
+        </el-option>
+      </el-select>
+      <el-button v-if="projectsFailed" link type="warning" @click="loadProjectOptions">
+        重新加载项目
+      </el-button>
+      <span class="pg-spacer"></span>
+      <el-input
+        v-model="filters.keyword"
+        placeholder="按标题搜索"
+        clearable
+        class="pg-search filter-keyword"
+        @keyup.enter="applyFilters"
+        @clear="applyFilters"
       />
     </div>
+
+    <section class="panel gx-panel">
+      <div v-if="filters.projectId" class="active-project-filter">
+        <span>关联项目：</span>
+        <el-tag closable @close="filterProject('')">{{ projectName(filters.projectId) }}</el-tag>
+      </div>
+      <div v-if="loading && list.length === 0" class="pg-skeleton" aria-label="正在加载文献">
+        <i v-for="n in 5" :key="n"></i>
+      </div>
+      <EmptyState v-else-if="listFailed" :icon="BookOpen" tint="sky" title="文献加载失败">
+        <el-button @click="loadList">重试</el-button>
+      </EmptyState>
+      <EmptyState
+        v-else-if="list.length === 0"
+        :icon="BookOpen"
+        tint="sky"
+        :title="filters.projectId ? '该项目暂无关联文献' : '还没有登记文献'"
+      >
+        <el-button type="primary" @click="openCreate">上传文献</el-button>
+      </EmptyState>
+      <template v-else>
+        <el-table
+          :data="list"
+          :row-class-name="
+            ({ row }: { row: LiteratureItem }) => (row.id === linkedId ? 'lit-linked' : '')
+          "
+        >
+          <el-table-column label="标题" min-width="240">
+            <template #default="{ row }">
+              <span :data-lit-id="row.id" class="lit-title">{{ row.title }}</span>
+              <div v-if="row.tags.length > 0" class="lit-tags">
+                <span
+                  v-for="tag in row.tags"
+                  :key="tag"
+                  class="gx-chip gx-chip--neutral gx-chip--bare"
+                >
+                  {{ tag }}
+                </span>
+              </div>
+            </template>
+          </el-table-column>
+          <el-table-column label="关联项目" min-width="180">
+            <template #default="{ row }">
+              <a
+                v-if="row.projectId && projects.some((project) => project.id === row.projectId)"
+                class="project-link"
+                :href="`/projects?id=${row.projectId}`"
+                :aria-label="`查看项目：${projectName(row.projectId)}`"
+              >
+                <span class="gx-chip gx-chip--cobalt" :title="projectName(row.projectId)">
+                  {{ projectName(row.projectId) }}
+                </span>
+              </a>
+              <span v-else-if="row.projectId" class="muted">{{ projectName(row.projectId) }}</span>
+              <span v-else class="muted">未关联项目</span>
+            </template>
+          </el-table-column>
+          <el-table-column label="来源" min-width="220">
+            <template #default="{ row }">
+              <!-- 外链与附件各自独立展示：同时登记两者时都要可见（Issue #95） -->
+              <div v-if="row.sourceUrl" class="source-row">
+                <a :href="row.sourceUrl" target="_blank" rel="noopener" class="file-link">
+                  <Link :size="13" aria-hidden="true" />
+                  外链
+                </a>
+              </div>
+              <div v-if="row.fileUrl" class="source-row">
+                <a
+                  :href="row.fileUrl"
+                  target="_blank"
+                  rel="noopener"
+                  :download="row.fileName"
+                  class="file-link file-download"
+                  :title="`点击下载：${row.fileName}（${formatFileSize(row.fileSize)}）`"
+                >
+                  <Paperclip :size="13" aria-hidden="true" />
+                  <span class="file-name">{{ row.fileName }}</span>
+                  <span class="file-size">({{ formatFileSize(row.fileSize) }})</span>
+                  <span class="file-action">下载</span>
+                </a>
+              </div>
+              <span v-if="!row.sourceUrl && !row.fileUrl" class="muted">—</span>
+            </template>
+          </el-table-column>
+          <el-table-column label="阅读状态" width="130">
+            <template #default="{ row }">
+              <el-select
+                :model-value="row.readStatus"
+                size="small"
+                class="read-status-select"
+                @change="(status: ReadStatus) => handleReadStatusChange(row, status)"
+              >
+                <el-option
+                  v-for="(label, key) in READ_STATUS_LABEL"
+                  :key="key"
+                  :label="label"
+                  :value="key"
+                />
+              </el-select>
+            </template>
+          </el-table-column>
+          <el-table-column label="登记人" width="120">
+            <template #default="{ row }">
+              <UserLink :id="row.uploaderId" :name="row.uploaderName">
+                <span>{{ row.uploaderName }}</span>
+              </UserLink>
+            </template>
+          </el-table-column>
+          <el-table-column prop="createdAt" label="登记时间" width="170" />
+          <el-table-column label="操作" width="180" fixed="right">
+            <template #default="{ row }">
+              <!-- 有附件时提供显式下载入口；download 属性让同源文件按原文件名落盘（Issue #95） -->
+              <el-button
+                v-if="row.fileId"
+                link
+                type="primary"
+                tag="a"
+                :href="row.fileUrl"
+                :download="row.fileName"
+              >
+                下载
+              </el-button>
+              <el-button link type="primary" @click="openEdit(row)">编辑</el-button>
+              <el-button link type="danger" @click="handleRemove(row)">删除</el-button>
+            </template>
+          </el-table-column>
+        </el-table>
+
+        <div class="pager">
+          <el-pagination
+            layout="total, prev, pager, next"
+            :total="total"
+            :page-size="size"
+            :current-page="page"
+            @current-change="handlePageChange"
+          />
+        </div>
+      </template>
+    </section>
 
     <!-- 登记 / 编辑文献 -->
     <el-dialog
@@ -526,16 +621,26 @@ onMounted(() => {
           />
         </el-form-item>
         <el-form-item label="附件">
-          <div class="upload-area">
-            <el-upload :accept="UPLOAD_ACCEPT" :show-file-list="false" :http-request="handleUpload">
-              <el-button :disabled="!!form.fileId">选择文件</el-button>
-            </el-upload>
-            <span v-if="form.fileName" class="upload-file">
-              {{ form.fileName }}
+          <!-- C-4 统一上传：拖拽或点选，文件先传文件接口拿到 id 再随文献保存 -->
+          <el-upload
+            class="upload-zone"
+            drag
+            :accept="UPLOAD_ACCEPT"
+            :show-file-list="false"
+            :disabled="!!form.fileId"
+            :http-request="handleUpload"
+          >
+            <div v-if="form.fileName" class="upload-file" @click.stop>
+              <Paperclip :size="14" aria-hidden="true" />
+              <span class="upload-name">{{ form.fileName }}</span>
               <el-button link type="danger" @click="clearAttachment">移除</el-button>
-            </span>
-            <span v-else class="upload-hint">50MB 以内，白名单格式</span>
-          </div>
+            </div>
+            <div v-else class="upload-drop">
+              <Upload :size="20" aria-hidden="true" />
+              <b>点击或拖拽文件到此处</b>
+              <span>50MB 以内，白名单格式</span>
+            </div>
+          </el-upload>
         </el-form-item>
         <el-form-item label="标签">
           <el-select
@@ -558,23 +663,10 @@ onMounted(() => {
         </el-button>
       </template>
     </el-dialog>
-  </el-card>
+  </div>
 </template>
 
 <style scoped>
-.toolbar {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 12px;
-  width: 100%;
-}
-
-.filter-keyword {
-  width: min(260px, 100%);
-  flex: 1 1 220px;
-}
-
 .filter-status {
   width: 120px;
 }
@@ -593,53 +685,45 @@ onMounted(() => {
   margin-bottom: 12px;
 }
 .project-option-id {
-  color: var(--app-text-muted);
+  color: var(--gx-ink-3);
 }
 .project-link {
   max-width: 100%;
   white-space: normal;
 }
-.project-link .el-tag {
+.project-link .gx-chip {
   height: auto;
   white-space: normal;
   overflow-wrap: anywhere;
   text-align: left;
 }
 
-.toolbar-actions {
-  margin-left: auto;
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-}
-
 .lit-title {
-  font-weight: 500;
-  color: var(--app-text);
+  font-weight: 600;
+  color: var(--gx-ink);
 }
 
 /* 深链高亮行（Issue #70 C-2）：从引用卡片跳进来时定位到的那条 */
-:deep(.lit-linked) {
-  background: #ecf5ff !important;
+:deep(.el-table tr.lit-linked td.el-table__cell) {
+  background: rgb(37 99 235 / 10%);
 }
 
 .lit-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
   margin-top: 4px;
 }
-
-.tag-chip {
-  display: inline-block;
-  margin: 0 6px 2px 0;
-  padding: 1px 8px;
-  font-size: 12px;
-  color: var(--app-text-secondary);
-  background: var(--app-surface-soft);
-  border: 1px solid var(--app-border);
-  border-radius: var(--app-radius-pill);
+.lit-tags .gx-chip {
+  height: 20px;
+  padding: 0 8px;
 }
 
 .file-link {
-  color: var(--el-color-primary);
+  display: inline-flex;
+  gap: 4px;
+  align-items: center;
+  color: var(--gx-cobalt);
   text-decoration: none;
 }
 
@@ -653,9 +737,6 @@ onMounted(() => {
 }
 
 .file-download {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
   max-width: 100%;
 }
 
@@ -666,23 +747,24 @@ onMounted(() => {
 }
 
 .file-size {
-  color: var(--app-text-muted);
+  flex: none;
   font-size: 12px;
+  color: var(--gx-ink-3);
 }
 
 /* 「下载」提示：让入口一眼看出是下载而非在线预览 */
 .file-action {
-  flex-shrink: 0;
+  flex: none;
   padding: 0 6px;
   font-size: 12px;
-  color: var(--el-color-primary);
-  background: var(--el-color-primary-light-9);
+  color: var(--gx-cobalt-deep);
+  background: rgb(37 99 235 / 11%);
   border-radius: 9px;
 }
 
 .muted {
-  color: var(--app-text-muted);
   font-size: 12px;
+  color: var(--gx-ink-3);
 }
 
 .read-status-select {
@@ -693,27 +775,48 @@ onMounted(() => {
   width: 100%;
 }
 
-.upload-area {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-}
-
-.upload-hint {
-  font-size: 12px;
-  color: #909399;
-}
-
-.upload-file {
-  font-size: 13px;
-  color: #303133;
-}
-
 .pager {
-  margin-top: 18px;
-  padding-top: 12px;
-  border-top: 1px solid var(--app-border);
   display: flex;
   justify-content: flex-end;
+  margin-top: 12px;
+  padding-top: 10px;
+  border-top: 1px solid rgb(95 106 142 / 16%);
+}
+
+/* 附件上传：面板里的一块浅色拖拽区，不是卡片套卡片 */
+.upload-zone {
+  width: 100%;
+}
+.upload-drop {
+  display: grid;
+  justify-items: center;
+  gap: 2px;
+  padding: 10px 0;
+  color: var(--gx-ink-3);
+}
+.upload-drop svg {
+  color: var(--gx-ink-4);
+}
+.upload-drop b {
+  margin-top: 4px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--gx-ink-2);
+}
+.upload-drop span {
+  font-size: 12px;
+}
+.upload-file {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  justify-content: center;
+  font-size: 13px;
+  color: var(--gx-ink);
+}
+.upload-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 </style>

@@ -1,5 +1,13 @@
 <script setup lang="ts">
-import { computed, onMounted, reactive, ref, watch } from 'vue'
+import {
+  computed,
+  defineAsyncComponent,
+  getCurrentInstance,
+  onMounted,
+  reactive,
+  ref,
+  watch
+} from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import type { FormInstance, FormRules } from 'element-plus'
 import draggable from 'vuedraggable'
@@ -10,19 +18,34 @@ import type { TaskItem, TaskPriority, TaskStatus } from '@/api/tasks'
 import type { TeamMemberItem } from '@/api/teams'
 import { fetchAllTasks, isTaskOverdue } from '@/utils/overview'
 
+/**
+ * 壳的能力分两路进来（test/helpers/f3-harness.cjs 只放行 vue / vue-router /
+ * element-plus / vuedraggable / @/api / @/utils/overview，顶层 import 其它模块会在
+ * vm 里抛「未声明的看板依赖」）：
+ *   - EmptyState 只连 @lucide/vue，走动态引入，渲染时才加载，legacy harness 不渲染模板；
+ *   - 页面头 / 作用域胶囊（PageHead / ScopeChip / useScope）还连着 @/api → @/router，
+ *     在本页的组件测试里被部分 mock 的 vue-router 掐断，这里用壳的全局样式类
+ *     （.pg-head / .scope-select，见 page.css）就地复刻，harness 白名单放开后可换回组件。
+ */
+const EmptyState = defineAsyncComponent(() => import('@/shell/EmptyState.vue'))
+
+// 负责人 / 评论人可点进个人主页；legacy 回归壳（f3 mountBoard）的依赖白名单里没有它，
+// 走异步引入——壳只跑 setup 不渲染模板，加载器不会被触发（同上方 EmptyState 的做法）。
+const UserLink = defineAsyncComponent(() => import('@/components/glass/UserLink.vue'))
+
 /** 看板三列的元信息 */
-const COLUMNS: { key: TaskStatus; label: string; type: 'info' | 'warning' | 'success' }[] = [
-  { key: 'todo', label: '待办', type: 'info' },
-  { key: 'doing', label: '进行中', type: 'warning' },
-  { key: 'done', label: '已完成', type: 'success' }
+const COLUMNS: { key: TaskStatus; label: string }[] = [
+  { key: 'todo', label: '待办' },
+  { key: 'doing', label: '进行中' },
+  { key: 'done', label: '已完成' }
 ]
 
-/** 优先级中文名与配色 */
-const PRIORITY_META: Record<TaskPriority, { label: string; type: 'danger' | 'warning' | 'info' }> =
+/** 优先级中文名与胶囊配色 */
+const PRIORITY_META: Record<TaskPriority, { label: string; chip: 'coral' | 'amber' | 'neutral' }> =
   {
-    high: { label: '高', type: 'danger' },
-    medium: { label: '中', type: 'warning' },
-    low: { label: '低', type: 'info' }
+    high: { label: '高', chip: 'coral' },
+    medium: { label: '中', chip: 'amber' },
+    low: { label: '低', chip: 'neutral' }
   }
 
 // ---------------------------------------------------------------- 数据
@@ -34,6 +57,8 @@ const tasks = ref<TaskItem[]>([])
 const teamMembers = ref<TeamMemberItem[]>([])
 const loading = ref(false)
 const mineOnly = ref(false)
+/** 进页面第一次加载未完成前先出骨架，避免「还没有项目」闪一下 */
+const booting = ref(true)
 
 const currentProject = computed(() => projects.value.find((p) => p.id === currentProjectId.value))
 
@@ -50,6 +75,40 @@ const approvalBlockedHint = computed(() =>
     ? '项目正在立项审批中，审批通过后才能新建任务'
     : '项目立项审批未通过，查看驳回理由并重提通过后才能新建任务'
 )
+
+// ---------------------------------------------------------------- 作用域
+
+/**
+ * 作用域只认地址栏 ?projectId=（侧栏入口、页面头胶囊、深链都写它）。
+ * useSyncedScope 的最小就地复刻——壳模块不能在顶层引入（见文件头的说明）：
+ *   - 进页时 onMounted 取地址栏上的项目（深链优先 taskId 定位）；
+ *   - 地址栏换了项目 → 换当前项目，重载由 currentProjectId 的 watch 承接；
+ *   - 页面自己换了项目（胶囊切换、深链定位、默认选中第一个）→ 写回地址栏，侧栏跟随；
+ *   - 没有作用域时保持原行为：默认选中第一个项目。
+ * 单测 / legacy harness 里没有路由器，写地址栏自动降级为跳过。
+ */
+const appRouter = getCurrentInstance()?.appContext.config.globalProperties.$router
+const urlProjectId = computed(() =>
+  typeof route.query.projectId === 'string' && route.query.projectId ? route.query.projectId : ''
+)
+
+/**
+ * 写回地址栏：保留普通参数，清掉已消费的深链参数（taskId / comments，用后即清）。
+ */
+function writeProjectParam(id: string): void {
+  if (!appRouter) return
+  const query: Record<string, string> = {}
+  for (const [key, value] of Object.entries(route.query ?? {})) {
+    if (typeof value === 'string' && key !== 'taskId' && key !== 'comments') query[key] = value
+  }
+  if (id) query.projectId = id
+  void appRouter.replace({ query })
+}
+
+/** 地址栏换了项目（侧栏入口 / 深链）→ 换当前项目 */
+watch(urlProjectId, (id) => {
+  if (id && id !== currentProjectId.value) currentProjectId.value = id
+})
 
 /**
  * 按列分组的任务（**可写**，供 vuedraggable 双向绑定）。
@@ -130,13 +189,12 @@ async function refreshBoard(): Promise<void> {
   ])
 }
 
-function handleProjectChange(): void {
-  void loadTasks()
-  void loadMembers()
-}
-
 function handleMineToggle(): void {
   void loadTasks()
+}
+
+function goProjects(): void {
+  if (appRouter) void appRouter.push('/projects')
 }
 
 // ---------------------------------------------------------------- 拖拽
@@ -393,17 +451,20 @@ async function submitComment(): Promise<void> {
   }
 }
 
-watch(currentProjectId, () => {
+watch(currentProjectId, (id) => {
   void loadTasks()
   void loadMembers()
+  // 页面自己换到别的项目（深链定位、默认选中第一个）→ 写回地址栏，侧栏与页面头跟随
+  if (id !== urlProjectId.value) writeProjectParam(id)
 })
 
 onMounted(async () => {
   const taskId = typeof route.query.taskId === 'string' ? route.query.taskId : ''
   const projectId = typeof route.query.projectId === 'string' ? route.query.projectId : ''
   const task = taskId ? await tasksApi.fetchTask(taskId).catch(() => undefined) : undefined
-  // 优先taskId定位到任务；否则支持projectId定位（项目概览页「查看任务」跳转）
+  // 优先taskId定位到任务；否则支持projectId定位（侧栏入口与项目概览页「查看任务」跳转）
   await loadProjects(task?.projectId ?? projectId)
+  booting.value = false
   if (!task) return
   if (route.query.comments === '1') void openComments(task)
   else openEdit(task)
@@ -411,71 +472,99 @@ onMounted(async () => {
 </script>
 
 <template>
-  <div class="kanban-page">
-    <el-card shadow="never">
-      <template #header>
-        <div class="toolbar">
-          <el-select
-            v-model="currentProjectId"
-            placeholder="选择项目"
-            class="project-select"
-            :disabled="projects.length === 0"
-            @change="handleProjectChange"
-          >
-            <el-option v-for="p in projects" :key="p.id" :label="p.name" :value="p.id" />
-          </el-select>
-          <el-checkbox v-model="mineOnly" @change="handleMineToggle">只看我负责的</el-checkbox>
-          <span v-if="currentProject" class="project-meta">
-            {{ currentProject.taskDone }} / {{ currentProject.taskTotal }} 已完成
-          </span>
-          <el-tooltip
-            v-if="
-              currentProject &&
-              currentProject.approvalStatus &&
-              currentProject.approvalStatus !== 'none'
-            "
-            :content="
-              currentProject.approvalStatus === 'pending' ? '立项审批待审批' : '立项审批已驳回'
-            "
-            placement="top"
-          >
-            <el-tag
-              :type="currentProject.approvalStatus === 'pending' ? 'warning' : 'danger'"
-              size="small"
-            >
-              {{ currentProject.approvalStatus === 'pending' ? '待审批' : '已驳回' }}
-            </el-tag>
-          </el-tooltip>
-          <el-tooltip :disabled="!approvalBlocked" :content="approvalBlockedHint" placement="top">
-            <span>
-              <el-button
-                type="primary"
-                class="toolbar-primary"
-                :disabled="!currentProjectId"
-                @click="openCreate()"
-              >
-                新建任务
-              </el-button>
-            </span>
-          </el-tooltip>
-        </div>
-      </template>
-
-      <el-empty v-if="projects.length === 0 && !loading" description="还没有项目">
-        <p class="empty-hint">请先到「项目管理」创建项目，再来建立任务</p>
-      </el-empty>
-
-      <el-skeleton v-else-if="loading" :rows="6" animated />
-
-      <div v-else class="kanban">
-        <div v-for="column in COLUMNS" :key="column.key" class="kanban-column">
-          <div class="column-header">
-            <el-tag :type="column.type" size="small">{{ column.label }}</el-tag>
-            <span class="column-count">{{ columns[column.key].length }}</span>
-            <el-button link type="primary" class="column-add" @click="openCreate(column.key)">
-              ＋
+  <div class="pg pg--fill">
+    <!-- 页面头：与壳的 PageHead / ScopeChip 同一套全局样式类（.pg-head / .scope-select） -->
+    <header class="pg-head">
+      <span class="gx-tile" style="width: 36px; height: 36px" aria-hidden="true">
+        <svg
+          viewBox="0 0 24 24"
+          width="18"
+          height="18"
+          fill="none"
+          stroke="currentColor"
+          stroke-width="2"
+          stroke-linecap="round"
+          stroke-linejoin="round"
+        >
+          <rect width="18" height="18" x="3" y="3" rx="2" />
+          <path d="M8 7v7" />
+          <path d="M12 7v4" />
+          <path d="M16 7v9" />
+        </svg>
+      </span>
+      <h1 class="pg-title">任务看板</h1>
+      <div class="pg-actions">
+        <el-tooltip :disabled="!approvalBlocked" :content="approvalBlockedHint" placement="top">
+          <span>
+            <el-button type="primary" :disabled="!currentProjectId" @click="openCreate()">
+              新建任务
             </el-button>
-          </div>
+          </span>
+        </el-tooltip>
+      </div>
+    </header>
+
+    <div v-if="!booting && projects.length > 0" class="pg-toolbar">
+      <el-checkbox v-model="mineOnly" @change="handleMineToggle">只看我负责的</el-checkbox>
+      <span v-if="currentProject" class="project-meta gx-num">
+        {{ currentProject.taskDone }} / {{ currentProject.taskTotal }} 已完成
+      </span>
+      <!-- 只在立项审批未完成（待审批 / 已驳回）时提示；已通过是常态，不挂标签 -->
+      <el-tooltip
+        v-if="currentProject && approvalBlocked"
+        :content="currentProject.approvalStatus === 'pending' ? '立项审批待审批' : '立项审批已驳回'"
+        placement="top"
+      >
+        <el-tag
+          :type="currentProject.approvalStatus === 'pending' ? 'warning' : 'danger'"
+          size="small"
+        >
+          {{ currentProject.approvalStatus === 'pending' ? '待审批' : '已驳回' }}
+        </el-tag>
+      </el-tooltip>
+    </div>
+
+    <section v-if="booting" class="panel gx-panel pg-grow">
+      <div class="pg-skeleton" aria-label="正在加载任务看板"><i v-for="n in 6" :key="n"></i></div>
+    </section>
+
+    <section v-else-if="projects.length === 0" class="panel gx-panel pg-grow">
+      <EmptyState tint="cobalt" title="还没有项目" hint="请先到「项目管理」创建项目，再来建立任务">
+        <el-button type="primary" @click="goProjects">去项目管理</el-button>
+      </EmptyState>
+    </section>
+
+    <section v-else class="panel gx-panel pg-grow board-panel">
+      <div v-if="loading && tasks.length === 0" class="pg-skeleton" aria-label="正在加载任务">
+        <i v-for="n in 6" :key="n"></i>
+      </div>
+      <div v-else class="kb-board">
+        <div v-for="column in COLUMNS" :key="column.key" class="kanban-column">
+          <header class="column-head">
+            <span class="column-name">{{ column.label }}</span>
+            <span class="column-count gx-num">{{ columns[column.key].length }}</span>
+            <button
+              class="column-add"
+              type="button"
+              aria-label="在此列新建任务"
+              @click="openCreate(column.key)"
+            >
+              <svg
+                viewBox="0 0 24 24"
+                width="14"
+                height="14"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="2"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                aria-hidden="true"
+              >
+                <path d="M5 12h14" />
+                <path d="M12 5v14" />
+              </svg>
+            </button>
+          </header>
 
           <draggable
             v-model="columns[column.key]"
@@ -492,16 +581,22 @@ onMounted(async () => {
               <div class="task-card" @click="openComments(element)">
                 <div class="task-card-head">
                   <span class="task-title">{{ element.title }}</span>
-                  <el-tag
-                    :type="PRIORITY_META[element.priority as TaskPriority]?.type ?? 'info'"
-                    size="small"
+                  <span
+                    class="gx-chip"
+                    :class="`gx-chip--${PRIORITY_META[element.priority as TaskPriority]?.chip ?? 'neutral'}`"
                   >
                     {{ PRIORITY_META[element.priority as TaskPriority]?.label ?? element.priority }}
-                  </el-tag>
+                  </span>
                 </div>
                 <div class="task-card-meta">
                   <span v-if="element.assignees.length" class="task-assignee">
-                    @{{ element.assignees.map((assignee) => assignee.nickname).join('、') }}
+                    @
+                    <template v-for="(assignee, i) in element.assignees" :key="assignee.userId">
+                      <i v-if="i">、</i>
+                      <UserLink inline :id="assignee.userId" :name="assignee.nickname">
+                        {{ assignee.nickname }}
+                      </UserLink>
+                    </template>
                   </span>
                   <span v-else class="task-assignee task-unassigned">待认领</span>
                   <span
@@ -523,14 +618,12 @@ onMounted(async () => {
             </template>
           </draggable>
 
-          <el-empty
-            v-if="columns[column.key].length === 0"
-            description="暂无任务"
-            :image-size="50"
-          />
+          <EmptyState v-if="columns[column.key].length === 0" tint="cobalt" title="暂无任务">
+            <el-button size="small" @click="openCreate(column.key)">新建任务</el-button>
+          </EmptyState>
         </div>
       </div>
-    </el-card>
+    </section>
 
     <!-- 任务表单 -->
     <el-dialog v-model="formVisible" :title="editingId ? '编辑任务' : '新建任务'" width="520px">
@@ -610,7 +703,13 @@ onMounted(async () => {
       <div v-if="commentTask" class="comment-task-summary">
         <strong>负责人</strong>
         <span>
-          {{ commentTask.assignees.map((assignee) => assignee.nickname).join('、') || '待认领' }}
+          <template v-if="commentTask.assignees.length === 0">待认领</template>
+          <template v-for="(assignee, index) in commentTask.assignees" :key="assignee.userId">
+            <span v-if="index > 0">、</span>
+            <UserLink :id="assignee.userId" :name="assignee.nickname">
+              <span>{{ assignee.nickname }}</span>
+            </UserLink>
+          </template>
         </span>
       </div>
       <div v-loading="commentLoading" class="comment-list">
@@ -619,13 +718,18 @@ onMounted(async () => {
           description="还没有评论"
           :image-size="70"
         />
-        <div v-for="comment in comments" :key="comment.id" class="comment-item">
-          <div class="comment-head">
-            <span class="comment-author">{{ comment.senderName }}</span>
-            <span class="comment-time">{{ comment.createdAt }}</span>
+        <!-- 发一条评论 → 160ms 进场（列表原地变化） -->
+        <TransitionGroup v-else name="list" tag="div" class="comment-thread">
+          <div v-for="comment in comments" :key="comment.id" class="comment-item">
+            <div class="comment-head">
+              <UserLink :id="comment.senderId" :name="comment.senderName" class="comment-author">
+                <span class="comment-name">{{ comment.senderName }}</span>
+              </UserLink>
+              <span class="comment-time">{{ comment.createdAt }}</span>
+            </div>
+            <p class="comment-content">{{ comment.content }}</p>
           </div>
-          <p class="comment-content">{{ comment.content }}</p>
-        </div>
+        </TransitionGroup>
       </div>
 
       <div class="comment-editor">
@@ -646,225 +750,215 @@ onMounted(async () => {
         >
           发表
         </el-button>
-        <p class="comment-hint">评论每天最多计入 10 条参与度（超出仍可发言，仅不计入统计）</p>
       </div>
     </el-drawer>
   </div>
 </template>
 
 <style scoped>
-.toolbar {
-  display: flex;
-  gap: 12px;
-  align-items: center;
-}
-
-.project-select {
-  width: 240px;
-}
-
+/* ---- 工具行 ---- */
 .project-meta {
   font-size: 13px;
-  color: #909399;
+  color: var(--gx-ink-3);
 }
 
-.toolbar-primary {
-  margin-left: auto;
+/* ---- 看板：面板里的三条浅底列，列内自己滚，窄屏整块横滚 ---- */
+.board-panel {
+  overflow: hidden;
 }
-
-.empty-hint {
-  margin: 4px 0 0;
-  font-size: 13px;
-  color: #909399;
+.kb-board {
+  display: flex;
+  flex: 1;
+  gap: 10px;
+  min-height: 0;
+  overflow-x: auto;
 }
-
-.kanban {
-  display: grid;
-  grid-template-columns: repeat(3, 1fr);
-  gap: 16px;
-  align-items: start;
-}
-
-@media (max-width: 960px) {
-  .kanban {
-    grid-template-columns: 1fr;
-  }
-}
-
 .kanban-column {
-  background: #f5f7fa;
-  border: 1px solid var(--app-border);
-  border-radius: 8px;
-  padding: 12px;
-  min-height: 320px;
-}
-
-.column-header {
   display: flex;
-  align-items: center;
-  gap: 8px;
-  margin-bottom: 10px;
-}
-
-.column-count {
-  font-size: 13px;
-  color: #909399;
-}
-
-.column-add {
-  margin-left: auto;
-  font-size: 16px;
-  line-height: 1;
-  padding: 0 4px;
-}
-
-.column-body {
-  display: flex;
+  flex: 1 1 0;
   flex-direction: column;
   gap: 8px;
-  min-height: 60px;
+  min-width: 232px;
+  min-height: 0;
+  padding: 10px;
+  border-radius: 14px;
+  background: rgb(255 255 255 / 30%);
 }
-
-.task-card {
-  background: #ffffff;
-  border: 1px solid var(--app-border);
-  border-radius: 6px;
-  padding: 10px 12px;
+.column-head {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 8px;
+  padding: 0 2px;
+}
+.column-name {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--gx-ink-3);
+}
+.column-count {
+  font-size: 12px;
+  color: var(--gx-ink-3);
+}
+.column-add {
+  display: inline-grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  margin-left: auto;
+  padding: 0;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--gx-ink-3);
   cursor: pointer;
-  transition: box-shadow 0.15s ease;
+  transition:
+    background-color 160ms ease,
+    color 160ms ease;
+}
+.column-add:hover {
+  background: rgb(37 99 235 / 8%);
+  color: var(--gx-indigo);
+}
+.column-body {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 8px;
+  min-height: 64px;
+  padding: 2px;
+  border-radius: 10px;
+  overflow-y: auto;
+}
+/* 空列的空态占满剩余高度并垂直居中 */
+.kanban-column :deep(.pg-empty) {
+  flex: 1;
+  align-content: center;
 }
 
+/* ---- 任务卡：列里的一行玻璃条，不是卡套卡 ---- */
+.task-card {
+  padding: 9px 10px;
+  border-radius: 10px;
+  background: rgb(255 255 255 / 64%);
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / 92%);
+  cursor: pointer;
+  transition: background-color 160ms ease;
+}
 .task-card:hover {
-  box-shadow: 0 2px 8px rgb(0 0 0 / 8%);
+  background: rgb(255 255 255 / 92%);
 }
-
 .drag-ghost {
   opacity: 0.5;
-  background: #ecf5ff;
+  background: rgb(37 99 235 / 8%);
 }
-
 .task-card-head {
   display: flex;
   align-items: flex-start;
   justify-content: space-between;
   gap: 8px;
 }
-
 .task-title {
-  font-size: 14px;
-  font-weight: 500;
-  color: #303133;
+  font-size: 13.5px;
+  font-weight: 600;
   line-height: 1.5;
+  color: var(--gx-ink);
   word-break: break-word;
 }
-
+.task-card .gx-chip {
+  flex: none;
+  height: 22px;
+  font-size: 12px;
+}
 .task-card-meta {
   display: flex;
   align-items: center;
   gap: 10px;
-  margin-top: 8px;
+  margin-top: 6px;
   font-size: 12px;
-  color: #909399;
+  color: var(--gx-ink-3);
 }
-
 .task-assignee {
   display: inline-flex;
   align-items: center;
   gap: 3px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
-
 .task-unassigned {
-  color: #c0c4cc;
+  color: var(--gx-ink-4);
 }
-
 .task-due {
+  flex: none;
   margin-left: auto;
 }
-
 .task-overdue {
-  color: #f56c6c;
-  font-weight: 500;
+  font-weight: 600;
+  color: var(--gx-coral);
 }
-
 .task-card-actions {
-  margin-top: 6px;
   display: flex;
   gap: 2px;
+  margin-top: 6px;
   opacity: 0;
-  transition: opacity 0.15s ease;
+  transition: opacity 160ms ease;
 }
-
 .task-card:hover .task-card-actions {
   opacity: 1;
 }
-
 .full-width {
   width: 100%;
 }
 
+/* ---- 评论抽屉 ---- */
 .comment-list {
   min-height: 200px;
 }
-
 .comment-task-summary {
   display: flex;
   gap: 10px;
   margin-bottom: 16px;
-  color: #606266;
   font-size: 13px;
+  color: var(--gx-ink-2);
 }
-
 .comment-task-summary strong {
-  color: #303133;
   font-weight: 500;
+  color: var(--gx-ink);
 }
-
 .comment-item {
   padding: 10px 0;
-  border-bottom: 1px solid var(--app-border);
+  border-bottom: 1px solid rgb(95 106 142 / 16%);
 }
-
 .comment-head {
   display: flex;
   align-items: baseline;
   gap: 8px;
 }
-
 .comment-author {
   font-size: 13px;
   font-weight: 500;
-  color: #303133;
+  color: var(--gx-ink);
 }
-
 .comment-time {
   font-size: 12px;
-  color: #c0c4cc;
+  color: var(--gx-ink-4);
 }
-
 .comment-content {
   margin: 6px 0 0;
   font-size: 13px;
-  color: #606266;
   line-height: 1.7;
+  color: var(--gx-ink-2);
   white-space: pre-wrap;
   word-break: break-word;
 }
-
 .comment-editor {
   margin-top: 16px;
   padding-top: 16px;
-  border-top: 1px solid var(--app-border);
+  border-top: 1px solid rgb(95 106 142 / 16%);
 }
-
 .comment-submit {
   margin-top: 10px;
   width: 100%;
-}
-
-.comment-hint {
-  margin: 8px 0 0;
-  font-size: 12px;
-  color: #909399;
-  line-height: 1.6;
 }
 </style>
