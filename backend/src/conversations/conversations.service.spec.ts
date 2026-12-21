@@ -253,6 +253,7 @@ describe('ConversationsService.ensurePrivateConversation', () => {
     prisma.conversationMember.findMany.mockResolvedValue([
       {
         conversationId: 5n,
+        userId: 2n,
         user: { username: 'lisi', nickname: '李四' },
       },
     ]);
@@ -263,6 +264,7 @@ describe('ConversationsService.ensurePrivateConversation', () => {
       peerUserId: '2',
     });
     expect(result.id).toBe('5');
+    expect(result.peerUserId).toBe('2');
   });
 });
 
@@ -377,6 +379,7 @@ describe('ConversationsService.listConversations', () => {
     prisma.conversationMember.findMany.mockResolvedValue([
       {
         conversationId: 9n,
+        userId: 2n,
         user: { username: 'c5mate', nickname: 'C5 Mate' },
       },
     ]);
@@ -384,6 +387,7 @@ describe('ConversationsService.listConversations', () => {
     const result = await service.listConversations('1', {});
     expect(result.total).toBe(1);
     expect(result.list[0].title).toBe('C5 Mate');
+    expect(result.list[0].peerUserId).toBe('2');
     expect(result.list[0].unreadCount).toBe(2);
     expect(result.list[0].lastMessage).toBe('');
 
@@ -417,6 +421,7 @@ describe('ConversationsService.listConversations', () => {
 
     const result = await service.listConversations('1', {});
     expect(result.list[0].title).toBe('C5 Verify Project');
+    expect(result.list[0].peerUserId).toBe('');
     expect(prisma.conversationMember.findMany).not.toHaveBeenCalled();
   });
 });

@@ -31,6 +31,11 @@ export interface ConversationItem {
   teamId: string
   /** 所属课题组名称；查不到时为空字符串 */
   teamName: string
+  /**
+   * 私信对端 userId（Issue #138）；非 private 会话为空字符串。
+   * 会话列表用它把头像/昵称链到 /profile/:userId。
+   */
+  peerUserId: string
 }
 
 /**
