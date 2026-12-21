@@ -293,7 +293,7 @@ const rules: FormRules = {
   ]
 }
 
-/** 打开新建弹窗；preselectTeamId 用于课题组层「新建项目」入口（/projects?teamId=）预选课题组 */
+/** 打开新建弹窗；preselectTeamId 用于课题组层「新建项目」入口（/projects?teamId=&create=1）预选课题组 */
 function openCreate(preselectTeamId = ''): void {
   editingId.value = ''
   editingApprovalStatus.value = 'none'
@@ -740,12 +740,16 @@ onMounted(async () => {
     // 项目在列表里就开详情抽屉，行高亮始终保留
     focusScopeProject()
   }
-  // 课题组层入口（课题组 dashboard → /projects?teamId=<id>）：直达新建项目弹窗并预选该课题组
+  // 课题组层入口（课题组 dashboard / 首页 → /projects?teamId=<id>）。同一个地址有两种来意：
+  //   - 带 create=1 的是「新建项目」：直达新建弹窗并预选该课题组；
+  //   - 只带 teamId 的是「进行中项目」「项目管理」：来看列表的，不弹窗。
+  // 项目管理页本身不分课题组，两种入口进来后都把这两个参数从地址栏清掉。
   const teamId = typeof route.query.teamId === 'string' ? route.query.teamId : ''
   if (teamId) {
-    openCreate(teamId)
-    const { teamId: _ignoredTeam, ...restQuery } = route.query
+    if (route.query.create === '1') openCreate(teamId)
+    const { teamId: _ignoredTeam, create: _ignoredCreate, ...restQuery } = route.query
     void _ignoredTeam
+    void _ignoredCreate
     void router.replace({ query: restQuery })
   }
 })

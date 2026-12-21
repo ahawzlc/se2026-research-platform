@@ -5,7 +5,8 @@
  *  - 编辑 approvalStatus=pending 的项目：状态下拉禁用、显示锁定提示，提交 payload 不含 status；
  *  - 编辑 none 项目：状态下拉可用、无提示，提交 payload 带 status；
  *  - 编辑 approved / rejected 项目：状态下拉同样可用；
- *  - 编辑完 pending 项目后再点「新建项目」：状态锁已重置。
+ *  - 编辑完 pending 项目后再点「新建项目」：状态锁已重置；
+ *  - 课题组层入口 /projects?teamId=：只有带 create=1 才弹新建窗口（Issue #130 排查发现）。
  */
 import { describe, expect, it, vi, beforeEach } from 'vitest'
 import { mount, flushPromises } from '@vue/test-utils'
@@ -81,13 +82,8 @@ function mountView() {
 }
 
 /** 点列表行里的「编辑」按钮，打开编辑弹窗 */
-async function openEditOf(
-  wrapper: ReturnType<typeof mountView>,
-  rowIndex = 0
-): Promise<void> {
-  const editButtons = wrapper
-    .findAll('button')
-    .filter((button) => button.text() === '编辑')
+async function openEditOf(wrapper: ReturnType<typeof mountView>, rowIndex = 0): Promise<void> {
+  const editButtons = wrapper.findAll('button').filter((button) => button.text() === '编辑')
   await editButtons[rowIndex].trigger('click')
   await flushPromises()
 }
@@ -106,9 +102,7 @@ function statusSelectOf(wrapper: ReturnType<typeof mountView>) {
 
 /** 点「保存」并等待提交完成 */
 async function save(wrapper: ReturnType<typeof mountView>): Promise<void> {
-  const saveButton = wrapper
-    .findAll('button')
-    .find((button) => button.text() === '保存')
+  const saveButton = wrapper.findAll('button').find((button) => button.text() === '保存')
   if (!saveButton) throw new Error('找不到保存按钮')
   await saveButton.trigger('click')
   await flushPromises()
@@ -153,10 +147,7 @@ describe('ProjectsView 编辑弹窗的待审批状态锁（Issue #121）', () =>
     await save(wrapper)
 
     expect(projectsApi.updateProject).toHaveBeenCalledTimes(1)
-    const payload = projectsApi.updateProject.mock.calls[0][1] as Record<
-      string,
-      unknown
-    >
+    const payload = projectsApi.updateProject.mock.calls[0][1] as Record<string, unknown>
     expect(payload.name).toBe('新名称')
     expect(payload).not.toHaveProperty('status')
   })
@@ -176,10 +167,7 @@ describe('ProjectsView 编辑弹窗的待审批状态锁（Issue #121）', () =>
     await save(wrapper)
 
     expect(projectsApi.updateProject).toHaveBeenCalledTimes(1)
-    const payload = projectsApi.updateProject.mock.calls[0][1] as Record<
-      string,
-      unknown
-    >
+    const payload = projectsApi.updateProject.mock.calls[0][1] as Record<string, unknown>
     expect(payload.status).toBe('active')
   })
 
@@ -210,18 +198,49 @@ describe('ProjectsView 编辑弹窗的待审批状态锁（Issue #121）', () =>
     await openEditOf(wrapper)
     expect(statusSelectOf(wrapper).props('disabled')).toBe(true)
 
-    const createButton = wrapper
-      .findAll('button')
-      .find((button) => button.text() === '新建项目')
+    const createButton = wrapper.findAll('button').find((button) => button.text() === '新建项目')
     if (!createButton) throw new Error('找不到新建项目按钮')
     await createButton.trigger('click')
     await flushPromises()
 
-    expect(wrapper.find('.el-dialog .el-dialog__title').text()).toContain(
-      '新建项目'
-    )
+    expect(wrapper.find('.el-dialog .el-dialog__title').text()).toContain('新建项目')
     expect(statusSelectOf(wrapper).props('disabled')).toBe(false)
     expect(statusSelectOf(wrapper).props('modelValue')).toBe('planning')
     expect(wrapper.find('.status-lock-hint').exists()).toBe(false)
+  })
+})
+
+describe('ProjectsView 课题组层入口（/projects?teamId=，Issue #130 排查发现）', () => {
+  /** 弹窗里某个 label 的表单项内的下拉 */
+  function selectOf(wrapper: ReturnType<typeof mountView>, label: string) {
+    const item = wrapper
+      .find('.el-dialog')
+      .findAllComponents({ name: 'ElFormItem' })
+      .find((formItem) => formItem.props('label') === label)
+    if (!item) throw new Error(`找不到「${label}」表单项`)
+    const select = item.findComponent({ name: 'ElSelect' })
+    if (!select.exists()) throw new Error(`找不到「${label}」下拉`)
+    return select
+  }
+
+  it('只带 teamId（课题组 dashboard 的「进行中项目」「项目管理」）：不弹新建窗口，只把 teamId 从地址栏清掉', async () => {
+    mocks.routeQuery = { teamId: '7' }
+    const wrapper = mountView()
+    await flushPromises()
+
+    expect(wrapper.find('.el-dialog').exists()).toBe(false)
+    expect(projectsApi.fetchProjects).toHaveBeenCalled()
+    expect(mocks.routerReplace).toHaveBeenCalledWith({ query: {} })
+  })
+
+  it('带 create=1（「新建项目」入口）：弹出新建窗口、预选该课题组，用后把 teamId 与 create 清掉', async () => {
+    mocks.routeQuery = { teamId: '7', create: '1' }
+    teamsApi.fetchMyTeams.mockResolvedValue([{ id: '7', name: 'AI4Science 课题组', role: 'owner' }])
+    const wrapper = mountView()
+    await flushPromises()
+
+    expect(wrapper.find('.el-dialog .el-dialog__title').text()).toContain('新建项目')
+    expect(selectOf(wrapper, '所属课题组').props('modelValue')).toBe('7')
+    expect(mocks.routerReplace).toHaveBeenCalledWith({ query: {} })
   })
 })

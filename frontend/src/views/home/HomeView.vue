@@ -505,7 +505,7 @@ async function loadFootprint(): Promise<void> {
               <h3>还没有项目</h3>
             </header>
             <footer class="pc-foot">
-              <router-link class="pc-pending" :to="`/projects?teamId=${team.id}`">
+              <router-link class="pc-pending" :to="`/projects?teamId=${team.id}&create=1`">
                 新建项目
                 <ArrowUpRight :size="13" aria-hidden="true" />
               </router-link>
