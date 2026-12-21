@@ -1119,4 +1119,54 @@ maybe('组队广场真库集成（线②）', () => {
     ).toBe(2);
     await api(bob.token).get(`/posts/${post.id}`).expect(404);
   });
+
+  it('列表 teamId 限定：只看绑定到该课题组的帖子；非本人所在组或非法值返回空页（Issue #139）', async () => {
+    // alice 发帖 → bob 申请 → alice 通过：帖子绑定到自动建立的课题组（alice 组长、bob 组员）
+    const marker = `IT按组_${RUN}`;
+    const bound = await createPost(alice, {
+      title: `${marker}甲`,
+      tagIds: [tag.software.id],
+      recruitTotal: 2,
+    });
+    const application = await applyAs(bob, bound.id, '我会前端');
+    const approved = envelope<HandleResult>(
+      await handle(alice, application.id, 'approve').expect(201),
+    ).data!;
+    const teamId = approved.post.team?.id;
+    if (!teamId) throw new Error('首次通过后帖子应已绑定课题组');
+    // 对照：同一个人后来发的帖还没绑定课题组，不出现在课题组的招募页
+    const unbound = await createPost(alice, {
+      title: `${marker}乙`,
+      tagIds: [tag.software.id],
+    });
+    const byMarker = `q=${encodeURIComponent(marker)}`;
+
+    // 组长与组员：只剩绑定到该组的那张，total 是筛选后的条数
+    for (const user of [alice, bob]) {
+      const page = envelope<{ list: PostItem[]; total: number }>(
+        await api(user.token)
+          .get(`/posts?${byMarker}&teamId=${teamId}`)
+          .expect(200),
+      ).data!;
+      expect(page).toMatchObject({ total: 1 });
+      expect(page.list.map((row) => row.id)).toEqual([bound.id]);
+    }
+    // 不限定：两张都在
+    expect((await listIds(bob.token, byMarker)).sort()).toEqual(
+      [bound.id, unbound.id].sort(),
+    );
+
+    // 越权负例：carol 不在该组，拿到 teamId 也是空页；非法值与不存在的组同样空页
+    const negatives: Array<[string, string]> = [
+      [carol.token, teamId],
+      [alice.token, 'abc'],
+      [alice.token, '999999999999'],
+    ];
+    for (const [token, value] of negatives) {
+      const page = envelope<{ list: PostItem[]; total: number }>(
+        await api(token).get(`/posts?${byMarker}&teamId=${value}`).expect(200),
+      ).data!;
+      expect(page).toMatchObject({ list: [], total: 0 });
+    }
+  });
 });

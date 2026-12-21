@@ -56,6 +56,20 @@ export function fetchTasks(query?: TaskQuery) {
   return http.get<PageResult<TaskItem>>('/api/v1/tasks', { params: query })
 }
 
+/**
+ * 看板与首页「我的待办」共用的分页读取：按页取完为止（每页 100 条）。
+ * 读到空页或凑够 total 即止；后面某页请求失败会原样抛出，不把半截结果当成全部。
+ * 权限范围由任务接口在服务端限定。
+ */
+export async function fetchAllTasks(query: Omit<TaskQuery, 'page' | 'size'>): Promise<TaskItem[]> {
+  const all: TaskItem[] = []
+  for (let page = 1; ; page += 1) {
+    const result = await fetchTasks({ ...query, page, size: 100 })
+    all.push(...result.list)
+    if (result.list.length === 0 || all.length >= result.total) return all
+  }
+}
+
 /** 任务详情 */
 export function fetchTask(id: string) {
   return http.get<TaskItem>(`/api/v1/tasks/${id}`)

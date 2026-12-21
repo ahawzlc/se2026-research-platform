@@ -21,37 +21,17 @@ function main() {
   const baseline = run()
   if (baseline.status !== 0)
     throw new Error(`先修复未变异的基线：\n${baseline.stdout}\n${baseline.stderr}`)
-  const utils = 'src/utils/overview.ts'
-  const overview = 'src/views/OverviewView.vue'
+  // 旧概览页的待办卡片随 Issue #140 退役，对应的变体一并移除；这里只剩分页与本地日期两处
+  const api = 'src/api/tasks.ts'
+  const deadline = 'src/utils/deadline.ts'
   const mutations = [
-    ['取消负责人过滤', utils, 'task.assignees.some((assignee) => assignee.userId === userId) && ', ''],
-    [
-      '带入已完成任务',
-      utils,
-      "task.assignees.some((assignee) => assignee.userId === userId) && task.status !== 'done'",
-      'task.assignees.some((assignee) => assignee.userId === userId)'
-    ],
-    ['只读第一页', utils, 'all.push(...result.list)', 'all.push(...result.list); return all'],
-    ['不传当前用户 id', overview, 'loadMyTasks(userStore.userInfo?.id)', 'loadMyTasks()'],
-    [
-      '取消逾期红标 class',
-      overview,
-      ':class="{ \'is-overdue\': isTaskOverdue(task) }"',
-      ':class="{ \'is-overdue\': false }"'
-    ],
+    ['只读第一页', api, 'all.push(...result.list)', 'all.push(...result.list); return all'],
     [
       '本地日期退回 UTC',
-      utils,
+      deadline,
       /export function today\(date = new Date\(\)\): string \{[\s\S]*?\n\}/,
       'export function today(date = new Date()): string { return date.toISOString().slice(0, 10) }'
-    ],
-    [
-      '截止日排序反向',
-      utils,
-      'a.dueDate.localeCompare(b.dueDate) || a.title.localeCompare(b.title)',
-      'b.dueDate.localeCompare(a.dueDate) || a.title.localeCompare(b.title)'
-    ],
-    ['本周取消上限', utils, ' && task.dueDate <= end', '']
+    ]
   ]
   let missed = 0
   for (const [name, relative, before, after] of mutations) {

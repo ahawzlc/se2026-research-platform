@@ -77,4 +77,12 @@ export class ListPostsQueryDto {
   @Transform(({ value }) => value === 'true' || value === true || value === 1)
   @IsBoolean({ message: 'mine 需为布尔值' })
   mine?: boolean = false;
+
+  @ApiPropertyOptional({
+    description:
+      '只看绑定到某个课题组的帖子；须是本人所在的组，非法或非本人所在组时返回空页',
+  })
+  @IsOptional()
+  @IsString()
+  teamId?: string;
 }

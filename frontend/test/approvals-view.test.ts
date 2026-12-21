@@ -250,3 +250,38 @@ describe('通知深链（卡 A-4）', () => {
     expect(wrapper.text()).not.toContain('校园二手书平台')
   })
 })
+
+describe('课题组作用域：按组过滤走服务端（Issue #139）', () => {
+  it('地址栏带 ?teamId=：请求带 teamId，列表与 total 直接采用接口结果，不再本地筛', async () => {
+    mocks.routeQuery = { teamId: '7' }
+    // 接口返回一张别组的单：证明前端没有再按组过滤（过滤已在服务端完成）；
+    // total 给 23：分页器按接口的筛选后条数算出 3 页
+    approvalsApi.fetchApprovals.mockResolvedValue({
+      list: [approval({ team: { id: '9', name: '别的组' } })],
+      total: 23,
+      page: 1,
+      size: 10
+    })
+
+    const wrapper = mountView()
+    await flushPromises()
+
+    expect(approvalsApi.fetchApprovals).toHaveBeenCalledWith({
+      box: 'inbox',
+      status: 'pending',
+      teamId: '7',
+      page: 1,
+      size: 10
+    })
+    expect(wrapper.text()).toContain('别的组')
+    expect(wrapper.findAll('.el-pager li')).toHaveLength(3)
+  })
+
+  it('不带 ?teamId=（个人层「待我审批」）：请求不带 teamId', async () => {
+    mountView()
+    await flushPromises()
+
+    const query = approvalsApi.fetchApprovals.mock.calls[0][0] as Record<string, unknown>
+    expect(query.teamId).toBeUndefined()
+  })
+})

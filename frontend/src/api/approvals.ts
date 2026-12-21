@@ -61,9 +61,9 @@ export interface DecideApprovalPayload {
   comment?: string
 }
 
-/** 审批列表（分页；box 默认 inbox；status 逗号分隔多值） */
+/** 审批列表（分页；box 默认 inbox；status 逗号分隔多值；teamId 限定到本人所在的课题组） */
 export function fetchApprovals(
-  query?: PageQuery & { box?: ApprovalBox; status?: string }
+  query?: PageQuery & { box?: ApprovalBox; status?: string; teamId?: string }
 ) {
   return http.get<PageResult<ApprovalItem>>('/api/v1/approvals', { params: query })
 }

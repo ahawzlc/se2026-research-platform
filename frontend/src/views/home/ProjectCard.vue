@@ -6,7 +6,7 @@ import { ICONS } from '@/components/glass/icons'
 import { TINTS } from '@/shell/tints'
 import type { ProjectScope } from '@/store/scope'
 import type { MilestoneItem } from '@/api/projects'
-import { isMilestoneOverdue } from '@/utils/overview'
+import { isMilestoneOverdue } from '@/utils/deadline'
 import { projectChip, projectEntries, projectPath } from './dash'
 import { mdLabel } from './format'
 

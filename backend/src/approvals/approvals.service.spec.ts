@@ -1016,6 +1016,50 @@ describe('ApprovalsService.list', () => {
       projectId: '',
     });
   });
+
+  it('teamId 是本人所在组：count 与 findMany 都限定到该组（Issue #139）', async () => {
+    const ctx = createService();
+    // 用户 1 同时在课题组 7 与 9：先读「我加入的课题组」，再读我在这些组的角色
+    ctx.prisma.teamMember.findMany
+      .mockResolvedValueOnce([{ teamId: 7n }, { teamId: 9n }])
+      .mockResolvedValueOnce([{ teamId: 7n, role: 'owner' }]);
+    ctx.prisma.approval.count.mockResolvedValue(1);
+    ctx.prisma.approval.findMany.mockResolvedValue([buildApproval()]);
+    ctx.prisma.project.findMany.mockResolvedValue([buildProject()]);
+
+    const result = await ctx.service.list('1', {
+      box: 'inbox',
+      teamId: '7',
+    });
+
+    const where = { deleted: 0, teamId: 7n, approverId: 1n };
+    expect(ctx.prisma.approval.count).toHaveBeenCalledWith({ where });
+    expect(ctx.prisma.approval.findMany).toHaveBeenCalledWith(
+      expect.objectContaining({ where }),
+    );
+    expect(result).toMatchObject({ total: 1, page: 1, size: 20 });
+  });
+
+  it.each(['8', 'abc'])(
+    'teamId=%s 不是本人所在组或非法：空页，不查审批单（Issue #139）',
+    async (teamId) => {
+      const ctx = createService();
+      ctx.prisma.teamMember.findMany.mockResolvedValue([{ teamId: 7n }]);
+
+      const result = await ctx.service.list('1', {
+        box: 'inbox',
+        teamId,
+        page: 2,
+        size: 5,
+      });
+
+      expect(result).toEqual({ list: [], total: 0, page: 2, size: 5 });
+      expect(ctx.prisma.approval.count).not.toHaveBeenCalled();
+      expect(ctx.prisma.approval.findMany).not.toHaveBeenCalled();
+      // 早退：只读了「我加入的课题组」，不再读角色
+      expect(ctx.prisma.teamMember.findMany).toHaveBeenCalledTimes(1);
+    },
+  );
 });
 
 describe('ApprovalsService.detail', () => {

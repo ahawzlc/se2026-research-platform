@@ -35,7 +35,7 @@ import type { MilestoneItem } from '@/api/projects'
 import type { NotificationItem } from '@/api/notifications'
 import type { TaskItem } from '@/api/tasks'
 import { fetchFootprint, fetchParticipationDetails, type Footprint } from '@/api/stats'
-import { fetchAllTasks, isTaskOverdue } from '@/utils/overview'
+import { isTaskOverdue } from '@/utils/deadline'
 import DashGreeting from './DashGreeting.vue'
 import ActivityHeatmap from './ActivityHeatmap.vue'
 import ProjectCard from './ProjectCard.vue'
@@ -302,7 +302,7 @@ async function loadTeams(): Promise<void> {
 
 async function loadTasks(): Promise<void> {
   try {
-    const all = await fetchAllTasks({ mine: true })
+    const all = await tasksApi.fetchAllTasks({ mine: true })
     myTasks.value = all.filter((task) => task.status !== 'done')
   } catch {
     // 失败提示由拦截器统一给出
