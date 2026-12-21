@@ -48,6 +48,13 @@ export class ListApprovalsQueryDto {
   })
   status?: ApprovalStatus[];
 
+  @ApiPropertyOptional({
+    description: '限定到本人所在的某个课题组；非法或非本人所在组时返回空页',
+  })
+  @IsOptional()
+  @IsString()
+  teamId?: string;
+
   @ApiPropertyOptional({ description: '页码，从 1 开始', default: 1 })
   @IsOptional()
   @Type(() => Number)

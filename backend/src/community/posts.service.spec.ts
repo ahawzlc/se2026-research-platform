@@ -46,6 +46,8 @@ function createService() {
       update: jest.fn(),
     },
     communityTag: { findMany: jest.fn() },
+    // Issue #139：teamId 限定前读「我加入的课题组」
+    teamMember: { findMany: jest.fn() },
     // 卡 E-2：帖子结构里的 myApplication / pendingCount，以及删除前的待处理申请计数
     teamApplication: {
       findMany: jest.fn().mockResolvedValue([]),
@@ -230,6 +232,58 @@ describe('CommunityPostsService.list', () => {
       expect.objectContaining({ skip: 0, take: 10 }),
     );
     expect(result).toEqual({ list: [], total: 0, page: 1, size: 10 });
+  });
+
+  it('teamId 是本人所在组：只看绑定到该组的帖子，筛选在分页之前（Issue #139）', async () => {
+    const { service, prisma } = createService();
+    prisma.teamMember.findMany.mockResolvedValue([
+      { teamId: 7n },
+      { teamId: 9n },
+    ]);
+    prisma.communityPost.count.mockResolvedValue(1);
+    prisma.communityPost.findMany.mockResolvedValue([
+      {
+        ...withRelations(buildPost({ teamId: 7n })),
+        team: { id: 7n, name: 'AI4Science 课题组' },
+      },
+    ]);
+
+    const result = await service.list('1', { teamId: '7', page: 2, size: 5 });
+
+    const where = { deleted: 0, teamId: 7n };
+    expect(prisma.communityPost.count).toHaveBeenCalledWith({ where });
+    expect(prisma.communityPost.findMany).toHaveBeenCalledWith(
+      expect.objectContaining({ where, skip: 5, take: 5 }),
+    );
+    expect(result).toMatchObject({ total: 1, page: 2, size: 5 });
+    expect(result.list[0].team).toEqual({
+      id: '7',
+      name: 'AI4Science 课题组',
+    });
+  });
+
+  it.each(['8', 'abc'])(
+    'teamId=%s 不是本人所在组或非法：空页，不查帖子表（Issue #139）',
+    async (teamId) => {
+      const { service, prisma } = createService();
+      prisma.teamMember.findMany.mockResolvedValue([{ teamId: 7n }]);
+
+      const result = await service.list('1', { teamId, page: 2, size: 5 });
+
+      expect(result).toEqual({ list: [], total: 0, page: 2, size: 5 });
+      expect(prisma.communityPost.count).not.toHaveBeenCalled();
+      expect(prisma.communityPost.findMany).not.toHaveBeenCalled();
+    },
+  );
+
+  it('没有加入任何课题组时带 teamId：仍是空页，不放宽为全站可见（Issue #139）', async () => {
+    const { service, prisma } = createService();
+    prisma.teamMember.findMany.mockResolvedValue([]);
+
+    const result = await service.list('1', { teamId: '7' });
+
+    expect(result).toEqual({ list: [], total: 0, page: 1, size: 10 });
+    expect(prisma.communityPost.findMany).not.toHaveBeenCalled();
   });
 });
 

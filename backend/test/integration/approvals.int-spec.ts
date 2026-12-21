@@ -1094,4 +1094,59 @@ maybe('审批中心真库集成（线②）', () => {
       }),
     ).toBe(0);
   });
+
+  it('列表 teamId 限定：只看该课题组的单、total 为筛选后条数；非本人所在组或非法值返回空页（Issue #139）', async () => {
+    // 新用户同时在课题组 A、B，各提交一张单：不限定时发件箱里两张都在
+    const dual = await registerUser(app, `${PREFIX}dual_${RUN}`);
+    for (const team of [teamA, teamB]) {
+      await api(dual.token)
+        .post('/teams/join', { inviteCode: team.inviteCode })
+        .expect(201);
+    }
+    const approverOf: Record<string, string> = {
+      [teamA.id]: owner.userId,
+      [teamB.id]: outsider.userId,
+    };
+    const createdIn: Record<string, ApprovalItem> = {};
+    for (const team of [teamA, teamB]) {
+      const projectId = await createProject(
+        dual,
+        `IT作用域${team.id}_${RUN}`,
+        team.id,
+      );
+      createdIn[team.id] = await submit(dual, {
+        type: 'project_founding',
+        refId: projectId,
+        approverId: approverOf[team.id],
+      });
+    }
+    expect(await list(dual, '?box=outbox')).toMatchObject({ total: 2 });
+
+    // 合法过滤：发件箱各自只剩本组的那张，total 是筛选后的条数
+    for (const team of [teamA, teamB]) {
+      const scoped = await list(dual, `?box=outbox&teamId=${team.id}`);
+      expect(scoped).toMatchObject({ total: 1, page: 1, size: 20 });
+      expect(scoped.list.map((row) => row.id)).toEqual([createdIn[team.id].id]);
+      expect(scoped.list[0].team.id).toBe(team.id);
+    }
+    // 收件箱同理：outsider 只在课题组 B，限定 B 后看到 dual 提交的那张
+    const outsiderInbox = await list(outsider, `?box=inbox&teamId=${teamB.id}`);
+    expect(pick(outsiderInbox, createdIn[teamB.id].id).team.id).toBe(teamB.id);
+
+    // 越权负例：owner 只在课题组 A，拿 B 的 teamId 查不到任何单；非法值与不存在的组同样空页
+    expect(await list(owner, `?box=inbox&teamId=${teamB.id}`)).toEqual({
+      list: [],
+      total: 0,
+      page: 1,
+      size: 20,
+    });
+    for (const teamId of ['abc', '999999999999']) {
+      expect(await list(dual, `?box=outbox&teamId=${teamId}`)).toEqual({
+        list: [],
+        total: 0,
+        page: 1,
+        size: 20,
+      });
+    }
+  });
 });
