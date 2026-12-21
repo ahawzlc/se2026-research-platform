@@ -6,7 +6,7 @@
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
-import ElementPlus from 'element-plus'
+import ElementPlus, { ElMessageBox } from 'element-plus'
 import AchievementsView from '@/views/AchievementsView.vue'
 import type { AchievementItem } from '@/api/achievements'
 
@@ -123,6 +123,40 @@ beforeEach(() => {
 })
 
 describe('AchievementsView 的名称搜索走服务端（Issue #139）', () => {
+  it('成果登记关闭保护：未填直接关闭，输入后继续编辑保留，确认放弃才关闭', async () => {
+    const confirm = vi.spyOn(ElMessageBox, 'confirm').mockRejectedValue('cancel')
+    const wrapper = await mountView()
+    const open = async () => {
+      await wrapper
+        .findAll('button')
+        .find((b) => b.text() === '登记成果')!
+        .trigger('click')
+      await flushPromises()
+    }
+    await open()
+    const dialog = wrapper.findComponent({ name: 'ElDialog' })
+    await dialog
+      .findAll('button')
+      .find((b) => b.text() === '取消')!
+      .trigger('click')
+    await flushPromises()
+    expect(confirm).not.toHaveBeenCalled()
+    await open()
+    await dialog.get('textarea').setValue('未保存的成果说明')
+    await dialog.get('.el-dialog__headerbtn').trigger('click')
+    await flushPromises()
+    expect(dialog.props('modelValue')).toBe(true)
+    expect(dialog.get('textarea').element).toHaveProperty('value', '未保存的成果说明')
+    confirm.mockResolvedValue('confirm')
+    await dialog
+      .findAll('button')
+      .find((b) => b.text() === '取消')!
+      .trigger('click')
+    await flushPromises()
+    expect(dialog.props('modelValue')).toBe(false)
+    expect(achievementsApi.createAchievement).not.toHaveBeenCalled()
+    wrapper.unmount()
+  })
   it('回车：请求带 keyword，页码与每页条数照常（不再为搜索拉 100 条）', async () => {
     const wrapper = await mountView()
 

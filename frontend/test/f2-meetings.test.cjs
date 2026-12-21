@@ -63,6 +63,8 @@ function mount(query = {}, rows = [meeting('m1')], fetchDetail, options = {}) {
   const context = vm.createContext({
     exports,
     require(name) {
+      if (name === '@/composables/useUnsavedForm')
+        return require('./helpers/unsaved-form.cjs')(vue, { ElMessageBox: {} })
       if (name === 'vue')
         return {
           ...vue,

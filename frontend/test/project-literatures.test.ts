@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
 import { createMemoryHistory, createRouter } from 'vue-router'
 import { nextTick } from 'vue'
-import ElementPlus from 'element-plus'
+import ElementPlus, { ElMessageBox } from 'element-plus'
 import ProjectsView from '@/views/ProjectsView.vue'
 import LiteraturesView from '@/views/LiteraturesView.vue'
 import ProjectLiteraturesDialog from '@/components/ProjectLiteraturesDialog.vue'
@@ -122,6 +122,40 @@ async function mountDialog() {
 }
 
 describe('文献管理项目归属与过滤', () => {
+  it('编辑的预填不算修改；更改后取消保留内容，放弃才关闭', async () => {
+    const confirm = vi.spyOn(ElMessageBox, 'confirm').mockRejectedValue('cancel')
+    const { wrapper } = await mountLiteratures()
+    const edit = () => wrapper.findAll('button').find((b) => b.text() === '编辑')!
+    await edit().trigger('click')
+    await flushPromises()
+    const dialog = wrapper
+      .findAllComponents({ name: 'ElDialog' })
+      .find((d) => d.props('title') === '编辑文献')!
+    await dialog
+      .findAll('button')
+      .find((b) => b.text() === '取消')!
+      .trigger('click')
+    await flushPromises()
+    expect(confirm).not.toHaveBeenCalled()
+    await edit().trigger('click')
+    await flushPromises()
+    await dialog.get('input').setValue('文献未保存的标题')
+    await dialog
+      .findAll('button')
+      .find((b) => b.text() === '取消')!
+      .trigger('click')
+    await flushPromises()
+    expect(dialog.props('modelValue')).toBe(true)
+    expect(dialog.get('input').element).toHaveProperty('value', '文献未保存的标题')
+    confirm.mockResolvedValue('confirm')
+    await dialog
+      .findAll('button')
+      .find((b) => b.text() === '取消')!
+      .trigger('click')
+    await flushPromises()
+    expect(dialog.props('modelValue')).toBe(false)
+    expect(mocks.literaturesApi.updateLiterature).not.toHaveBeenCalled()
+  })
   it('显示所属项目并可返回项目详情；未关联显示课题组通用文献说明', async () => {
     mocks.literaturesApi.fetchLiteratures.mockResolvedValue({
       list: [literature(), literature('13', '')],

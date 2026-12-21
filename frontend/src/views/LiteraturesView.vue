@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useUnsavedForm } from '@/composables/useUnsavedForm'
 import {
   onMounted,
   onBeforeUnmount,
@@ -250,6 +251,13 @@ const validateSource = (_rule: unknown, _value: string, callback: (error?: Error
   }
 }
 
+const uploading = ref(false)
+const formGuard = useUnsavedForm(
+  dialogVisible,
+  () => form,
+  () => dialogLoading.value || uploading.value
+)
+
 const rules: FormRules = {
   title: [
     { required: true, message: '请输入文献标题', trigger: 'blur' },
@@ -292,10 +300,15 @@ async function handleUpload(options: UploadRequestOptions): Promise<void> {
     ElMessage.warning('附件不能超过 50MB')
     return
   }
-  const uploaded = await fileApi.uploadFile(file)
-  form.fileId = uploaded.id
-  form.fileName = uploaded.originalName
-  ElMessage.success('附件已上传，保存后生效')
+  uploading.value = true
+  try {
+    const uploaded = await fileApi.uploadFile(file)
+    form.fileId = uploaded.id
+    form.fileName = uploaded.originalName
+    ElMessage.success('附件已上传，保存后生效')
+  } finally {
+    uploading.value = false
+  }
 }
 
 function clearAttachment(): void {
@@ -304,7 +317,7 @@ function clearAttachment(): void {
 }
 
 async function handleSubmit(): Promise<void> {
-  if (!formRef.value) return
+  if (!formRef.value || dialogLoading.value || uploading.value) return
   const valid = await formRef.value.validate().catch(() => false)
   if (!valid) return
   dialogLoading.value = true
@@ -591,6 +604,7 @@ onMounted(() => {
     <!-- 登记 / 编辑文献 -->
     <el-dialog
       v-model="dialogVisible"
+      :before-close="formGuard.beforeClose"
       :title="dialogMode === 'create' ? '登记文献' : '编辑文献'"
       width="560px"
     >
@@ -627,7 +641,7 @@ onMounted(() => {
             drag
             :accept="UPLOAD_ACCEPT"
             :show-file-list="false"
-            :disabled="!!form.fileId"
+            :disabled="!!form.fileId || uploading"
             :http-request="handleUpload"
           >
             <div v-if="form.fileName" class="upload-file" @click.stop>
@@ -657,8 +671,8 @@ onMounted(() => {
         </el-form-item>
       </el-form>
       <template #footer>
-        <el-button @click="dialogVisible = false">取消</el-button>
-        <el-button type="primary" :loading="dialogLoading" @click="handleSubmit">
+        <el-button @click="formGuard.close">取消</el-button>
+        <el-button type="primary" :loading="dialogLoading || uploading" @click="handleSubmit">
           {{ dialogMode === 'create' ? '登记' : '保存' }}
         </el-button>
       </template>

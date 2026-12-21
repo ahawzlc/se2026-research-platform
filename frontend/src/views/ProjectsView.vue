@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useUnsavedForm } from '@/composables/useUnsavedForm'
 import {
   computed,
   defineAsyncComponent,
@@ -247,6 +248,12 @@ const form = reactive({
   submitApproval: false,
   approverId: ''
 })
+
+const formGuard = useUnsavedForm(
+  formVisible,
+  () => form,
+  () => formLoading.value
+)
 
 /** 审批人候选：所选课题组的组长 / 管理员（申请人本人由后端兜底拦截，前端直接过滤掉） */
 const approverOptions = ref<TeamMemberItem[]>([])
@@ -920,7 +927,12 @@ onMounted(async () => {
     />
 
     <!-- 新建 / 编辑项目 -->
-    <el-dialog v-model="formVisible" :title="editingId ? '编辑项目' : '新建项目'" width="520px">
+    <el-dialog
+      v-model="formVisible"
+      :before-close="formGuard.beforeClose"
+      :title="editingId ? '编辑项目' : '新建项目'"
+      width="520px"
+    >
       <el-form ref="formRef" :model="form" :rules="rules" label-width="90px">
         <el-form-item label="名称" prop="name">
           <el-input v-model="form.name" maxlength="100" placeholder="如：智能感知实验平台" />
@@ -1002,7 +1014,7 @@ onMounted(async () => {
         </template>
       </el-form>
       <template #footer>
-        <el-button @click="formVisible = false">取消</el-button>
+        <el-button @click="formGuard.close">取消</el-button>
         <el-button type="primary" :loading="formLoading" @click="handleSubmit">
           {{ form.submitApproval && !editingId ? '创建并提交审批' : '保存' }}
         </el-button>

@@ -421,7 +421,10 @@ async function loadProjectExtras(): Promise<void> {
         </header>
         <ul v-if="ready" class="meetings">
           <li v-for="meeting in meetings" :key="meeting.id">
-            <router-link class="meeting" :to="`/meetings?projectId=${meeting.projectId}`">
+            <router-link
+              class="meeting"
+              :to="`/meetings?projectId=${meeting.projectId}&meetingId=${meeting.id}`"
+            >
               <span class="mtg-date">
                 <em>{{ Number(meeting.heldAt.slice(5, 7)) }}月</em>
                 <b class="gx-num">{{ meeting.heldAt.slice(8, 10) }}</b>

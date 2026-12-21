@@ -137,6 +137,41 @@ beforeEach(() => {
 })
 
 describe('HomeView 我的待办（迁自旧概览页 F-3）', () => {
+  it('具体任务、会议、文献直达记录；栏目入口仍查看全部', async () => {
+    mocks.tasksApi.fetchAllTasks.mockResolvedValue([task()])
+    mocks.meetingsApi.fetchMeetings.mockResolvedValue({ list: [meeting('m1')], total: 1 })
+    mocks.literaturesApi.fetchLiteratures.mockResolvedValue({
+      list: [
+        {
+          id: 'l1',
+          title: '项目文献',
+          projectId: 'p1',
+          createdAt: '2026-12-01 10:00:00',
+          readStatus: 'unread'
+        },
+        {
+          id: 'l2',
+          title: '通用文献',
+          projectId: '',
+          createdAt: '2026-12-01 10:00:00',
+          readStatus: 'unread'
+        }
+      ],
+      total: 2
+    })
+    const wrapper = await mountHome()
+    expect(wrapper.get('.task-body').attributes('href')).toBe('/tasks?projectId=p1&taskId=t1')
+    expect(wrapper.get('.meeting').attributes('href')).toBe('/meetings?projectId=p1&meetingId=m1')
+    expect(wrapper.get('[aria-labelledby="h-literature"] .row').attributes('href')).toBe(
+      '/literatures?id=l1&projectId=p1'
+    )
+    expect(wrapper.findAll('[aria-labelledby="h-literature"] .row')[1].attributes('href')).toBe(
+      '/literatures?id=l2'
+    )
+    expect(wrapper.get('[aria-labelledby="h-literature"] .panel-more').attributes('href')).toBe(
+      '/literatures'
+    )
+  })
   it('按 mine=true 取回（分页由 tasksApi.fetchAllTasks 负责），去掉已完成，逾期标「已逾期」', async () => {
     mocks.tasksApi.fetchAllTasks.mockResolvedValue([
       task({ id: 'late', title: '逾期任务', dueDate: dayFromToday(-1) }),

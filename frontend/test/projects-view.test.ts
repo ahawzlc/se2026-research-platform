@@ -11,7 +11,7 @@
 import { describe, expect, it, vi, beforeEach } from 'vitest'
 import { mount, flushPromises } from '@vue/test-utils'
 import { nextTick } from 'vue'
-import ElementPlus from 'element-plus'
+import ElementPlus, { ElMessageBox } from 'element-plus'
 import ProjectsView from '@/views/ProjectsView.vue'
 
 const mocks = vi.hoisted(() => ({
@@ -127,6 +127,27 @@ beforeEach(() => {
 })
 
 describe('ProjectsView 编辑弹窗的待审批状态锁（Issue #121）', () => {
+  it('项目描述修改后关闭会询问；继续编辑保留长文本，放弃后才关闭', async () => {
+    const confirm = vi.spyOn(ElMessageBox, 'confirm').mockRejectedValue('cancel')
+    const wrapper = mountView()
+    await flushPromises()
+    await openEditOf(wrapper)
+    const dialog = wrapper.findComponent({ name: 'ElDialog' })
+    await dialog.get('textarea').setValue('尚未保存的项目简介')
+    await dialog.get('.el-dialog__headerbtn').trigger('click')
+    await flushPromises()
+    expect(dialog.props('modelValue')).toBe(true)
+    expect(dialog.get('textarea').element).toHaveProperty('value', '尚未保存的项目简介')
+    confirm.mockResolvedValue('confirm')
+    await dialog
+      .findAll('button')
+      .find((b) => b.text() === '取消')!
+      .trigger('click')
+    await flushPromises()
+    expect(dialog.props('modelValue')).toBe(false)
+    expect(projectsApi.updateProject).not.toHaveBeenCalled()
+    wrapper.unmount()
+  })
   it('pending 项目：状态下拉禁用并显示提示，提交 payload 不含 status', async () => {
     projectsApi.fetchProjects.mockResolvedValue({
       list: [projectRow({ approvalStatus: 'pending' })],

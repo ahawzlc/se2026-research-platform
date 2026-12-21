@@ -376,7 +376,7 @@ async function load(): Promise<void> {
               v-for="card in column.cards"
               :key="card.id"
               class="board-card"
-              :to="`/tasks?projectId=${id}`"
+              :to="`/tasks?projectId=${id}&taskId=${card.id}`"
             >
               {{ card.title }}
             </router-link>
@@ -410,7 +410,7 @@ async function load(): Promise<void> {
         </header>
         <ul v-if="ready" class="meetings">
           <li v-for="meeting in meetings" :key="meeting.id">
-            <router-link class="meeting" :to="`/meetings?projectId=${id}`">
+            <router-link class="meeting" :to="`/meetings?projectId=${id}&meetingId=${meeting.id}`">
               <span class="mtg-date">
                 <em>{{ Number(meeting.heldAt.slice(5, 7)) }}月</em>
                 <b class="gx-num">{{ meeting.heldAt.slice(8, 10) }}</b>
@@ -446,7 +446,7 @@ async function load(): Promise<void> {
         </header>
         <ul v-if="ready">
           <li v-for="item in achievements" :key="item.id">
-            <router-link class="row" :to="`/achievements?projectId=${id}`">
+            <router-link class="row" :to="`/achievements?projectId=${id}&id=${item.id}`">
               <span class="row-body">
                 <b>{{ item.title }}</b>
                 <span>
@@ -486,7 +486,7 @@ async function load(): Promise<void> {
         </header>
         <ul v-if="ready">
           <li v-for="item in literatures" :key="item.id">
-            <router-link class="row" :to="`/literatures?projectId=${id}`">
+            <router-link class="row" :to="`/literatures?projectId=${id}&id=${item.id}`">
               <span class="row-body">
                 <b>{{ item.title }}</b>
                 <span>

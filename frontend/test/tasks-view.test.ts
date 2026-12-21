@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
 import { nextTick } from 'vue'
-import ElementPlus from 'element-plus'
+import ElementPlus, { ElMessageBox } from 'element-plus'
 import TasksView from '@/views/TasksView.vue'
 import type { TaskItem, TaskPayload, TaskStatus } from '@/api/tasks'
 
@@ -113,6 +113,40 @@ function expectBoard(wrapper: Wrapper, status: TaskStatus) {
 }
 
 describe('任务弹窗状态编辑（Issue #120）', () => {
+  it('编辑预填内容直接关闭；修改后取消/叉号均提示，继续编辑保留输入，确认放弃才关闭', async () => {
+    const confirm = vi.spyOn(ElMessageBox, 'confirm').mockRejectedValue('cancel')
+    const wrapper = await mountView()
+    await clickButton(wrapper, '编辑')
+    await clickButton(wrapper, '取消')
+    expect(confirm).not.toHaveBeenCalled()
+    await clickButton(wrapper, '编辑')
+    await wrapper.get('.el-dialog input').setValue('保留这段输入')
+    await clickButton(wrapper, '取消')
+    expect(wrapper.get('.el-dialog input').element).toHaveProperty('value', '保留这段输入')
+    await wrapper.get('.el-dialog__headerbtn').trigger('click')
+    await flushPromises()
+    expect(confirm).toHaveBeenCalledTimes(2)
+    confirm.mockResolvedValue('confirm')
+    await clickButton(wrapper, '取消')
+    expect(wrapper.findComponent({ name: 'ElDialog' }).props('modelValue')).toBe(false)
+    expect(mocks.tasksApi.updateTask).not.toHaveBeenCalled()
+  })
+
+  it('修改后正常保存不询问放弃；保存失败仍保留输入并受保护', async () => {
+    const confirm = vi.spyOn(ElMessageBox, 'confirm').mockRejectedValue('cancel')
+    const wrapper = await mountView()
+    await clickButton(wrapper, '编辑')
+    await wrapper.get('.el-dialog input').setValue('保存的标题')
+    mocks.tasksApi.updateTask.mockRejectedValueOnce(new Error('保存失败'))
+    await clickButton(wrapper, '保存')
+    expect(wrapper.get('.el-dialog input').element).toHaveProperty('value', '保存的标题')
+    await clickButton(wrapper, '取消')
+    expect(confirm).toHaveBeenCalledOnce()
+    confirm.mockClear()
+    await clickButton(wrapper, '保存')
+    expect(wrapper.findComponent({ name: 'ElDialog' }).props('modelValue')).toBe(false)
+    expect(confirm).not.toHaveBeenCalled()
+  })
   it('表单标签关联原生控件；单选组通过 aria-labelledby 关联组名', async () => {
     const wrapper = await mountView()
     await clickButton(wrapper, '编辑')

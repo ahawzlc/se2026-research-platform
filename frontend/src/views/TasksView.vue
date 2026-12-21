@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useUnsavedForm } from '@/composables/useUnsavedForm'
 import {
   computed,
   defineAsyncComponent,
@@ -316,6 +317,12 @@ const form = reactive({
   status: 'todo' as TaskStatus
 })
 
+const formGuard = useUnsavedForm(
+  formVisible,
+  () => form,
+  () => formLoading.value
+)
+
 const rules: FormRules = {
   title: [
     { required: true, message: '请输入任务标题', trigger: 'blur' },
@@ -460,13 +467,15 @@ watch(currentProjectId, (id) => {
 
 onMounted(async () => {
   const taskId = typeof route.query.taskId === 'string' ? route.query.taskId : ''
+  const showComments = route.query.comments === '1'
   const projectId = typeof route.query.projectId === 'string' ? route.query.projectId : ''
   const task = taskId ? await tasksApi.fetchTask(taskId).catch(() => undefined) : undefined
   // 优先taskId定位到任务；否则支持projectId定位（侧栏入口与项目概览页「查看任务」跳转）
   await loadProjects(task?.projectId ?? projectId)
   booting.value = false
+  if (taskId) writeProjectParam(currentProjectId.value)
   if (!task) return
-  if (route.query.comments === '1') void openComments(task)
+  if (showComments) void openComments(task)
   else openEdit(task)
 })
 </script>
@@ -626,7 +635,12 @@ onMounted(async () => {
     </section>
 
     <!-- 任务表单 -->
-    <el-dialog v-model="formVisible" :title="editingId ? '编辑任务' : '新建任务'" width="520px">
+    <el-dialog
+      v-model="formVisible"
+      :before-close="formGuard.beforeClose"
+      :title="editingId ? '编辑任务' : '新建任务'"
+      width="520px"
+    >
       <el-form ref="formRef" :model="form" :rules="rules" label-width="90px">
         <el-form-item label="标题" prop="title">
           <el-input v-model="form.title" maxlength="200" placeholder="如：完成文献综述初稿" />
@@ -689,7 +703,7 @@ onMounted(async () => {
         </el-form-item>
       </el-form>
       <template #footer>
-        <el-button @click="formVisible = false">取消</el-button>
+        <el-button @click="formGuard.close">取消</el-button>
         <el-button type="primary" :loading="formLoading" @click="handleSubmit">保存</el-button>
       </template>
     </el-dialog>

@@ -142,6 +142,31 @@ async function openDetail(wrapper: Awaited<ReturnType<typeof mountView>>) {
 }
 
 describe('会议讨论区（T-2 / F-1）', () => {
+  it('会议记录有修改时不能误关；继续编辑保留，确认放弃才关闭', async () => {
+    const confirm = vi.spyOn(ElMessageBox, 'confirm').mockRejectedValue('cancel')
+    const wrapper = await mountView()
+    await wrapper
+      .findAll('button')
+      .find((b) => b.text() === '编辑')!
+      .trigger('click')
+    await flushPromises()
+    const dialog = wrapper
+      .findAllComponents({ name: 'ElDialog' })
+      .find((d) => d.props('title') === '编辑会议')!
+    await dialog.get('textarea').setValue('尚未保存的会议记录')
+    await dialog.get('.el-dialog__headerbtn').trigger('click')
+    await flushPromises()
+    expect(dialog.props('modelValue')).toBe(true)
+    expect(dialog.get('textarea').element).toHaveProperty('value', '尚未保存的会议记录')
+    confirm.mockResolvedValue('confirm')
+    await dialog
+      .findAll('button')
+      .find((b) => b.text() === '取消')!
+      .trigger('click')
+    await flushPromises()
+    expect(dialog.props('modelValue')).toBe(false)
+    expect(meetingsApi.updateMeeting).not.toHaveBeenCalled()
+  })
   it('会议创建人可提前结束；成功后详情状态和讨论区立即转只读', async () => {
     vi.spyOn(ElMessageBox, 'confirm').mockResolvedValue('confirm')
     const wrapper = await mountView()
