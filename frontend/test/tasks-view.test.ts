@@ -10,6 +10,7 @@ enableAutoUnmount(afterEach)
 const mocks = vi.hoisted(() => ({
   tasksApi: {
     fetchTasks: vi.fn(),
+    fetchAllTasks: vi.fn(),
     updateTask: vi.fn(),
     updateTaskStatus: vi.fn(),
     updateTaskOrder: vi.fn(),
@@ -55,6 +56,10 @@ beforeEach(() => {
   mocks.projectsApi.fetchProject.mockImplementation(async () => project())
   mocks.teamsApi.fetchTeamMembers.mockResolvedValue({ list: [], total: 0 })
   mocks.tasksApi.fetchTasks.mockImplementation(async () => ({ list: [{ ...task }], total: 1 }))
+  // 看板经 tasksApi.fetchAllTasks 取全量；逐页读取由 legacy f3 回归覆盖，这里一页取完
+  mocks.tasksApi.fetchAllTasks.mockImplementation(
+    async () => (await mocks.tasksApi.fetchTasks()).list
+  )
   mocks.tasksApi.updateTask.mockImplementation(async (_id: string, payload: Partial<TaskItem>) => {
     Object.assign(task, payload)
     return { ...task }

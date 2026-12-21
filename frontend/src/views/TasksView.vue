@@ -16,11 +16,11 @@ import { projectsApi, tasksApi, teamsApi } from '@/api'
 import type { ProjectItem } from '@/api/projects'
 import type { TaskItem, TaskPriority, TaskStatus } from '@/api/tasks'
 import type { TeamMemberItem } from '@/api/teams'
-import { fetchAllTasks, isTaskOverdue } from '@/utils/overview'
+import { isTaskOverdue } from '@/utils/deadline'
 
 /**
  * 壳的能力分两路进来（test/helpers/f3-harness.cjs 只放行 vue / vue-router /
- * element-plus / vuedraggable / @/api / @/utils/overview，顶层 import 其它模块会在
+ * element-plus / vuedraggable / @/api / @/utils/deadline，顶层 import 其它模块会在
  * vm 里抛「未声明的看板依赖」）：
  *   - EmptyState 只连 @lucide/vue，走动态引入，渲染时才加载，legacy harness 不渲染模板；
  *   - 页面头 / 作用域胶囊（PageHead / ScopeChip / useScope）还连着 @/api → @/router，
@@ -157,7 +157,7 @@ async function loadTasks(): Promise<void> {
   }
   loading.value = true
   try {
-    const list = await fetchAllTasks({
+    const list = await tasksApi.fetchAllTasks({
       projectId: currentProjectId.value,
       mine: mineOnly.value ? true : undefined
     })

@@ -1,5 +1,5 @@
 import type { MilestoneItem, ProjectItem } from '@/api/projects'
-import { isMilestoneOverdue, today } from '@/utils/overview'
+import { isMilestoneOverdue, today } from '@/utils/deadline'
 
 const DAY_IN_MILLISECONDS = 24 * 60 * 60 * 1000
 

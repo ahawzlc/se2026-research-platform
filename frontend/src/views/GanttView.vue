@@ -20,7 +20,7 @@ import type { CustomSeriesOption } from 'echarts/charts'
 import type { GridComponentOption, TooltipComponentOption } from 'echarts/components'
 import { ChartGantt, FolderKanban } from '@lucide/vue'
 import { projectsApi } from '@/api'
-import { today } from '@/utils/overview'
+import { today } from '@/utils/deadline'
 import {
   buildGanttRows,
   formatGanttAxisDate,

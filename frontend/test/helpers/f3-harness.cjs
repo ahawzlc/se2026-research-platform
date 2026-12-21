@@ -1,4 +1,7 @@
-/** 只替换网络与路由边界，执行真实 utils / SFC setup / template。 */
+/**
+ * 只替换网络与路由边界，执行真实 api/tasks 分页 / utils / SFC setup。
+ * 旧「项目概览」页随 Issue #140 退役后，这里只剩看板（TasksView）一条挂载路径。
+ */
 /* global require, __dirname, module */
 /* eslint-disable @typescript-eslint/no-require-imports -- Node 原生测试编译 Vue */
 const { mock } = require('node:test')
@@ -6,30 +9,23 @@ const fs = require('node:fs')
 const path = require('node:path')
 const vm = require('node:vm')
 const vue = require('vue')
-const { renderToString } = require('vue/server-renderer')
-const { parse, compileScript, compileTemplate } = require('vue/compiler-sfc')
+const { parse, compileScript } = require('vue/compiler-sfc')
 const ts = require('typescript')
 
 const frontend = path.resolve(__dirname, '../..')
-const filename = path.join(frontend, 'src/views/OverviewView.vue')
-const { descriptor } = parse(fs.readFileSync(filename, 'utf8'), { filename })
-const script = compileScript(descriptor, { id: 'f3-overview' })
-const template = compileTemplate({
-  id: 'f3-overview',
-  filename,
-  source: descriptor.template.content,
-  compilerOptions: { bindingMetadata: script.bindings }
-})
-if (template.errors.length) throw new Error(String(template.errors))
 
 function compile(source) {
   return ts.transpileModule(source, {
     compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 }
   }).outputText
 }
-const scriptCode = compile(script.content)
-const templateCode = compile(template.code)
-const utilsCode = compile(fs.readFileSync(path.join(frontend, 'src/utils/overview.ts'), 'utf8'))
+
+function read(relative) {
+  return fs.readFileSync(path.join(frontend, relative), 'utf8')
+}
+
+const deadlineCode = compile(read('src/utils/deadline.ts'))
+const tasksCode = compile(read('src/api/tasks.ts'))
 
 /** 无参数 new Date/Date.now 固定，有参数的日期运算保持原行为。 */
 function fixedDate(now) {
@@ -44,111 +40,55 @@ function fixedDate(now) {
   }
 }
 
-function loadUtils(api, Clock = Date) {
+/** utils/deadline：纯函数，没有运行时依赖；在固定时钟下读「今天」。 */
+function loadUtils(Clock = Date) {
   const exports = {}
-  vm.runInNewContext(utilsCode, {
+  vm.runInNewContext(deadlineCode, {
     exports,
     Date: Clock,
     require(name) {
-      if (name === '@/api') return api
       throw new Error(`未声明的工具依赖：${name}`)
     }
   })
   return exports
 }
 
-function makeApi(options = {}, rows = []) {
+/**
+ * 真实的 api/tasks 模块：只把网络边界换成替身，
+ * fetchTasks / fetchAllTasks 的分页逻辑都是源码本身。
+ */
+function loadTasksApi(fetchTasks) {
+  const http = {
+    get: mock.fn((_url, { params }) => fetchTasks(params)),
+    post: mock.fn(),
+    put: mock.fn(),
+    delete: mock.fn()
+  }
+  const exports = {}
+  vm.runInNewContext(tasksCode, {
+    exports,
+    require(name) {
+      if (name === './request') return { http, request: http }
+      throw new Error(`未声明的接口依赖：${name}`)
+    }
+  })
+  return { tasksApi: exports, http }
+}
+
+function makeApi(options = {}) {
+  // 底层 GET 的替身：入参是任务列表的查询参数，调用次数即任务接口的请求次数
   const fetchTasks = mock.fn(options.fetchTasks ?? (async () => ({ list: [], total: 0 })))
-  const fetchMe = mock.fn(options.fetchMe ?? (async () => ({ id: 'u1', nickname: '用户' })))
-  const fetchMeetings = mock.fn(
-    options.fetchMeetings ??
-      (async ({ page, size }) => ({
-        list: rows.slice((page - 1) * size, page * size),
-        total: rows.length
-      }))
-  )
+  const { tasksApi, http } = loadTasksApi(fetchTasks)
   return {
-    tasksApi: { fetchTasks },
-    authApi: { fetchMe },
-    meetingsApi: { fetchMeetings },
+    tasksApi,
+    http,
+    fetchTasks,
+    authApi: { fetchMe: mock.fn(async () => ({ id: 'u1', nickname: '用户' })) },
+    meetingsApi: { fetchMeetings: mock.fn(async () => ({ list: [], total: 0 })) },
     projectsApi: {
       fetchProjects: mock.fn(async () => ({ list: options.projects ?? [], total: 0 })),
       fetchMilestones: mock.fn(async () => options.milestones ?? [])
     }
-  }
-}
-
-function mountOverview(rows = [], options = {}) {
-  let mounted
-  const Clock = options.now ? fixedDate(options.now) : Date
-  // 与 Pinia 一致：store.userInfo 是解包后的对象，不能拿 ref 冒充它。
-  const user = vue.reactive({
-    userInfo: options.userInfo === undefined ? { id: 'u1' } : options.userInfo,
-    setUserInfo(info) {
-      this.userInfo = info
-    }
-  })
-  const api = makeApi(options, rows)
-  const utils = loadUtils(api, Clock)
-  const router = { push: mock.fn(async () => {}) }
-  const exports = {}
-  const scope = vue.effectScope()
-  vm.runInNewContext(
-    scriptCode,
-    {
-      exports,
-      Date: Clock,
-      require(name) {
-        if (name === 'vue')
-          return {
-            ...vue,
-            onMounted: (callback) => {
-              mounted = callback
-            }
-          }
-        if (name === 'vue-router')
-          return { useRoute: () => ({ query: {} }), useRouter: () => router }
-        if (name === '@/api') return api
-        if (name === '@/store/user') return { useUserStore: () => user }
-        if (name === '@/utils/overview') return utils
-        throw new Error(`未声明的 SFC 依赖：${name}`)
-      }
-    },
-    { filename }
-  )
-  const state = scope.run(() => exports.default.setup({}, { expose() {} }))
-
-  async function html() {
-    const renderModule = {}
-    vm.runInNewContext(templateCode, {
-      exports: renderModule,
-      require(name) {
-        if (name === 'vue') return vue
-        throw new Error(`未声明的模板依赖：${name}`)
-      }
-    })
-    const app = vue.createSSRApp({ setup: () => state, render: renderModule.render })
-    // 只替换 Element Plus 外壳，任务按钮、日期 class 和文字由真实模板渲染。
-    for (const name of new Set(descriptor.template.content.match(/(?:el|router)-[a-z-]+/g))) {
-      app.component(name, {
-        setup(_, { slots, attrs }) {
-          return () => vue.h('div', attrs, slots.default?.())
-        }
-      })
-    }
-    return renderToString(app)
-  }
-
-  return {
-    state,
-    api,
-    utils,
-    user,
-    router,
-    html,
-    fetchMeetings: api.meetingsApi.fetchMeetings,
-    start: () => mounted(),
-    stop: () => scope.stop()
   }
 }
 
@@ -172,7 +112,7 @@ function mountBoard(api, now) {
   const { descriptor } = parse(fs.readFileSync(file, 'utf8'), { filename: file })
   const code = compile(compileScript(descriptor, { id: 'f3-board' }).content)
   const Clock = fixedDate(now)
-  const utils = loadUtils(api, Clock)
+  const utils = loadUtils(Clock)
   const exports = {}
   const scope = vue.effectScope()
   vm.runInNewContext(
@@ -187,7 +127,7 @@ function mountBoard(api, now) {
         if (name === 'element-plus') return { ElMessage: {}, ElMessageBox: {} }
         if (name === 'vuedraggable') return { __esModule: true, default: {} }
         if (name === '@/api') return api
-        if (name === '@/utils/overview') return utils
+        if (name === '@/utils/deadline') return utils
         throw new Error(`未声明的看板依赖：${name}`)
       }
     },
@@ -197,4 +137,4 @@ function mountBoard(api, now) {
   return { state, stop: () => scope.stop() }
 }
 
-module.exports = { fixedDate, loadUtils, makeApi, mountOverview, mountBoard, task }
+module.exports = { fixedDate, loadUtils, makeApi, mountBoard, task }
