@@ -149,7 +149,7 @@ const tabItems = computed<ChatListItem[]>(() => {
   return conversations.value
     .filter((c) => !kw || (c.title || '').toLowerCase().includes(kw))
     .map((c) => ({
-      userId: c.id,
+      userId: c.peerUserId || c.id,
       nickname: c.title,
       avatar: '',
       publicUid: '',
@@ -441,7 +441,14 @@ onBeforeUnmount(() => {
               <AvatarFace :name="item.nickname || '?'" :avatar="item.avatar" :size="34" />
               <div class="conv-main">
                 <div class="conv-line">
-                  <span class="conv-name">{{ item.nickname || '未知联系人' }}</span>
+                  <a
+                    v-if="item.userId && item.conversationId"
+                    :href="`/profile/${item.userId}`"
+                    class="peer-link"
+                    title="查看对方个人主页"
+                    @click.stop
+                  >{{ item.nickname || '未知联系人' }}</a>
+                  <span v-else class="conv-name">{{ item.nickname || '未知联系人' }}</span>
                   <span v-if="item.teamName" class="conv-team">{{ item.teamName }}</span>
                   <el-badge
                     v-if="(item.unreadCount ?? 0) > 0"
@@ -739,6 +746,23 @@ onBeforeUnmount(() => {
   color: var(--gx-ink);
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+.peer-link {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--gx-ink);
+  font-size: 13.5px;
+  font-weight: 600;
+  text-decoration: none;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  border-bottom: 1px dashed var(--gx-line);
+  cursor: pointer;
+}
+.peer-link:hover {
+  color: var(--gx-accent);
+  border-bottom-color: var(--gx-accent);
 }
 .conv-team {
   flex: none;

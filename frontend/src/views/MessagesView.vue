@@ -519,7 +519,16 @@ onBeforeUnmount(() => {
                 {{ TYPE_META[conv.type as ConversationType].label }}
               </el-tag>
               <span class="conv-name">
-                {{ conv.title || TYPE_META[conv.type as ConversationType].label }}
+                <a
+                  v-if="conv.type === 'private' && conv.peerUserId"
+                  :href="`/profile/${conv.peerUserId}`"
+                  class="peer-link"
+                  title="查看对方个人主页"
+                  @click.stop
+                >{{ conv.title || TYPE_META[conv.type as ConversationType].label }}</a>
+                <template v-else>{{
+                  conv.title || TYPE_META[conv.type as ConversationType].label
+                }}</template>
               </span>
               <!-- 课题组标签（Issue #68 C-1）：同一会话在不同人视角下所属组可能不同 -->
               <span v-if="conv.teamName" class="conv-team">{{ conv.teamName }}</span>
@@ -549,10 +558,19 @@ onBeforeUnmount(() => {
               {{ TYPE_META[activeConversation.type as ConversationType].label }}
             </el-tag>
             <h2 class="msg-title">
-              {{
+              <a
+                v-if="activeConversation.type === 'private' && activeConversation.peerUserId"
+                :href="`/profile/${activeConversation.peerUserId}`"
+                class="peer-link"
+                title="查看对方个人主页"
+              >{{
                 activeConversation.title ||
                 TYPE_META[activeConversation.type as ConversationType].label
-              }}
+              }}</a>
+              <template v-else>{{
+                activeConversation.title ||
+                TYPE_META[activeConversation.type as ConversationType].label
+              }}</template>
             </h2>
             <span v-if="activeConversation.teamName" class="msg-team">
               {{ activeConversation.teamName }}
@@ -818,6 +836,16 @@ onBeforeUnmount(() => {
   color: var(--gx-ink);
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+.peer-link {
+  color: inherit;
+  text-decoration: none;
+  border-bottom: 1px dashed var(--gx-line);
+  cursor: pointer;
+}
+.peer-link:hover {
+  color: var(--gx-accent);
+  border-bottom-color: var(--gx-accent);
 }
 .conv-team {
   flex: none;

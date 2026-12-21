@@ -104,6 +104,11 @@ export interface ConversationItem {
   teamId: string;
   /** 所属课题组名称；查不到时为空串 */
   teamName: string;
+  /**
+   * 私信对端 userId（Issue #138）；非 private 会话为空串。
+   * 会话列表前端用它把头像/昵称链到 /profile/:userId。
+   */
+  peerUserId: string;
 }
 
 /**
@@ -905,6 +910,7 @@ export class ConversationsService {
       },
       select: {
         conversationId: true,
+        userId: true,
         user: { select: { username: true, nickname: true } },
       },
     });
@@ -914,9 +920,14 @@ export class ConversationsService {
         peer.user.nickname || peer.user.username,
       ]),
     );
+    const peerIdByConversation = new Map(
+      peers.map((peer) => [peer.conversationId.toString(), peer.userId]),
+    );
     for (const item of items) {
       if (item.type === 'private') {
         item.title = nameByConversation.get(item.id) || item.title;
+        const peerId = peerIdByConversation.get(item.id);
+        item.peerUserId = peerId === undefined ? '' : toIdString(peerId);
       }
     }
   }
@@ -1298,6 +1309,8 @@ export class ConversationsService {
       // 课题组归属由 fillTeamInfo 批量补齐（这里先留空）
       teamId: '',
       teamName: '',
+      // 私信对端由 fillPrivateTitles 批量补齐（这里先留空）
+      peerUserId: '',
     };
   }
 
