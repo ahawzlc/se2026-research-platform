@@ -1,0 +1,329 @@
+# ==============================================================================
+# 真库回放校验（卡 G-0 起常驻）：MySQL 8 容器里重放建库脚本，断言表/外键/种子
+# ------------------------------------------------------------------------------
+# 四步都要过：
+#   A 全新安装：01-schema.sql 直接重放（模拟数据卷为空的首启）；
+#   B 存量升级：基线分支的 init SQL 建出旧库，再依序回放 migrations/*.sql
+#     （模拟线上库升级；用 -f 跳过「已迁移过」的重复约束报错——那是 20261103-01
+#       头注释里约定的一次性脚本特性，非真错误）；
+#   C 迁移幂等：全部迁移带 -f 再回放一遍，不炸、数据不翻倍、结构不变；
+#   D 乱码还原：真造一次乱码再跑修复脚本，验证能把二次编码的中文还原。
+# 触发：deploy/mysql/**、schema.prisma 或本文件变动的 PR。
+# ==============================================================================
+
+name: schema-verify
+
+on:
+  pull_request:
+    paths:
+      - 'deploy/mysql/**'
+      - 'backend/prisma/schema.prisma'
+      - '.github/workflows/schema-verify.yml'
+  workflow_dispatch:
+
+jobs:
+  replay:
+    name: 真库回放校验（G-0）
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    services:
+      mysql:
+        image: mysql:8.0
+        env:
+          MYSQL_ROOT_PASSWORD: root
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd="mysqladmin ping -uroot -proot"
+          --health-interval=10s
+          --health-timeout=5s
+          --health-retries=12
+
+    env:
+      MYSQL_PWD: root
+
+    steps:
+      - name: 检出代码（含基线分支历史）
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: 路径A 全新安装——重放 01-schema.sql
+        run: mysql -h127.0.0.1 -uroot < deploy/mysql/init/01-schema.sql
+
+      - name: 断言A——表数/外键数/标签种子/枚举注释
+        run: |
+          q() { mysql -h127.0.0.1 -uroot -N -e "$1"; }
+          check() { # 期望值 实际值 说明
+            [ "$2" = "$1" ] || { echo "::error::$3 期望 $1 实际 $2"; exit 1; }
+          }
+          check 28 "$(q "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema='se2026'")" "全库表数"
+          check 48 "$(q "SELECT COUNT(*) FROM information_schema.referential_constraints WHERE constraint_schema='se2026'")" "全库外键总数"
+          check 8  "$(q "SELECT COUNT(*) FROM se2026.community_tag WHERE deleted=0")" "标签字典种子"
+          # 缺陷 2 回归（20261130-02）：标签名必须是预置中文。中文被按 cp1252 二次编码
+          # 写库时（缺 SET NAMES utf8mb4），这条会直接失败
+          check "互联网+|挑战杯|数学建模|大创项目|蓝桥杯|软件工程|毕业设计|课程设计" \
+            "$(q "SELECT GROUP_CONCAT(name ORDER BY id SEPARATOR '|') FROM se2026.community_tag WHERE deleted=0")" \
+            "标签字典中文"
+          check 1  "$(q "SELECT COUNT(*) FROM information_schema.columns WHERE table_schema='se2026' AND table_name='conversation' AND column_name='type' AND column_comment LIKE '%meeting%'")" "conversation.type 含 meeting"
+          # 线③ 收尾：message 表新增 file_id（文件消息附件落点）
+          check 1  "$(q "SELECT COUNT(*) FROM information_schema.columns WHERE table_schema='se2026' AND table_name='message' AND column_name='file_id'")" "message.file_id 列存在"
+          check 1  "$(q "SELECT COUNT(DISTINCT index_name) FROM information_schema.statistics WHERE table_schema='se2026' AND table_name='message' AND index_name='idx_message_file'")" "idx_message_file 索引存在"
+          check 1  "$(q "SELECT COUNT(*) FROM information_schema.referential_constraints WHERE constraint_schema='se2026' AND constraint_name='message_file_id_fkey'")" "message_file_id_fkey 外键存在"
+          # 线③ 卡 M-1+（Issue #69）的 meeting 纪要列断言**在 develop 里已有**
+          # （卡 A-1 / #90 冻结时加的：列数 7 / 外键 4 / 列顺序），
+          # 本 PR 不再重复断言——避免两处口径各写一遍、日后改一处忘另一处。
+          # PR #51 评审 N5：conversation 加锚定唯一索引（并发建会话不再建出两个）
+          check 1  "$(q "SELECT COUNT(DISTINCT index_name) FROM information_schema.statistics WHERE table_schema='se2026' AND table_name='conversation' AND index_name='uk_conversation_anchor'")" "uk_conversation_anchor 唯一索引存在"
+          check "0" "$(q "SELECT non_unique FROM information_schema.statistics WHERE table_schema='se2026' AND table_name='conversation' AND index_name='uk_conversation_anchor' LIMIT 1")" "uk_conversation_anchor 是唯一索引"
+          check 3  "$(q "SELECT COUNT(DISTINCT index_name) FROM information_schema.statistics WHERE table_schema='se2026' AND table_name='conversation'")" "conversation 表索引个数"
+          # 升级终态与全新安装同构：file_id 上只留 idx_message_file 一个索引（外键直接复用它）；
+          # content 的注释由迁移脚本的 MODIFY COLUMN 同步。只数「存在」拦不住多建或漏建，这里数总数
+          check 4  "$(q "SELECT COUNT(DISTINCT index_name) FROM information_schema.statistics WHERE table_schema='se2026' AND table_name='message'")" "message 表索引个数"
+          check 1  "$(q "SELECT COUNT(*) FROM information_schema.columns WHERE table_schema='se2026' AND table_name='message' AND column_name='content' AND column_comment LIKE '%file%'")" "message.content 列注释"
+          # 线③ 卡 E-3：user 表新增 3 列（public_uid/bio/profile_visibility）
+          check 3  "$(q "SELECT COUNT(*) FROM information_schema.columns WHERE table_schema='se2026' AND table_name='user' AND column_name IN ('public_uid','bio','profile_visibility')")" "user 表线③新增列数"
+          check 16 "$(q "SELECT COUNT(*) FROM information_schema.columns WHERE table_schema='se2026' AND table_name='user'")" "user 表总列数"
+          # Issue #132：个人主页板块展示开关——3 列，TINYINT UNSIGNED NOT NULL DEFAULT 1
+          check 3  "$(q "SELECT COUNT(*) FROM information_schema.columns WHERE table_schema='se2026' AND table_name='user' AND column_name IN ('profile_show_teams','profile_show_achievements','profile_show_stats') AND column_type='tinyint unsigned' AND is_nullable='NO' AND column_default='1'")" "user 表板块展示开关列（3 列默认 1）"
+          # 个人画像 v1（2026-12-19）：user 加 1 列（VARCHAR(20) NOT NULL DEFAULT 'full'）
+          check 1  "$(q "SELECT COUNT(*) FROM information_schema.columns WHERE table_schema='se2026' AND table_name='user' AND column_name='profile_portrait_visibility' AND column_type='varchar(20)' AND is_nullable='NO' AND column_default='full'")" "user 表画像可见度列（默认 full）"
+          # 个人画像 v1：user_profile_tag 表——7 列、3 个索引（含主键与唯一键）、1 个外键
+          check 7  "$(q "SELECT COUNT(*) FROM information_schema.columns WHERE table_schema='se2026' AND table_name='user_profile_tag'")" "user_profile_tag 表总列数"
+          check 3  "$(q "SELECT COUNT(DISTINCT index_name) FROM information_schema.statistics WHERE table_schema='se2026' AND table_name='user_profile_tag'")" "user_profile_tag 表索引个数"
+          check 1  "$(q "SELECT COUNT(*) FROM information_schema.referential_constraints WHERE constraint_schema='se2026' AND constraint_name='user_profile_tag_user_id_fkey'")" "user_profile_tag_user_id_fkey 外键存在"
+          check 1  "$(q "SELECT COUNT(DISTINCT index_name) FROM information_schema.statistics WHERE table_schema='se2026' AND table_name='user_profile_tag' AND index_name='uk_user_profile_tag' AND non_unique=0")" "uk_user_profile_tag 唯一索引存在"
+          check 1  "$(q "SELECT COUNT(DISTINCT index_name) FROM information_schema.statistics WHERE table_schema='se2026' AND table_name='user' AND index_name='uk_user_public_uid'")" "uk_user_public_uid 唯一索引存在"
+          # 列顺序（迁移脚本用 AFTER msg_type 保证与全新安装同构）
+          check "content msg_type file_id ref_type" \
+            "$(q "SELECT GROUP_CONCAT(column_name ORDER BY ordinal_position SEPARATOR ' ') FROM information_schema.columns WHERE table_schema='se2026' AND table_name='message' AND column_name IN ('content','msg_type','file_id','ref_type')")" \
+            "message 表列顺序"
+          # 列顺序（迁移脚本用 AFTER 保证与全新安装同构，见评审意见 B2②）
+          check "email public_uid bio profile_visibility profile_show_teams profile_show_achievements profile_show_stats profile_portrait_visibility created_at" \
+            "$(q "SELECT GROUP_CONCAT(column_name ORDER BY ordinal_position SEPARATOR ' ') FROM information_schema.columns WHERE table_schema='se2026' AND table_name='user' AND column_name IN ('email','public_uid','bio','profile_visibility','profile_show_teams','profile_show_achievements','profile_show_stats','profile_portrait_visibility','created_at')")" \
+            "user 表列顺序"
+          # 线② 卡 A-1（2026-12-03）：approval 表——14 列、5 个索引（含主键）、3 个外键，status 默认 pending
+          check 14 "$(q "SELECT COUNT(*) FROM information_schema.columns WHERE table_schema='se2026' AND table_name='approval'")" "approval 表总列数"
+          check 5  "$(q "SELECT COUNT(DISTINCT index_name) FROM information_schema.statistics WHERE table_schema='se2026' AND table_name='approval'")" "approval 表索引个数"
+          check 3  "$(q "SELECT COUNT(*) FROM information_schema.referential_constraints WHERE constraint_schema='se2026' AND table_name='approval'")" "approval 表外键个数"
+          check "pending" "$(q "SELECT column_default FROM information_schema.columns WHERE table_schema='se2026' AND table_name='approval' AND column_name='status'")" "approval.status 默认 pending"
+          # project / achievement 的审批状态列：非空、默认 none（存量与未提交审批的新对象行为不变）
+          check 2 "$(q "SELECT COUNT(*) FROM information_schema.columns WHERE table_schema='se2026' AND table_name IN ('project','achievement') AND column_name='approval_status' AND column_default='none' AND is_nullable='NO'")" "approval_status 列（非空、默认 none）"
+          # 列顺序（迁移脚本用 AFTER 保证与全新安装同构）
+          check "status approval_status start_date" \
+            "$(q "SELECT GROUP_CONCAT(column_name ORDER BY ordinal_position SEPARATOR ' ') FROM information_schema.columns WHERE table_schema='se2026' AND table_name='project' AND column_name IN ('status','approval_status','start_date')")" \
+            "project 表列顺序"
+          check "file_id approval_status created_at" \
+            "$(q "SELECT GROUP_CONCAT(column_name ORDER BY ordinal_position SEPARATOR ' ') FROM information_schema.columns WHERE table_schema='se2026' AND table_name='achievement' AND column_name IN ('file_id','approval_status','created_at')")" \
+            "achievement 表列顺序"
+          # 线③ 卡 M-1+ 的纪要列随卡 A-1 冻结并入：meeting 加 7 列、2 个索引、2 个外键
+          check 7 "$(q "SELECT COUNT(*) FROM information_schema.columns WHERE table_schema='se2026' AND table_name='meeting' AND column_name LIKE 'minutes%'")" "meeting 纪要列数"
+          check 5 "$(q "SELECT COUNT(DISTINCT index_name) FROM information_schema.statistics WHERE table_schema='se2026' AND table_name='meeting'")" "meeting 表索引个数"
+          check 4 "$(q "SELECT COUNT(*) FROM information_schema.referential_constraints WHERE constraint_schema='se2026' AND table_name='meeting'")" "meeting 表外键个数（原有 1 + 20261203 新增 2 + 本次 1）"
+          check "content minutes minutes_status minutes_source minutes_error minutes_file_id minutes_updated_by minutes_updated_at created_at" \
+            "$(q "SELECT GROUP_CONCAT(column_name ORDER BY ordinal_position SEPARATOR ' ') FROM information_schema.columns WHERE table_schema='se2026' AND table_name='meeting' AND column_name IN ('content','minutes','minutes_status','minutes_source','minutes_error','minutes_file_id','minutes_updated_by','minutes_updated_at','created_at')")" \
+            "meeting 表列顺序"
+          # V-2/V-3 表结构补丁（2026-12-05，#93 #94）：task_assignee 表——5 列、3 个索引（含主键）、2 个外键
+          check 5  "$(q "SELECT COUNT(*) FROM information_schema.columns WHERE table_schema='se2026' AND table_name='task_assignee'")" "task_assignee 表总列数"
+          check 3  "$(q "SELECT COUNT(DISTINCT index_name) FROM information_schema.statistics WHERE table_schema='se2026' AND table_name='task_assignee'")" "task_assignee 表索引个数"
+          check 2  "$(q "SELECT COUNT(*) FROM information_schema.referential_constraints WHERE constraint_schema='se2026' AND table_name='task_assignee'")" "task_assignee 表外键个数"
+          check 1  "$(q "SELECT COUNT(DISTINCT index_name) FROM information_schema.statistics WHERE table_schema='se2026' AND table_name='task_assignee' AND index_name='uk_task_assignee'")" "uk_task_assignee 唯一索引存在"
+          check "0" "$(q "SELECT non_unique FROM information_schema.statistics WHERE table_schema='se2026' AND table_name='task_assignee' AND index_name='uk_task_assignee' LIMIT 1")" "uk_task_assignee 是唯一索引"
+          # meeting 加 ended_at / creator_id（均可空），1 个索引、1 个外键
+          check 2  "$(q "SELECT COUNT(*) FROM information_schema.columns WHERE table_schema='se2026' AND table_name='meeting' AND column_name IN ('ended_at','creator_id') AND is_nullable='YES'")" "meeting.ended_at / creator_id 列（可空）"
+          check 1  "$(q "SELECT COUNT(DISTINCT index_name) FROM information_schema.statistics WHERE table_schema='se2026' AND table_name='meeting' AND index_name='idx_meeting_creator'")" "idx_meeting_creator 索引存在"
+          check 1  "$(q "SELECT COUNT(*) FROM information_schema.referential_constraints WHERE constraint_schema='se2026' AND constraint_name='meeting_creator_id_fkey'")" "meeting_creator_id_fkey 外键存在"
+          check "held_at ended_at location" \
+            "$(q "SELECT GROUP_CONCAT(column_name ORDER BY ordinal_position SEPARATOR ' ') FROM information_schema.columns WHERE table_schema='se2026' AND table_name='meeting' AND column_name IN ('held_at','ended_at','location')")" \
+            "meeting 表列顺序（ended_at）"
+          check "minutes_updated_at creator_id created_at" \
+            "$(q "SELECT GROUP_CONCAT(column_name ORDER BY ordinal_position SEPARATOR ' ') FROM information_schema.columns WHERE table_schema='se2026' AND table_name='meeting' AND column_name IN ('minutes_updated_at','creator_id','created_at')")" \
+            "meeting 表列顺序（creator_id）"
+          check 0  "$(q "SELECT COUNT(*) FROM information_schema.columns WHERE table_schema='se2026' AND table_name='task' AND column_name='assignee_id'")" "旧 task.assignee_id 列已移除"
+          # 线③ 卡 C-2 预留：message.refs JSON 列，排在 ref_id 之后
+          check 1 "$(q "SELECT COUNT(*) FROM information_schema.columns WHERE table_schema='se2026' AND table_name='message' AND column_name='refs' AND data_type='json'")" "message.refs JSON 列存在"
+          check "ref_type ref_id refs created_at" \
+            "$(q "SELECT GROUP_CONCAT(column_name ORDER BY ordinal_position SEPARATOR ' ') FROM information_schema.columns WHERE table_schema='se2026' AND table_name='message' AND column_name IN ('ref_type','ref_id','refs','created_at')")" \
+            "message 表列顺序"
+          # notification.type 的注释新增三类审批通知（迁移脚本用 MODIFY COLUMN 同步）
+          check 1 "$(q "SELECT COUNT(*) FROM information_schema.columns WHERE table_schema='se2026' AND table_name='notification' AND column_name='type' AND column_comment LIKE '%approval_submitted%'")" "notification.type 注释含审批通知"
+          # Issue #117：password_reset_code——6 列、3 个索引（含主键）、1 个外键，时间列 DATETIME(3)
+          check 6  "$(q "SELECT COUNT(*) FROM information_schema.columns WHERE table_schema='se2026' AND table_name='password_reset_code'")" "password_reset_code 表总列数"
+          check 3  "$(q "SELECT COUNT(DISTINCT index_name) FROM information_schema.statistics WHERE table_schema='se2026' AND table_name='password_reset_code'")" "password_reset_code 表索引个数"
+          check 1  "$(q "SELECT COUNT(*) FROM information_schema.referential_constraints WHERE constraint_schema='se2026' AND constraint_name='password_reset_code_user_id_fkey'")" "password_reset_code_user_id_fkey 外键存在"
+          check 3  "$(q "SELECT COUNT(*) FROM information_schema.columns WHERE table_schema='se2026' AND table_name='password_reset_code' AND column_name IN ('expires_at','used_at','created_at') AND datetime_precision=3")" "password_reset_code 时间列 DATETIME(3)"
+          echo "PATH_A_OK 全新安装路径通过"
+
+      - name: 路径B 存量升级——基线 init SQL + 依序回放 migrations
+        run: |
+          git show origin/develop:deploy/mysql/init/01-schema.sql > /tmp/base.sql
+          mysql -h127.0.0.1 -uroot -e 'DROP DATABASE `se2026`'
+          mysql -h127.0.0.1 -uroot < /tmp/base.sql
+          mysql -h127.0.0.1 -uroot se2026 <<'SQL'
+          INSERT INTO `user` (`username`, `password_hash`, `nickname`) VALUES ('v2-migration-user', 'test-hash', 'V2测试');
+          INSERT INTO `team` (`name`, `invite_code`, `owner_id`) VALUES ('V2迁移测试组', 'V2MIGRATION0001', 1);
+          INSERT INTO `project` (`team_id`, `name`) VALUES (1, 'V2迁移测试项目');
+          INSERT INTO `task` (`project_id`, `title`) VALUES (1, 'V-2 多负责人迁移基线任务');
+          INSERT INTO `task_assignee` (`task_id`, `user_id`) VALUES (1, 1);
+          INSERT INTO `meeting` (`project_id`, `title`, `held_at`) VALUES (1, 'V-3 creator 回填测试', NOW());
+          SET @v3_meeting_id = LAST_INSERT_ID();
+          INSERT INTO `activity_log` (`user_id`, `team_id`, `type`, `ref_type`, `ref_id`, `weight`)
+          VALUES (1, 1, 'meeting_create', 'meeting', @v3_meeting_id, 1.50);
+          INSERT INTO `meeting` (`project_id`, `title`, `held_at`) VALUES (1, 'V-3 无 creator 埋点测试', NOW());
+          SQL
+          echo "基线表数: $(mysql -h127.0.0.1 -uroot -N -e "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema='se2026'")"
+          for f in deploy/mysql/migrations/*.sql; do
+            echo ">> 回放 $f"
+            # 迁移脚本按 20261103-01 惯例不带 USE（部署时库名按需替换），这里显式指定库
+            mysql -h127.0.0.1 -uroot -f se2026 < "$f"
+          done
+
+      - name: 断言B——升级终态与全新安装同构
+        run: |
+          q() { mysql -h127.0.0.1 -uroot -N -e "$1"; }
+          check() { [ "$2" = "$1" ] || { echo "::error::$3 期望 $1 实际 $2"; exit 1; }; }
+          check 28 "$(q "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema='se2026'")" "全库表数"
+          check 48 "$(q "SELECT COUNT(*) FROM information_schema.referential_constraints WHERE constraint_schema='se2026'")" "全库外键总数"
+          check 8  "$(q "SELECT COUNT(*) FROM se2026.community_tag WHERE deleted=0")" "标签字典种子"
+          # 缺陷 2 回归（20261130-02）：标签名必须是预置中文。中文被按 cp1252 二次编码
+          # 写库时（缺 SET NAMES utf8mb4），这条会直接失败
+          check "互联网+|挑战杯|数学建模|大创项目|蓝桥杯|软件工程|毕业设计|课程设计" \
+            "$(q "SELECT GROUP_CONCAT(name ORDER BY id SEPARATOR '|') FROM se2026.community_tag WHERE deleted=0")" \
+            "标签字典中文"
+          check 1  "$(q "SELECT COUNT(*) FROM information_schema.columns WHERE table_schema='se2026' AND table_name='conversation' AND column_name='type' AND column_comment LIKE '%meeting%'")" "conversation.type 含 meeting"
+          # 线③ 收尾：message 表新增 file_id（文件消息附件落点）
+          check 1  "$(q "SELECT COUNT(*) FROM information_schema.columns WHERE table_schema='se2026' AND table_name='message' AND column_name='file_id'")" "message.file_id 列存在"
+          check 1  "$(q "SELECT COUNT(DISTINCT index_name) FROM information_schema.statistics WHERE table_schema='se2026' AND table_name='message' AND index_name='idx_message_file'")" "idx_message_file 索引存在"
+          check 1  "$(q "SELECT COUNT(*) FROM information_schema.referential_constraints WHERE constraint_schema='se2026' AND constraint_name='message_file_id_fkey'")" "message_file_id_fkey 外键存在"
+          # 线③ 卡 M-1+（Issue #69）的 meeting 纪要列断言**在 develop 里已有**
+          # （卡 A-1 / #90 冻结时加的：列数 7 / 外键 4 / 列顺序），
+          # 本 PR 不再重复断言——避免两处口径各写一遍、日后改一处忘另一处。
+          # PR #51 评审 N5：升级路径也要有锚定唯一索引（迁移脚本 20261130-01）
+          check 1  "$(q "SELECT COUNT(DISTINCT index_name) FROM information_schema.statistics WHERE table_schema='se2026' AND table_name='conversation' AND index_name='uk_conversation_anchor'")" "uk_conversation_anchor 唯一索引存在"
+          check "0" "$(q "SELECT non_unique FROM information_schema.statistics WHERE table_schema='se2026' AND table_name='conversation' AND index_name='uk_conversation_anchor' LIMIT 1")" "uk_conversation_anchor 是唯一索引"
+          check 3  "$(q "SELECT COUNT(DISTINCT index_name) FROM information_schema.statistics WHERE table_schema='se2026' AND table_name='conversation'")" "conversation 表索引个数"
+          # 同上：升级路径也断言索引总数与 content 注释，两条路径终态一致
+          check 4  "$(q "SELECT COUNT(DISTINCT index_name) FROM information_schema.statistics WHERE table_schema='se2026' AND table_name='message'")" "message 表索引个数"
+          check 1  "$(q "SELECT COUNT(*) FROM information_schema.columns WHERE table_schema='se2026' AND table_name='message' AND column_name='content' AND column_comment LIKE '%file%'")" "message.content 列注释"
+          # 线③ 卡 E-3：迁移后 user 表必须与全新安装同构
+          check 3  "$(q "SELECT COUNT(*) FROM information_schema.columns WHERE table_schema='se2026' AND table_name='user' AND column_name IN ('public_uid','bio','profile_visibility')")" "user 表线③新增列数"
+          check 16 "$(q "SELECT COUNT(*) FROM information_schema.columns WHERE table_schema='se2026' AND table_name='user'")" "user 表总列数"
+          # Issue #132：个人主页板块展示开关——3 列，TINYINT UNSIGNED NOT NULL DEFAULT 1
+          check 3  "$(q "SELECT COUNT(*) FROM information_schema.columns WHERE table_schema='se2026' AND table_name='user' AND column_name IN ('profile_show_teams','profile_show_achievements','profile_show_stats') AND column_type='tinyint unsigned' AND is_nullable='NO' AND column_default='1'")" "user 表板块展示开关列（3 列默认 1）"
+          # 个人画像 v1（2026-12-19）：user 加 1 列（VARCHAR(20) NOT NULL DEFAULT 'full'）
+          check 1  "$(q "SELECT COUNT(*) FROM information_schema.columns WHERE table_schema='se2026' AND table_name='user' AND column_name='profile_portrait_visibility' AND column_type='varchar(20)' AND is_nullable='NO' AND column_default='full'")" "user 表画像可见度列（默认 full）"
+          # 个人画像 v1：user_profile_tag 表——7 列、3 个索引（含主键与唯一键）、1 个外键
+          check 7  "$(q "SELECT COUNT(*) FROM information_schema.columns WHERE table_schema='se2026' AND table_name='user_profile_tag'")" "user_profile_tag 表总列数"
+          check 3  "$(q "SELECT COUNT(DISTINCT index_name) FROM information_schema.statistics WHERE table_schema='se2026' AND table_name='user_profile_tag'")" "user_profile_tag 表索引个数"
+          check 1  "$(q "SELECT COUNT(*) FROM information_schema.referential_constraints WHERE constraint_schema='se2026' AND constraint_name='user_profile_tag_user_id_fkey'")" "user_profile_tag_user_id_fkey 外键存在"
+          check 1  "$(q "SELECT COUNT(DISTINCT index_name) FROM information_schema.statistics WHERE table_schema='se2026' AND table_name='user_profile_tag' AND index_name='uk_user_profile_tag' AND non_unique=0")" "uk_user_profile_tag 唯一索引存在"
+          check 1  "$(q "SELECT COUNT(DISTINCT index_name) FROM information_schema.statistics WHERE table_schema='se2026' AND table_name='user' AND index_name='uk_user_public_uid'")" "uk_user_public_uid 唯一索引存在"
+          # 列顺序（迁移脚本用 AFTER msg_type 保证与全新安装同构）
+          check "content msg_type file_id ref_type" \
+            "$(q "SELECT GROUP_CONCAT(column_name ORDER BY ordinal_position SEPARATOR ' ') FROM information_schema.columns WHERE table_schema='se2026' AND table_name='message' AND column_name IN ('content','msg_type','file_id','ref_type')")" \
+            "message 表列顺序"
+          # 列顺序必须与全新安装一致（迁移脚本用 AFTER email 保证，见评审意见 B2②）
+          check "email public_uid bio profile_visibility profile_show_teams profile_show_achievements profile_show_stats profile_portrait_visibility created_at" \
+            "$(q "SELECT GROUP_CONCAT(column_name ORDER BY ordinal_position SEPARATOR ' ') FROM information_schema.columns WHERE table_schema='se2026' AND table_name='user' AND column_name IN ('email','public_uid','bio','profile_visibility','profile_show_teams','profile_show_achievements','profile_show_stats','profile_portrait_visibility','created_at')")" \
+            "user 表列顺序"
+          # 线② 卡 A-1（2026-12-03）：approval 表——14 列、5 个索引（含主键）、3 个外键，status 默认 pending
+          check 14 "$(q "SELECT COUNT(*) FROM information_schema.columns WHERE table_schema='se2026' AND table_name='approval'")" "approval 表总列数"
+          check 5  "$(q "SELECT COUNT(DISTINCT index_name) FROM information_schema.statistics WHERE table_schema='se2026' AND table_name='approval'")" "approval 表索引个数"
+          check 3  "$(q "SELECT COUNT(*) FROM information_schema.referential_constraints WHERE constraint_schema='se2026' AND table_name='approval'")" "approval 表外键个数"
+          check "pending" "$(q "SELECT column_default FROM information_schema.columns WHERE table_schema='se2026' AND table_name='approval' AND column_name='status'")" "approval.status 默认 pending"
+          # project / achievement 的审批状态列：非空、默认 none（存量与未提交审批的新对象行为不变）
+          check 2 "$(q "SELECT COUNT(*) FROM information_schema.columns WHERE table_schema='se2026' AND table_name IN ('project','achievement') AND column_name='approval_status' AND column_default='none' AND is_nullable='NO'")" "approval_status 列（非空、默认 none）"
+          # 列顺序（迁移脚本用 AFTER 保证与全新安装同构）
+          check "status approval_status start_date" \
+            "$(q "SELECT GROUP_CONCAT(column_name ORDER BY ordinal_position SEPARATOR ' ') FROM information_schema.columns WHERE table_schema='se2026' AND table_name='project' AND column_name IN ('status','approval_status','start_date')")" \
+            "project 表列顺序"
+          check "file_id approval_status created_at" \
+            "$(q "SELECT GROUP_CONCAT(column_name ORDER BY ordinal_position SEPARATOR ' ') FROM information_schema.columns WHERE table_schema='se2026' AND table_name='achievement' AND column_name IN ('file_id','approval_status','created_at')")" \
+            "achievement 表列顺序"
+          # 线③ 卡 M-1+ 的纪要列随卡 A-1 冻结并入：meeting 加 7 列、2 个索引、2 个外键
+          check 7 "$(q "SELECT COUNT(*) FROM information_schema.columns WHERE table_schema='se2026' AND table_name='meeting' AND column_name LIKE 'minutes%'")" "meeting 纪要列数"
+          check 5 "$(q "SELECT COUNT(DISTINCT index_name) FROM information_schema.statistics WHERE table_schema='se2026' AND table_name='meeting'")" "meeting 表索引个数"
+          check 4 "$(q "SELECT COUNT(*) FROM information_schema.referential_constraints WHERE constraint_schema='se2026' AND table_name='meeting'")" "meeting 表外键个数（原有 1 + 20261203 新增 2 + 本次 1）"
+          check "content minutes minutes_status minutes_source minutes_error minutes_file_id minutes_updated_by minutes_updated_at created_at" \
+            "$(q "SELECT GROUP_CONCAT(column_name ORDER BY ordinal_position SEPARATOR ' ') FROM information_schema.columns WHERE table_schema='se2026' AND table_name='meeting' AND column_name IN ('content','minutes','minutes_status','minutes_source','minutes_error','minutes_file_id','minutes_updated_by','minutes_updated_at','created_at')")" \
+            "meeting 表列顺序"
+          # V-2/V-3 表结构补丁（2026-12-05，#93 #94）：task_assignee 表——5 列、3 个索引（含主键）、2 个外键
+          check 5  "$(q "SELECT COUNT(*) FROM information_schema.columns WHERE table_schema='se2026' AND table_name='task_assignee'")" "task_assignee 表总列数"
+          check 3  "$(q "SELECT COUNT(DISTINCT index_name) FROM information_schema.statistics WHERE table_schema='se2026' AND table_name='task_assignee'")" "task_assignee 表索引个数"
+          check 2  "$(q "SELECT COUNT(*) FROM information_schema.referential_constraints WHERE constraint_schema='se2026' AND table_name='task_assignee'")" "task_assignee 表外键个数"
+          check 1  "$(q "SELECT COUNT(DISTINCT index_name) FROM information_schema.statistics WHERE table_schema='se2026' AND table_name='task_assignee' AND index_name='uk_task_assignee'")" "uk_task_assignee 唯一索引存在"
+          check "0" "$(q "SELECT non_unique FROM information_schema.statistics WHERE table_schema='se2026' AND table_name='task_assignee' AND index_name='uk_task_assignee' LIMIT 1")" "uk_task_assignee 是唯一索引"
+          # meeting 加 ended_at / creator_id（均可空），1 个索引、1 个外键
+          check 2  "$(q "SELECT COUNT(*) FROM information_schema.columns WHERE table_schema='se2026' AND table_name='meeting' AND column_name IN ('ended_at','creator_id') AND is_nullable='YES'")" "meeting.ended_at / creator_id 列（可空）"
+          check 1  "$(q "SELECT COUNT(DISTINCT index_name) FROM information_schema.statistics WHERE table_schema='se2026' AND table_name='meeting' AND index_name='idx_meeting_creator'")" "idx_meeting_creator 索引存在"
+          check 1  "$(q "SELECT COUNT(*) FROM information_schema.referential_constraints WHERE constraint_schema='se2026' AND constraint_name='meeting_creator_id_fkey'")" "meeting_creator_id_fkey 外键存在"
+          check 1  "$(q "SELECT COUNT(*) FROM se2026.meeting WHERE title='V-3 creator 回填测试' AND creator_id=1")" "V-3 按 meeting_create 埋点回填创建人"
+          check 1  "$(q "SELECT COUNT(*) FROM se2026.meeting WHERE title='V-3 无 creator 埋点测试' AND creator_id IS NULL")" "V-3 无埋点会议保留 NULL creatorId"
+          check "held_at ended_at location" \
+            "$(q "SELECT GROUP_CONCAT(column_name ORDER BY ordinal_position SEPARATOR ' ') FROM information_schema.columns WHERE table_schema='se2026' AND table_name='meeting' AND column_name IN ('held_at','ended_at','location')")" \
+            "meeting 表列顺序（ended_at）"
+          check "minutes_updated_at creator_id created_at" \
+            "$(q "SELECT GROUP_CONCAT(column_name ORDER BY ordinal_position SEPARATOR ' ') FROM information_schema.columns WHERE table_schema='se2026' AND table_name='meeting' AND column_name IN ('minutes_updated_at','creator_id','created_at')")" \
+            "meeting 表列顺序（creator_id）"
+          check 0  "$(q "SELECT COUNT(*) FROM information_schema.columns WHERE table_schema='se2026' AND table_name='task' AND column_name='assignee_id'")" "旧 task.assignee_id 列已移除"
+          check 1  "$(q "SELECT COUNT(*) FROM se2026.task_assignee WHERE task_id=1 AND user_id=1 AND deleted=0")" "V-2 存量负责人迁移成功"
+          # 线③ 卡 C-2 预留：message.refs JSON 列，排在 ref_id 之后
+          check 1 "$(q "SELECT COUNT(*) FROM information_schema.columns WHERE table_schema='se2026' AND table_name='message' AND column_name='refs' AND data_type='json'")" "message.refs JSON 列存在"
+          check "ref_type ref_id refs created_at" \
+            "$(q "SELECT GROUP_CONCAT(column_name ORDER BY ordinal_position SEPARATOR ' ') FROM information_schema.columns WHERE table_schema='se2026' AND table_name='message' AND column_name IN ('ref_type','ref_id','refs','created_at')")" \
+            "message 表列顺序"
+          # notification.type 的注释新增三类审批通知（迁移脚本用 MODIFY COLUMN 同步）
+          check 1 "$(q "SELECT COUNT(*) FROM information_schema.columns WHERE table_schema='se2026' AND table_name='notification' AND column_name='type' AND column_comment LIKE '%approval_submitted%'")" "notification.type 注释含审批通知"
+          # Issue #117：password_reset_code——6 列、3 个索引（含主键）、1 个外键，时间列 DATETIME(3)
+          check 6  "$(q "SELECT COUNT(*) FROM information_schema.columns WHERE table_schema='se2026' AND table_name='password_reset_code'")" "password_reset_code 表总列数"
+          check 3  "$(q "SELECT COUNT(DISTINCT index_name) FROM information_schema.statistics WHERE table_schema='se2026' AND table_name='password_reset_code'")" "password_reset_code 表索引个数"
+          check 1  "$(q "SELECT COUNT(*) FROM information_schema.referential_constraints WHERE constraint_schema='se2026' AND constraint_name='password_reset_code_user_id_fkey'")" "password_reset_code_user_id_fkey 外键存在"
+          check 3  "$(q "SELECT COUNT(*) FROM information_schema.columns WHERE table_schema='se2026' AND table_name='password_reset_code' AND column_name IN ('expires_at','used_at','created_at') AND datetime_precision=3")" "password_reset_code 时间列 DATETIME(3)"
+          echo "PATH_B_OK 存量升级路径通过"
+
+      - name: 断言C——迁移幂等（重复回放不炸、数据不翻倍）
+        run: |
+          for f in deploy/mysql/migrations/*.sql; do mysql -h127.0.0.1 -uroot -f se2026 < "$f"; done
+          q() { mysql -h127.0.0.1 -uroot -N -e "$1"; }
+          [ "$(q "SELECT COUNT(*) FROM se2026.community_tag WHERE deleted=0")" = 8 ] \
+            || { echo "::error::迁移重复执行后标签种子翻倍"; exit 1; }
+          # 卡 A-1：重复回放后结构不变——ADD COLUMN / KEY / CONSTRAINT 已被 -f 跳过，没有多出列或外键
+          [ "$(q "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema='se2026'")" = 28 ] \
+            || { echo "::error::迁移重复执行后表数变化"; exit 1; }
+          [ "$(q "SELECT COUNT(*) FROM information_schema.referential_constraints WHERE constraint_schema='se2026'")" = 48 ] \
+            || { echo "::error::迁移重复执行后外键数变化"; exit 1; }
+          [ "$(q "SELECT COUNT(*) FROM se2026.task_assignee WHERE task_id=1 AND user_id=1 AND deleted=0")" = 1 ] \
+            || { echo "::error::迁移重复执行后负责人关系丢失或重复"; exit 1; }
+          [ "$(q "SELECT COUNT(*) FROM se2026.meeting WHERE title='V-3 creator 回填测试' AND creator_id=1")" = 1 ] \
+            || { echo "::error::V-3 重放后会议 creatorId 丢失或变化"; exit 1; }
+          [ "$(q "SELECT COUNT(*) FROM information_schema.columns WHERE table_schema='se2026' AND table_name='task' AND column_name='assignee_id'")" = 0 ] \
+            || { echo "::error::迁移重复执行后旧负责人列重新出现"; exit 1; }
+          [ "$(q "SELECT COUNT(*) FROM information_schema.columns WHERE table_schema='se2026' AND table_name='meeting'")" = 18 ] \
+            || { echo "::error::迁移重复执行后 meeting 列数变化"; exit 1; }
+          [ "$(q "SELECT COUNT(*) FROM information_schema.columns WHERE table_schema='se2026' AND table_name='approval'")" = 14 ] \
+            || { echo "::error::迁移重复执行后 approval 列数变化"; exit 1; }
+          [ "$(q "SELECT COUNT(*) FROM information_schema.columns WHERE table_schema='se2026' AND table_name='task_assignee'")" = 5 ] \
+            || { echo "::error::迁移重复执行后 task_assignee 列数变化"; exit 1; }
+          echo "PATH_C_OK 幂等通过"
+
+      # 前两条路径的基线标签本就是正确中文，只能证明修复脚本无害。
+      # 这一步真的造一次乱码再跑脚本，验证它确实能把二次编码的中文还原回来。
+      # 造法与线上事故同源：取中文的 UTF-8 字节，当单字节（MySQL 的 latin1 即 cp1252）
+      # 重新解释，再以 utf8mb4 存库。脚本这里**不加 -f**，语法或约束错误会直接失败。
+      - name: 断言D——缺陷 2 修复脚本能把乱码还原
+        run: |
+          q() { mysql -h127.0.0.1 -uroot -N -e "$1"; }
+          mysql -h127.0.0.1 -uroot se2026 -e "
+            UPDATE community_tag
+               SET name = CONVERT(CAST(CONVERT('互联网+' USING utf8mb4) AS BINARY) USING latin1)
+             WHERE id = 1"
+          bad="$(q "SELECT name FROM se2026.community_tag WHERE id=1")"
+          [ "$bad" != "互联网+" ] || { echo "::error::没能复现乱码，本断言失去意义"; exit 1; }
+          echo "构造出的乱码：$bad"
+          mysql -h127.0.0.1 -uroot se2026 < deploy/mysql/migrations/20261130-02-fix-community-tag-encoding.sql
+          fixed="$(q "SELECT name FROM se2026.community_tag WHERE id=1")"
+          [ "$fixed" = "互联网+" ] || { echo "::error::回填后仍为「$fixed」"; exit 1; }
+          check_all="$(q "SELECT COUNT(*) FROM se2026.community_tag WHERE deleted=0 AND name NOT IN ('互联网+','挑战杯','数学建模','大创项目','蓝桥杯','软件工程','毕业设计','课程设计')")"
+          [ "$check_all" = 0 ] || { echo "::error::仍有 $check_all 个标签名不在预置清单内"; exit 1; }
+          echo "PATH_D_OK 乱码还原通过"

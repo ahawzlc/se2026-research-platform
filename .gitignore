@@ -18,11 +18,11 @@ target/
 *.tsbuildinfo
 
 # ---------- 环境变量（严禁入库）----------
-# 只提交 .env.example，真实的 .env 一律不入库
+# 只提交 *.example，真实的 .env / .env.prod 一律不入库
 .env
-.env.local
-.env.*.local
+.env.*
 !.env.example
+!.env.prod.example
 
 # ---------- 日志与临时文件 ----------
 logs/
@@ -67,3 +67,8 @@ coverage/
 # ---------- 本地工具 / 中间产物 ----------
 .workbuddy/
 output/
+
+# ---------- 答辩/汇报交付物（本地生成，不入库） ----------
+中期检查答辩讲稿*.docx
+中期汇报答辩*.pptx
+中期汇报答辩讲稿*.docx

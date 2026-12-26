@@ -1,0 +1,524 @@
+{
+  "member": "hyrs-14-s",
+  "name": "黄松林",
+  "cards": [
+    {
+      "phase": 1,
+      "line": "B线",
+      "id": "B-1",
+      "title": "项目与里程碑维护 + 甘特图（B-1 / B-补2）",
+      "status": "done",
+      "priority": null,
+      "start": "2026-11-03",
+      "due": null,
+      "finish": "2026-11-03",
+      "issues": [],
+      "prs": [
+        {
+          "n": 10,
+          "merged": "2026-11-03"
+        }
+      ],
+      "summary": "交付项目 CRUD（分页、仅见本组）+ 里程碑维护 + 项目成员管理，并顺带交付 README 分工给 B 组但尚未建卡的 B-补2 ECharts 项目进度甘特图。后端抽出 common/team-access.ts 统一团队可见性校验，activity 模块新增 recordOnce（幂等埋点）与 revoke（软撤销）。",
+      "details": [
+        "PR #10：+2867/-7，22 个文件；b-line-e2e 验收脚本 B-1 段 28 条断言全过（后端 jest 61/61）",
+        "里程碑埋点撤销为软撤销（权重置 0 不删行），recordOnce 以 weight>0 判定有效埋点——被撤销的里程碑重新完成时可再次计分；否决了直接删行的备选方案",
+        "所有查询强制带 teamId（红线 9）：未入组用户读项目列表为空、读详情 403，写入 e2e 断言",
+        "甘特图日期来源：milestone 表只有 due_date，起点取项目开始日期呈阶梯形状；未擅自给 milestone 加 start_date（改表需走三步走流程）"
+      ],
+      "reviews": [
+        {
+          "pr": 10,
+          "author": "ahawzlc",
+          "date": "2026-11-03T12:37:55Z",
+          "state": "APPROVED",
+          "quote": "独立环境复现验证通过（组服务器 MySQL 隔离库 + 本地起服）：单测 61/61、b-line e2e 含 B-1 段全过、前后端 build/lint 干净。走查确认：team-access 一律回查 team_member 不信任令牌快照、项目/里程碑经 requireTeamMembership 收口、milestone_done 幂等（recordOnce/revoke）。B-1 通过。"
+        }
+      ]
+    },
+    {
+      "phase": 1,
+      "line": "B线",
+      "id": "B-2",
+      "title": "任务看板与拖拽排序",
+      "status": "done",
+      "priority": null,
+      "start": "2026-11-03",
+      "due": null,
+      "finish": "2026-11-03",
+      "issues": [],
+      "prs": [
+        {
+          "n": 11,
+          "merged": "2026-11-03"
+        }
+      ],
+      "summary": "交付任务 CRUD、状态流转、vuedraggable 三列看板拖拽换列与 sort_order 整数间隔（step 100）持久化。task_create / task_done 埋点按 docs/03 防刷口径实现幂等与撤销，并在 e2e 中实测 done→doing→done→done 只计 1 次分。",
+      "details": [
+        "PR #11：+4496/-12，28 个文件；b-line e2e 累计 45 条断言全过",
+        "排序兜底：中值小于最小间隔时整列重排为 100/200/300…，被移动任务按 afterSortOrder 插到邻居之前以保留拖拽意图；否决了小数排序（MySQL 精度不稳）与每次整体重排（写放大）两个备选方案",
+        "task_done 幂等键含 taskId：3 个不同任务各拖到 done 算 3 次分，同一任务反复拖只算 1 次",
+        "踩坑：vuedraggable 的 @add/@update 拿到的是 Sortable 原始事件拿不到任务 id，查 node_modules 源码确认后统一改用归一化的 @change 事件"
+      ],
+      "reviews": [
+        {
+          "pr": 11,
+          "author": "ahawzlc",
+          "date": "2026-11-03T12:38:17Z",
+          "state": "APPROVED",
+          "quote": "在 b3 栈顶全量验证（含 B-1+B-2+B-3 叠加代码）：单测 61/61、jest e2e 27/27、b-line e2e 53/53、前后端 build/lint 干净。走查确认：task_done 经 recordOnce 幂等（反复拖不重复计分）、退回 done 经 revoke 撤销、排序 rebalance 兜底、任务列表经 listUserTeamIds 隔离。B-2 通过。"
+        }
+      ]
+    },
+    {
+      "phase": 1,
+      "line": "B线",
+      "id": "B-3",
+      "title": "任务评论与统一会话模型",
+      "status": "done",
+      "priority": null,
+      "start": "2026-11-03",
+      "due": null,
+      "finish": "2026-11-08",
+      "issues": [],
+      "prs": [
+        {
+          "n": 12,
+          "merged": "2026-11-03"
+        },
+        {
+          "n": 14,
+          "merged": "2026-11-03"
+        },
+        {
+          "n": 15,
+          "merged": "2026-11-08"
+        }
+      ],
+      "summary": "交付任务评论接口（GET/POST /tasks/{id}/comments）与统一会话模型 ConversationsService（ensureAnchorConversation / listMessages / postMessage），评论复用 conversation+message 两张通用表而不新建 task_comment 表；comment_create 埋点设单日上限 10 条——超限后评论仍可发表、只是不计入参与度。合并后由组长提交 PR #14 联调修复埋点 ref 契约，本人再以 PR #15 同步任务卡状态文档。",
+      "details": [
+        "PR #12：+5102/-13，32 个文件；b-line e2e 累计 53 条断言全过",
+        "评论复用 conversation(type=comment, ref_type=task, ref_id=taskId)+message，否决新建 task_comment 表：与 docs/02 冻结数据字典冲突，且 C-5 / B-补1 也要会话模型会造成三套重复实现；ConversationsService 抽成公共模块供 C 组复用",
+        "联调修复 PR #14 由组长 ahawzlc 提交：comment_create 埋点 refType 由 'task' 改为 'message'、refId 改为消息 id，对齐 docs/03 第九节口径（原实现被判 invalid_ref 不计分，且同任务第二条评论撞去重键）",
+        "PR #15（本人提交）：docs 同步 B 线任务卡状态至 PR #10/#11/#12 已合并"
+      ],
+      "reviews": [
+        {
+          "pr": 12,
+          "author": "ahawzlc",
+          "date": "2026-11-03T12:39:12Z",
+          "state": "APPROVED",
+          "quote": "独立环境复现验证：单测 61/61、jest e2e 27/27、b-line e2e 53/53、前后端 build/lint 干净。走查确认：评论读写经 requireTask→requireProject→团队成员校验收口、会话并发创建有唯一索引兜底、单日 10 条上限按实际埋点计数（超限可发言不计分，与 docs/03 一致）、ConversationsModule 可供 C-5 复用。复核中在带外键的库上发现验收脚本清理顺序必然 P2003（init SQL 建库不触发），已修复脚本两处清理顺序并在两种库形态下复跑通过（见 df0b5ce 与 docs/11 新增 4.5 节）；另发现 Prisma schema 与 01-schema.sql 外键口径漂移，建议后续单开任务卡对齐。B-3 通过。"
+        }
+      ]
+    },
+    {
+      "phase": 2,
+      "line": "线③",
+      "id": "E-3",
+      "title": "个人主页 + 好友关系 + 私信入口",
+      "status": "done",
+      "priority": null,
+      "start": "2026-11-23",
+      "due": null,
+      "finish": "2026-11-26",
+      "issues": [],
+      "prs": [
+        {
+          "n": 44,
+          "merged": "2026-11-26"
+        }
+      ],
+      "summary": "交付个人主页（注册即分配不可变 UID、头像上传、简介、public/friends/private 三档可见范围 + 改密入口）、好友关系全流程（申请/同意/拒绝/撤回/删除 + 好友列表页 + 申请列表页 + 铃铛通知）与按 UID 打开私信会话的入口。推翻原「私信双方须同组」实现，定为「任何登录用户可私信、非好友每方向限 1 条、同组或好友不受限」（2026-11-24 牵头人确认）。",
+      "details": [
+        "PR #44：+6448/-55，56 个文件；user 表加 public_uid / bio / profile_visibility 3 列，按 docs/02 → 01-schema.sql → 迁移脚本 → schema.prisma 四处同步，全库外键数不变（38）",
+        "UID 用独立字段不用 username（登录名不愿被展示、自增 id 可枚举），不可修改；存量用户不迁移回填，改为 /auth/me、登录、注册、改密四条路径应用层懒分配（评审 R1 后补齐）",
+        "好友状态机「同意改行而非插新行」，保证同一对用户至多一行 accepted；「删除好友后重新加」复活旧行否则撞唯一键 500",
+        "防骚扰：好友申请滑动窗口 24h 限 20 次 + 被拒冷却 3 天，撤回不进冷却期（牵头人 2026-11-25 确认数字）",
+        "测试：本卡新增后端单测 50 项（全仓 252）、真库集成 19 例（全仓 48）、e2e 44 项全过",
+        "组长评审两轮 CHANGES_REQUESTED（18 条 + 6 处）逐条核销后第三轮 APPROVED 合并"
+      ],
+      "reviews": [
+        {
+          "pr": 44,
+          "author": "ahawzlc",
+          "date": "2026-11-24T09:21:30Z",
+          "state": "CHANGES_REQUESTED",
+          "quote": "- [ ] **A2 上线后，所有已有的私信会话都会被冻结。** 「非好友每方向限发 1 条」只看「该方向已发消息数 ≥ 1」，没有豁免存量会话。`friendship` 是新表，存量会话的双方都不是好友，所以部署后只要一方之前发过消息，再发就是 403。真库复现：同组两人、部署前互发过 3 条消息的会话，部署后发送返回 403；走「私信」按钮重新打开拿到的还是同一个会话，没有别的入口。按 C1 的口径改：在 `assertMessageAllowed` 查完好友之后，再加一段「双方是否有共同课题组」的判断（复用 `listUserTeamIds`），同组或好友都不受限。"
+        },
+        {
+          "pr": 44,
+          "author": "ahawzlc",
+          "date": "2026-11-25T15:16:23Z",
+          "state": "CHANGES_REQUESTED",
+          "quote": "**1. 存量用户只有点开过个人主页，才会分配到 UID。在那之前别人加不了他，也发不了私信。** — `backend/src/auth/auth.service.ts:234`\n\n  迁移后存量用户的 `public_uid` 是 NULL（这是对的）。但应用启动时走的是 `GET /auth/me`，它只把空值原样返回，不分配；只有打开「个人主页」触发的 `GET /users/me` 才分配（`users.service.ts:67`）。"
+        },
+        {
+          "pr": 44,
+          "author": "ahawzlc",
+          "date": "2026-11-26T10:04:19Z",
+          "state": "APPROVED",
+          "quote": "**怎么核的**：用 develop 的建库脚本造一个带存量数据的库，按迁移脚本头注释的用法升级，再在上面跑 PR 头的真实前后端。接口级 28 项、无头浏览器 22 项。"
+        }
+      ]
+    },
+    {
+      "phase": 2,
+      "line": "线③",
+      "id": "T-1c",
+      "title": "真库集成测试·沟通链",
+      "status": "done",
+      "priority": null,
+      "start": "2026-11-27",
+      "due": null,
+      "finish": "2026-11-30",
+      "issues": [],
+      "prs": [
+        {
+          "n": 51,
+          "merged": "2026-11-30"
+        }
+      ],
+      "summary": "新建 backend/test/integration/conversation-chain.int-spec.ts，13 例真库（MySQL 8.4.9）集成用例覆盖卡面四条：lastReadAt 未读链路、三种会话类型隔离、会议 CRUD + 参会人替换 + 埋点去重、文件消息混排分页。卡面第 4 条要求的文件消息当时并不存在，为不做假数据先补齐了 message.file_id 文件消息功能（两段式上传 + 附件卡片）。",
+      "details": [
+        "文件消息前置：message 表加 file_id 外键（ON DELETE SET NULL），按改表流程五处同步，schema-verify 外键数 38→39；顺手修掉 multer 按 latin1 解析 multipart 导致中文文件名乱码的真 bug",
+        "用例钉住 DATETIME 秒精度口径：同秒写入的消息不算未读（created_at > last_read_at 为假）——既有实现的固有行为，以后谁改比较符号测试立刻报出来",
+        "文件消息归属校验：只能挂本人上传且未逻辑删除的文件（否则 403/400），理由是 file 下载接口 @Public，允许引用他人文件等于把「猜不到 URL」变成「可主动引用」"
+      ],
+      "reviews": [
+        {
+          "pr": 51,
+          "author": "ahawzlc",
+          "date": "2026-11-27T13:03:11Z",
+          "state": "CHANGES_REQUESTED",
+          "quote": "**需要改后再合。**\n\n主干功能有效、实现质量不错：会议结束后讨论区只读、文件消息两段式发送、中文文件名乱码修复、T-1c 的 13 例真库用例，我都独立实跑通过。合入前还剩 **4 处功能缺口（下面第三节）** 需要你改；另有 3 处机械性问题（第二节）我已经直接改在分支上了，请过目。"
+        }
+      ]
+    },
+    {
+      "phase": 2,
+      "line": "线③",
+      "id": "F-1",
+      "title": "会议讨论区（会议文字聊天室）",
+      "status": "done",
+      "priority": null,
+      "start": "2026-11-27",
+      "due": null,
+      "finish": "2026-11-30",
+      "issues": [],
+      "prs": [
+        {
+          "n": 51,
+          "merged": "2026-11-30"
+        }
+      ],
+      "summary": "会议详情弹窗内新增讨论区区块（Conversation.type=meeting，复用统一会话模型，不新增表）；「已结束」按 heldAt+120 分钟由共享纯函数 common/meeting-status.ts 判定（meetings 与 conversations 共用，避免循环依赖），结束后讨论区能看不能发，已删除的会议同样只读。按评审补齐 30 秒轮询、看过讨论区后 markRead 归零、请求序号防串台。",
+      "details": [
+        "只读口径（2026-11-27 牵头人确认）：能看不能发——历史消息作为会议存档可读，新参会人也能看，但任何人都不再能发言；未排期（heldAt 为空）不算结束",
+        "会议列表的新消息提示本轮未做、如实标注「延后」，后在 Phase 3 Issue #71（M-2）补齐",
+        "评审 N5 发现并发建会话必现两个讨论区（6 场会议实测全部建出两个会话），由评审方在本 PR 内修掉：conversation 加 uk_conversation_anchor (type, ref_type, ref_id) 唯一索引",
+        "评审后补齐的轮询细节：有新消息且用户没往上翻才滚到底部；定时器在弹窗关闭、切换会议、组件卸载三处清掉；已结束/已删除的会议不轮询"
+      ],
+      "reviews": [
+        {
+          "pr": 51,
+          "author": "ahawzlc",
+          "date": "2026-11-27T13:03:11Z",
+          "state": "COMMENTED",
+          "quote": "【合入前 · A4】讨论区只在这里加载一次，之后没有轮询。实测弹窗开着时别人发言，35 秒内页面 0 次拉消息请求。卡面要求的是「30 秒轮询刷新」：弹窗打开期间每 30 秒重拉一次，关闭（`handleDetailClosed`）和组件卸载时清掉定时器。详见正文 A4。"
+        },
+        {
+          "pr": 51,
+          "author": "hyrs-14-s",
+          "date": "2026-11-27T14:58:40Z",
+          "state": "COMMENTED",
+          "quote": "【已改】弹窗打开期间每 30 秒重拉一次消息（`DISCUSSION_POLL_INTERVAL_MS = 30_000`）。\n\n- **有新消息且用户没往上翻**时才滚到底部：用 `discussionPinnedToBottom` 记录（距底部 40px 以内视为贴着底部），用户往上翻过就不自动滚了。\n- 定时器在 `handleDetailClosed`、切换会议（`openDetail` 开头）、`onBeforeUnmount` 三处清掉。\n- **已结束/已删除的会议不轮询**——只读存档不会再有新消息。"
+        },
+        {
+          "pr": 51,
+          "author": "ahawzlc",
+          "date": "2026-11-30T01:54:39Z",
+          "state": "COMMENTED",
+          "quote": "### N5 同一场会议的讨论区可能被建成两个（并发时必现）\n\n`ensureAnchorConversation` 是「先查、查不到再建」，注释里写的是「并发创建时唯一索引兜底」，但 `conversation` 表上**没有唯一索引**（只有非唯一的 `idx_conversation_ref`）。\n\n实测：对 6 场还没有讨论区的会议，各同时发两个「创建/获取讨论区」，**6 场全部建出了两个会话**，两个调用拿到的会话 id 不一样。"
+        },
+        {
+          "pr": 51,
+          "author": "ahawzlc",
+          "date": "2026-11-30T05:46:32Z",
+          "state": "APPROVED",
+          "quote": "**评审通过。** 代码层面没有待改项；合并前只剩一件运维动作：**生产库先跑两个迁移脚本**（见末尾）。"
+        }
+      ]
+    },
+    {
+      "phase": 2,
+      "line": "线③",
+      "id": "T-2",
+      "title": "前端测试基线（Vitest + CDP 黄金路径）",
+      "status": "done",
+      "priority": null,
+      "start": "2026-11-27",
+      "due": null,
+      "finish": "2026-11-30",
+      "issues": [],
+      "prs": [
+        {
+          "n": 51,
+          "merged": "2026-11-30"
+        }
+      ],
+      "summary": "搭建前端 Vitest 测试基线（vitest.config.ts + jsdom setup，补 ResizeObserver/matchMedia/scrollIntoView 桩）与 CDP 黄金路径脚本 scripts/acceptance/l3-golden-path.mjs——用 Node 内置 WebSocket 直连 CDP、不引入 puppeteer，浏览器按 CHROME_PATH→Chrome→Edge 自动找，13 项浏览器级断言真跑 Chromium 全过。卡面设想的 3 条 CDP 脚本只完成线③ 第 3 条，如实标注「部分完成」。",
+      "details": [
+        "初版 36 项用例（pure-logic 24 / user-store 5 / messages-view 6 / meetings-view 11），评审补用例缺口后合并时前端 Vitest 54 项",
+        "与线② Node 原生测试并存：npm test 跑 Vitest、npm run test:legacy 跑 .test.cjs、npm run test:all 跑两套；CI 前端步骤改 test:all（评审代改，否则 45 例旧用例掉出门禁）",
+        "评审指出「22 项断言」里 13 次是接口调用计数，改为浏览器级断言（13 项，门禁口径）与接口级断言（17 项）分开计数",
+        "踩坑记录：不要给前端设 VITE_API_BASE_URL——后端已有全局前缀 /api/v1，再设一次会变成 /api/v1/api/v1/xxx 全部 404，正确做法是相对路径 + vite proxy"
+      ],
+      "reviews": [
+        {
+          "pr": 51,
+          "author": "ahawzlc",
+          "date": "2026-11-27T13:03:11Z",
+          "state": "COMMENTED",
+          "quote": "【建议】`api()` 每次接口调用也会计数，所以「22 项断言」里有 13 次是接口调用，打印出来的页面断言是 9 条。去掉这里的 `checks++`、或者把两类分开数，数字才和文档对得上。脚本本身好用，我在真实栈上复跑通过。"
+        },
+        {
+          "pr": 51,
+          "author": "ahawzlc",
+          "date": "2026-11-27T13:03:11Z",
+          "state": "COMMENTED",
+          "quote": "【建议】卡面要的三条 CDP 脚本只做了第 ③ 条（① 看板拖任务、② 发帖 → 申请 → 审批 → 入组 没做）。T-2 是「考虑」档，少做没问题，标成「部分完成」并写清楚差哪两条。"
+        },
+        {
+          "pr": 51,
+          "author": "hyrs-14-s",
+          "date": "2026-11-27T14:59:14Z",
+          "state": "COMMENTED",
+          "quote": "【已改】T-2 如实标成「**部分完成**」并写清差哪两条：卡面设想的 3 条 CDP 脚本里，本轮只做了第 ③ 条（线③ 沟通链黄金路径），①看板拖任务 与 ②发帖→申请→审批→入组 属于线②/线④ 的路径，未在本轮实现。"
+        }
+      ]
+    },
+    {
+      "phase": 3,
+      "line": "线③",
+      "id": "C-1",
+      "title": "沟通中心重构：私信独立 IM 布局（/chat）+ 消息总览多课题组筛选",
+      "status": "done",
+      "priority": "P0",
+      "start": "2026-12-03",
+      "due": "2026-12-24",
+      "finish": "2026-12-08",
+      "issues": [
+        68
+      ],
+      "prs": [
+        {
+          "n": 91,
+          "merged": "2026-12-08"
+        }
+      ],
+      "summary": "私信独立成两栏 IM 页 /chat（左侧联系人栏支持最近聊天/好友/同组成员切换 + 搜索，右侧纯聊天窗口），点任意好友或成员复用 private-with 接口直接打开会话，旧 /messages?peer 深链重定向兼容；消息总览 /messages 剥离私信、聚焦 group/meeting/comment 讨论区，前后端联改支持按课题组筛选并在成员/会话条目标注所属课题组。",
+      "details": [
+        "2026-12-03 验收整改项（Issue #68 带 acceptance 标签），里程碑 v1.2（2026-12-24）",
+        "与 #69/#70/#71/#72 五张卡同在 PR #91 交付：+6603/-131，54 个文件"
+      ],
+      "reviews": [
+        {
+          "pr": 91,
+          "author": "ahawzlc",
+          "date": "2026-12-05T06:29:37Z",
+          "state": "COMMENTED",
+          "quote": "先说结论：**五个卡的业务实现方向都对（IM 页/纪要宽容解析/AI 失败不 500/待办查重/轮询降级这些决策都立得住），但 PR 现在合不进去，需要按下面 1–3 返工；4–6 是返工时顺带对齐的点。**"
+        }
+      ]
+    },
+    {
+      "phase": 3,
+      "line": "线③",
+      "id": "M-1+",
+      "title": "会议纪要与 AI 自动总结（DeepSeek + 音/文档上传 + 待办转任务 + 双入口）",
+      "status": "done",
+      "priority": "P0",
+      "start": "2026-12-03",
+      "due": "2026-12-24",
+      "finish": "2026-12-08",
+      "issues": [
+        69
+      ],
+      "prs": [
+        {
+          "n": 91,
+          "merged": "2026-12-08"
+        }
+      ],
+      "summary": "会议纪要 + AI 自动总结：支持上传文档/音频材料，LLM 总结默认接 DeepSeek（OpenAI 兼容格式、环境变量注入），纪要存 Markdown 正文并直接使用卡 A-1（#90）冻结的 meeting.minutes* 七列（零自带迁移）；- [ ] 待办一键转看板任务，按「同项目 + 同标题」查重、成功后回写 - [x]（#任务id）。会议创建入口绑定项目/课题组，开会与沉淀集中在「广场与沟通」。",
+      "details": [
+        "AI 失败不抛 500：minutes_status=failed + 固定脱敏文案写 minutes_error，接口正常返回 200；未配 DEEPSEEK_API_KEY 返回 aiEnabled:false，前端直接不显示「AI 总结」按钮",
+        "ASR 未接入的诚实口径：音频走白名单存进 file 表（能下载能引用）但明确提示「音频自动转写接口尚未接入（ASR 预留中）」，不静默忽略；PDF/docx 抽不出正文，只读 txt/md",
+        "评审 4 轮返工：一轮删自带迁移改用 #90 冻结 7 列；二轮修 B1 文件归属校验（任意 fileId 可挂为会议材料构成跨组数据外泄路径）、B2 错误脱敏（防 DEEPSEEK_API_KEY 经 minutes_error 泄漏给全组）、S1 条件更新互斥（409 防并发双烧 AI + 旧总结覆盖新总结）、S2 软删项目过滤；四轮修 S3 陈旧 pending 双防线（OnModuleInit 启动重置 + 90s 陈旧判定）并做变异验证",
+        "新建 meeting-summary.service.access.spec.ts 8 例，补齐此前零覆盖的 requireMeeting/summarize/uploadMaterial 链路；合并时后端 Jest 436 例（27 suite）全过"
+      ],
+      "reviews": [
+        {
+          "pr": 91,
+          "author": "ahawzlc",
+          "date": "2026-12-05T06:29:37Z",
+          "state": "COMMENTED",
+          "quote": "**2. 自带的 `20261204-01-add-meeting-minutes-summary.sql` 整个删掉，改用 #90 已冻结上线的 7 列。**\n`meeting` 表的纪要列已经随 #90 上生产了，命名和你的 6 列方案不同，rebase 后按下面对齐（prisma 字段 develop 里已存在，直接用）："
+        },
+        {
+          "pr": 91,
+          "author": "ahawzlc",
+          "date": "2026-12-07T08:34:10Z",
+          "state": "COMMENTED",
+          "quote": "**结论：B1 / B2 / S1 / S2 四点全部确认修复到位**——逐行核对实现 + 本地全量复跑 + 变异抽验。"
+        },
+        {
+          "pr": 91,
+          "author": "ahawzlc",
+          "date": "2026-12-07T08:34:10Z",
+          "state": "COMMENTED",
+          "quote": "### S3（新发现，应修建议）：stale pending 无兜底\nS1 的互斥留下一个边界：**AI 生成期间进程若被部署重启**（本仓库每天多次 CI deploy，是真实场景），`catch` 不会执行，`minutes_status` 永留 `pending` → 该会议的纪要重新生成**永远 409**「正在生成中」，只能人工修库恢复。"
+        },
+        {
+          "pr": 91,
+          "author": "hyrs-14-s",
+          "date": "2026-12-08T09:25:50Z",
+          "state": "COMMENTED",
+          "quote": "先谢谢三轮复验的确认——**B1 / B2 / S1 / S2 四点全部认可**，\n尤其那句「变异验证：临时删掉 `uploaderId` 校验 → 用例变红」，\n这比单看用例数量有说服力得多（本分支的用例也做了同样的变异抽验，见下）。"
+        },
+        {
+          "pr": 91,
+          "author": "ahawzlc",
+          "date": "2026-12-08T10:14:19Z",
+          "state": "APPROVED",
+          "quote": "**本地门禁全量复跑**：后端单测 436/436（27 suites）、e2e 77/77（7 suites）、tsc / lint 零错；前端 Vitest 110/110（12 文件）、legacy 45/45、typecheck / lint / build 全过；CI 四门禁全绿。"
+        }
+      ]
+    },
+    {
+      "phase": 3,
+      "line": "线③",
+      "id": "C-2",
+      "title": "沟通内容引用：项目/成果/文献卡片",
+      "status": "done",
+      "priority": "P1",
+      "start": "2026-12-03",
+      "due": "2026-12-24",
+      "finish": "2026-12-08",
+      "issues": [
+        70
+      ],
+      "prs": [
+        {
+          "n": 91,
+          "merged": "2026-12-08"
+        }
+      ],
+      "summary": "在 /chat 私信、/messages 讨论区与会议讨论区输入框支持引用平台内项目/成果/文献，消息气泡渲染统一引用卡片，点击新标签页直达 /projects、/achievements、/literatures 并带 ?id= 深链定位。引用落卡 A-1（#90）冻结的 message.refs JSON 列（元素形如 {\"type\",\"id\"} 的数组，UI 单选先写单元素数组、将来放开多选不改表），目标已删除时显示「引用内容已删除」不给死链。",
+      "details": [
+        "初版用 message.ref_type/ref_id 单引用对，评审指出偏离 A-1 冻结口径（且单引用对存不了多卡片）后返工为 message.refs JSON 数组",
+        "深链与 #104 的实现相撞，按合并协调裁定「保留 #104 版（带行高亮 + id 用后即清）」解冲突并在代码留注释；顺带修掉 rebase 引入的 route 重复声明（vitest 跑出，非 tsc）"
+      ],
+      "reviews": [
+        {
+          "pr": 91,
+          "author": "ahawzlc",
+          "date": "2026-12-05T06:29:37Z",
+          "state": "COMMENTED",
+          "quote": "**4. C-2 用了 `message.ref_type/ref_id`，与冻结设计不一致。** #64/#90 专门为 C-2 冻结了 `message.refs` JSON 列（数组，可多卡片）。现方案单引用对虽然零表结构，但 (a) 偏离冻结口径，(b) 单引用对存不了多卡片，(c) 与 conversation 层的锚定 refType 语义同名易混。建议改为写 `refs` JSON（UI 单卡片就写单元素数组）；若坚持现方案，PR 里说明理由，我复核后同步 docs/02 把 `refs` 列标注「预留未用」。"
+        }
+      ]
+    },
+    {
+      "phase": 3,
+      "line": "线③",
+      "id": "M-2",
+      "title": "会议列表讨论区未读消息角标",
+      "status": "done",
+      "priority": "P1",
+      "start": "2026-12-03",
+      "due": "2026-12-24",
+      "finish": "2026-12-08",
+      "issues": [
+        71
+      ],
+      "prs": [
+        {
+          "n": 91,
+          "merged": "2026-12-08"
+        }
+      ],
+      "summary": "会议列表主题列显示讨论区未读红点，口径与消息页完全一致（按 last_read_at，自己发的不计）；后端 fillUnreadCounts 批量聚合，查库次数与会议数无关（列表 100 场也只 2 次查询，无 N+1）；进入讨论区 / 轮询拉到新消息后红点立即归零。",
+      "details": [
+        "补齐 PR #51（F-1）评审时明确「未做、延后」的会议列表新消息提示，docs/12 F-1 卡有留痕",
+        "2026-12-03 立项的 Phase 3 卡（phase-3 标签），里程碑 v1.2（2026-12-24）"
+      ],
+      "reviews": [
+        {
+          "pr": 91,
+          "author": "ahawzlc",
+          "date": "2026-12-08T10:14:19Z",
+          "state": "APPROVED",
+          "quote": "**本地门禁全量复跑**：后端单测 436/436（27 suites）、e2e 77/77（7 suites）、tsc / lint 零错；前端 Vitest 110/110（12 文件）、legacy 45/45、typecheck / lint / build 全过；CI 四门禁全绿。"
+        }
+      ]
+    },
+    {
+      "phase": 3,
+      "line": "线③",
+      "id": "W-2",
+      "title": "前端沟通、会议讨论区与通知接入 WebSocket",
+      "status": "done",
+      "priority": "P1",
+      "start": "2026-12-03",
+      "due": "2026-12-24",
+      "finish": "2026-12-08",
+      "issues": [
+        72
+      ],
+      "prs": [
+        {
+          "n": 91,
+          "merged": "2026-12-08"
+        }
+      ],
+      "summary": "前端接入 socket.io-client，对接线① W-1 的 Socket.IO 网关，订阅新建消息 / 会话已读 / 通知 / 纪要就绪四类事件，让 /chat 私信、/messages 协作消息、会议讨论区与顶栏通知铃铛实时刷新；原 30 秒轮询保留但退化为断线兜底。",
+      "details": [
+        "2026-12-03 验收整改项（Issue #72 带 acceptance 标签）",
+        "评审确认「轮询降级」这一设计决策立得住（见 reviews）；合并时前端 Vitest 110 例全过"
+      ],
+      "reviews": [
+        {
+          "pr": 91,
+          "author": "ahawzlc",
+          "date": "2026-12-05T06:29:37Z",
+          "state": "COMMENTED",
+          "quote": "先说结论：**五个卡的业务实现方向都对（IM 页/纪要宽容解析/AI 失败不 500/待办查重/轮询降级这些决策都立得住），但 PR 现在合不进去，需要按下面 1–3 返工；4–6 是返工时顺带对齐的点。**"
+        }
+      ]
+    },
+    {
+      "phase": 4,
+      "line": "线③",
+      "id": "P4-1",
+      "title": "私信引用卡片下钻到任务层级：可引用具体任务并深链直达其所属项目内的正确位置（Issue #127）",
+      "status": "open",
+      "priority": "P3",
+      "start": "2026-12-17",
+      "due": null,
+      "issues": [
+        127
+      ],
+      "prs": [],
+      "summary": "私信引用粒度目前停在「项目」级：#70（C-2）已实现沟通内容引用项目/成果/文献卡片并新标签页直达，但私信里讨论的往往是一个具体任务，接收方点进项目后还要自己找。本卡把引用卡片下钻到任务层级，「连接到对的项目位置」是本卡核心：引用任务后，深链必须落到该任务在所属项目中的正确位置，而不是项目首页。",
+      "details": [
+        "「引用卡片数据结构增加 task 类型（携带任务 ID、标题、所属项目 ID）」",
+        "「深链落点：项目详情 → 任务看板，并自动定位该任务（滚动/高亮/展开详情），定位手法对齐 #109 成果深链的既有实现」",
+        "「有效性兜底：任务已删除/成员已退出/项目被驳回时，卡片降级为提示文案，不 500」",
+        "验收标准：私信中可引用任务卡片，卡片信息完整（任务标题 + 所属项目名）；点击卡片新标签页直达该任务在所属项目中的位置（可定位，非仅项目首页）；负例：已删除任务/越权访问有降级提示；完成定义按 docs/12 §0.4（单测/真库集成负例/测试报告登记）"
+      ],
+      "reviews": []
+    }
+  ]
+}

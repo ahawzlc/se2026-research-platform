@@ -22,11 +22,14 @@ export interface PageQuery {
 }
 
 export interface UserInfo {
-  id: number
+  /** 后端为 BIGINT 主键，序列化后是字符串，勿当数字用 */
+  id: string
   username: string
   nickname: string
   avatar: string
   email: string
+  /** 对外展示的 UID（线③ 卡 E-3：注册即分配，创建后不可变） */
+  publicUid: string
 }
 
 export interface LoginResult {
@@ -46,11 +49,25 @@ export interface RegisterPayload {
   email?: string
 }
 
+/** 忘记密码第一步：向绑定邮箱发送验证码（Issue #117） */
+export interface ForgotPasswordPayload {
+  username: string
+}
+
+/** 忘记密码第二步：验证码 + 新密码，成功后返回登录态 */
+export interface ResetPasswordPayload {
+  username: string
+  code: string
+  newPassword: string
+}
+
 export interface FileItem {
-  id: number
+  /** 后端为 BIGINT 主键，序列化后是字符串，勿当数字用 */
+  id: string
   originalName: string
   url: string
-  size: number
+  /** 字节数，后端 BIGINT 序列化后为字符串 */
+  size: string
   mimeType: string
   createdAt: string
 }

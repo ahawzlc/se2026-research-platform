@@ -1,0 +1,649 @@
+{
+  "member": "Iclace",
+  "name": "刘子铭",
+  "cards": [
+    {
+      "phase": 1,
+      "line": "C组",
+      "id": "C-4",
+      "title": "文件上传（统一文件上传与访问接口）",
+      "status": "done",
+      "priority": null,
+      "start": "2026-11-02",
+      "due": null,
+      "finish": "2026-11-03",
+      "issues": [],
+      "prs": [
+        {
+          "n": 5,
+          "merged": "2026-11-03"
+        }
+      ],
+      "summary": "交付 POST /api/v1/files/upload（JWT 保护）与按年月日目录的公开访问接口：50MB 上限、扩展名白名单、UUID 重写文件名防路径穿越（relative() + 正则双保险），落盘 /data/uploads，供文献、成果附件复用。docs/09 将其定为 C 组第一张卡（C-1、C-3 都压在它上面）。",
+      "details": [
+        "PR #5：+429/-2，9 个文件；本卡不写 activity_log，literature_upload / achievement_submit 由 C-1 / C-3 记账",
+        "2026-11-03 由组长验收（AI 辅助验收留痕）并合并，含线上验收（82.156.156.94）"
+      ],
+      "reviews": [
+        {
+          "pr": 5,
+          "author": "ahawzlc",
+          "date": "2026-11-03T02:35:11Z",
+          "state": "COMMENTED",
+          "quote": "## 验收报告（C-4 统一文件上传）\n\n**验收人**：ahawzlc（AI 辅助验收，按 docs/08 第六节留痕）\n\n### 一、静态检查与单测\n- 代码通读：save 校验→UUID 重写→日期分目录落盘→写库；下载查库 + relative() 防穿越；controller 层日期/文件名正则先行拦截。与接口规范、红线 8（不写 activity_log）一致 ✅\n- `npm run build` / `npm run lint` 通过；jest **43/43** 通过\n\n### 二、接口实测（本地 Windows + MySQL 8，dev-token 用户）\n| 场景 | 结果 |\n| --- | --- |\n| 未登录上传 | 401 ✅ |\n| 登录上传 pdf | 201 code=0，UUID 文件名 + YYYY/MM/DD 目录 ✅ |"
+        }
+      ]
+    },
+    {
+      "phase": 1,
+      "line": "C组",
+      "id": "C-1",
+      "title": "文献管理",
+      "status": "done",
+      "priority": null,
+      "start": "2026-11-04",
+      "due": null,
+      "finish": "2026-11-08",
+      "issues": [],
+      "prs": [
+        {
+          "n": 17,
+          "merged": "2026-11-08"
+        }
+      ],
+      "summary": "文献 CRUD + 标签 + 阅读状态 + 附件（复用 C-4 上传底座）：literature_upload 单日上限 5 条；阅读状态变为 read 写 literature_read，recordOnce 同一文献只计一次、单日上限 5 条，从 read 退回时 revoke 权重置 0、流水保留可追溯。",
+      "details": [
+        "PR #17：+1124/-7，8 个文件；fileId 与 sourceUrl 创建时至少一个、更新时不能都清空",
+        "标签更新为一次传 tags 数组全量同步（软删旧标签、恢复软删标签、新增）",
+        "2026-11-08 与 PR #18 同日合入 develop"
+      ],
+      "reviews": []
+    },
+    {
+      "phase": 1,
+      "line": "C组",
+      "id": "C-2",
+      "title": "会议记录",
+      "status": "done",
+      "priority": null,
+      "start": "2026-11-05",
+      "due": null,
+      "finish": "2026-11-08",
+      "issues": [],
+      "prs": [
+        {
+          "n": 18,
+          "merged": "2026-11-08"
+        }
+      ],
+      "summary": "会议 CRUD + 参会人管理：创建会议写 meeting_create（权重 1.5），每个参会人各写一条 meeting_attend（recordOnce 同人同会只计一次）；更新会议时同步软删/恢复 meeting_attendee 并撤销/重写 meeting_attend；heldAt 用北京时间传入、后端拼 +08:00 解析成 UTC。",
+      "details": [
+        "PR #18：+1061/-2，8 个文件，含 meetings.service.spec.ts 9 项单测",
+        "docs/09 记录：rebase 解 app.module/docs 冲突后合入；删除会议不撤销埋点（会议表当时无 creator_id）"
+      ],
+      "reviews": []
+    },
+    {
+      "phase": 1,
+      "line": "C组",
+      "id": "C-3",
+      "title": "成果登记",
+      "status": "done",
+      "priority": null,
+      "start": "2026-11-11",
+      "due": null,
+      "finish": "2026-11-11",
+      "issues": [],
+      "prs": [
+        {
+          "n": 20,
+          "merged": "2026-11-11"
+        }
+      ],
+      "summary": "成果登记接口：创建成果（必须挂项目，可带参与人数组与附件）、分页列表（按创建时间倒序）、详情（含参与人）、逻辑删除；创建写 achievement_submit（权重 3.0），achievement_member.contribution_note 仅展示、不参与任何计算（红线 1）。",
+      "details": [
+        "PR #20：+828/-1，8 个文件；按 docs/01 只做 POST/GET/DELETE，成果不支持修改",
+        "参与人创建时一次传、最多 50 人且必须是本课题组成员；删除成果不撤销埋点（成果表无 creator_id 且提交真实发生过）"
+      ],
+      "reviews": []
+    },
+    {
+      "phase": 1,
+      "line": "C组",
+      "id": "C-5",
+      "title": "协作消息",
+      "status": "done",
+      "priority": null,
+      "start": "2026-11-11",
+      "due": null,
+      "finish": "2026-11-11",
+      "issues": [],
+      "prs": [
+        {
+          "n": 21,
+          "merged": "2026-11-11"
+        }
+      ],
+      "summary": "协作消息共 8 个接口：会话列表（含未读数、按最近活动倒序）、群组会话创建/获取、私信会话创建/获取（双方须同课题组、按成员对复用不重复创建）、消息列表与发送、未读汇总（前端 30s 轮询）、标记已读；消息零埋点、不计入参与度。",
+      "details": [
+        "轮询间隔定为 30 秒（以 SRS 为准，废弃 docs/01 旧版 3–5s 存量冲突口径）",
+        "发消息同步 lastReadAt（自己发的消息不算自己未读）并刷新 conversation.updatedAt",
+        "PR #21：+746/-15，7 个文件；在 docs/01 只定义 3 个接口的基础上补充 4 个前端所需接口并同步文档"
+      ],
+      "reviews": []
+    },
+    {
+      "phase": 2,
+      "line": "线④",
+      "id": "G-2",
+      "title": "飞书对标分析 → docs/13",
+      "status": "done",
+      "priority": null,
+      "start": "2026-12-10",
+      "due": null,
+      "finish": "2026-12-10",
+      "issues": [],
+      "prs": [
+        {
+          "n": 112,
+          "merged": "2026-12-10"
+        }
+      ],
+      "summary": "产出 docs/13-飞书对标分析.md：以飞书公开产品资料对照平台 develop 245e900 已交付能力，形成八维度差距矩阵（日程会议/纪要待办/审批/即时沟通与引用/文档知识管理/多维数据/通知/目标）与 P3-A~G 带估时、前置依赖的 Phase 3 候选清单。原排期线④ W1–2，实际于 2026-12-10 随 Issue #76 / PR #112 补齐交付。",
+      "details": [
+        "docs/12 卡面要求：对标表含飞书能力/本平台现状/差距/建议优先级/预估人日，候选每张有估时和依赖",
+        "结论建议顺序：先做 P3-A 科研会议闭环增强、P3-B 导师审核模板；多维表格不作为通用平台建设，先以 P3-E 单模板试点验证"
+      ],
+      "reviews": [
+        {
+          "pr": 112,
+          "author": "ahawzlc",
+          "date": "2026-12-10T11:44:52Z",
+          "state": "APPROVED",
+          "quote": "## 复核意见（线① 复核，2026-12-10）：通过 ✅\n\n纯文档 + 一条注释 + 一条纯函数回归用例，逐项核验：\n\n- **docs/13-飞书对标分析**：结构完整（对照口径声明 / 八维度差距矩阵 / P3-A~G 候选卡带估时与前置依赖 / 资料核对记录）。能力断言抽查属实：消息引用、AI 总结、待办转任务等均对应 develop 已交付能力（#91 已在 `1da5e4e` 合入）；基线 `245e900` 标注清晰。\n- **F-3 提交号更正**：`5ac5e87` → `5c37ba8`，已核实 `5c37ba8` 正是「feat(dashboard): 增加跨项目我的待办」（原号确为笔误）；docs/12 与 docs/19 两处同步改。"
+        }
+      ]
+    },
+    {
+      "phase": 2,
+      "line": "线④",
+      "id": "F-2",
+      "title": "会议状态、月历视图与会前提醒",
+      "status": "done",
+      "priority": null,
+      "start": "2026-11-23",
+      "due": null,
+      "finish": "2026-11-25",
+      "issues": [],
+      "prs": [
+        {
+          "n": 45,
+          "merged": "2026-11-25"
+        }
+      ],
+      "summary": "会议从一条记录变成有生命周期的对象：后端按 heldAt+默认 120 分钟推导 upcoming/ongoing/ended/unscheduled 四态（不扩表）；会议页新增未结束/已结束分组、手写月历视图（按 1 日构造翻月防小月溢出）与工作台未来 7 天近期会议卡片；@nestjs/schedule 每分钟扫描 [now, now+60min] 闭区间，经 pushOnce 幂等发送平台第一条主动推送（meeting_upcoming，点击深链直达会议详情）。",
+      "details": [
+        "PR #45：+1967/-253，33 个文件；经两轮 CHANGES_REQUESTED 后第三轮 APPROVED 合并",
+        "按首轮评审拆出会议讨论区/语音通话/语音消息到独立分支 feature/meeting-room-voice，收敛回卡 F-2 范围",
+        "提醒标题截断 60 字、整条通知 ≤200 字，单个参会人发送失败 try/catch 记日志不阻断整轮；真库集成验证 55 分钟会议通知落库、重复扫描不重复写",
+        "合并时与 #46 的 4 处冲突由评审方在分支上解掉（9553b9c），CI 全绿；修复留痕见 docs/17"
+      ],
+      "reviews": [
+        {
+          "pr": 45,
+          "author": "ahawzlc",
+          "date": "2026-11-23T11:15:02Z",
+          "state": "CHANGES_REQUESTED",
+          "quote": "## Review 结论：改完再合\n\n**结论：需要修改后再合。** 先说好的部分：CI 三门禁全绿，我在本地按 PR 头 `f566961` 复跑结果一致；时区处理、提醒幂等、通知深链都符合卡 F-2。要改的是两类——**范围超出了卡面**，以及**重写 MeetingsView 时带进来几处回退**。下面按「先做什么、怎么改、怎么算改完」列出，照清单逐项勾即可，有不同意见在对应评论下回复。\n\n> 核验方式：本地复跑门禁 + 9 条一次性探针测试 + 代码走读，对照 docs/12 卡 F-2、CONTRIBUTING、docs/08 §6、docs/14。**没有**做真机通话，也没有在真库实跑 cron。标「走读」的条目是读代码得出的结论，你实测发现判断有误就直接说，以实测为准。\n\n## 一、先收敛范围：本 PR 只保留卡 F-2\n"
+        },
+        {
+          "pr": 45,
+          "author": "ahawzlc",
+          "date": "2026-11-24T13:31:32Z",
+          "state": "CHANGES_REQUESTED",
+          "quote": "## 复审结论（头 `767f362`）：再改五处代码、一个文件名，就可以合\n\n上一轮清单基本销完了：范围收敛到了卡 F-2，A1–A5、C1–C4、D3/D4 都已核对，拆出去的 `feature/meeting-room-voice` 也推上来了。这一版还剩五处代码要改，外加一个文件名：\n\n- 第 1 处是这版 PR 描述里写「已支持」的场景，实际还不通；\n- 第 2、3 处是上一轮搁置的两条口径，牵头人 2026-11-24 已经定了，这次一起改；\n- 第 4、5 处是这轮新发现的。\n\nD5 还差 `DashboardView.vue` 没格式化，放在建议里。\n"
+        },
+        {
+          "pr": 45,
+          "author": "ahawzlc",
+          "date": "2026-11-25T14:27:41Z",
+          "state": "APPROVED",
+          "quote": "## 复审通过（头 `eea9902`）\n\n上一轮的 6 条必改全部核销，建议项也都做了，没有新的必改项，可以合并。\n\n### 复跑\n\n| 项目 | 结果 |\n| --- | --- |\n| 后端 lint / build | 通过 |\n| 后端单测 | 140 条通过（上一版 134，新增 6 条与登记一致） |\n| 后端 HTTP e2e | 28 条通过 |\n| 前端 typecheck / lint / build | 通过 |\n| 前端页面脚本回归 | 17 条通过（上一版 8 条） |\n| 真库集成（认证 + 通知中心 + 会议提醒） | 3 套件 13 条通过（上一版 11 条） |\n\n与 PR 描述一致。另外用 PR 头的前后端构建 + 一次性 MySQL，在无头浏览器里重新走了一遍（页面 77 项 + 补充 8 项），上一轮没通过的 6 项现在都过了。\n"
+        }
+      ]
+    },
+    {
+      "phase": 2,
+      "line": "线④",
+      "id": "F-3",
+      "title": "我的待办·跨项目聚合视图",
+      "status": "done",
+      "priority": null,
+      "start": "2026-11-26",
+      "due": null,
+      "finish": "2026-11-27",
+      "issues": [],
+      "prs": [
+        {
+          "n": 49,
+          "merged": "2026-11-27"
+        }
+      ],
+      "summary": "工作台「我的待办」跨项目聚合当前用户被指派且未完成的任务：按截止日升序、无日期置底、逾期红标，支持全部/我逾期的/本周到期筛选，点击跳转对应项目看板；复用 GET /tasks?assigneeId 分页流，不新增后端接口或表；统一全前端逾期口径为 dueDate < 本地今天 && status !== done。",
+      "details": [
+        "PR #49：+965/-118，13 个文件；首轮评审列 4 处必改（用例写死日期 11-27 起 CI 必红、核心逻辑零用例保护 7 变体 5 个漏过、日期口径与看板/横幅不一致、docs/14 被改回旧版），第二轮修复后 APPROVED",
+        "修复后测试注入固定时钟覆盖 UTC/Asia-Shanghai 两时区 × 10 时刻 45/45 通过；f3-mutation.cjs 8 个变异变体全部拦截",
+        "看板同步读完任务全部分页，解决第 101 条之后任务从工作台跳转后找不到的问题；初版提交号 5ac5e87 后更正为 5c37ba8；留痕见 docs/19"
+      ],
+      "reviews": [
+        {
+          "pr": 49,
+          "author": "ahawzlc",
+          "date": "2026-11-26T07:49:03Z",
+          "state": "CHANGES_REQUESTED",
+          "quote": "## 结论（头 `5ac5e87`）：功能是通的，4 处改完才能合\n\n真实栈走查 21 项过了 20 项：跨项目聚合、截止日排序、逾期红标、三个筛选、点击跳到对应项目看板、超过 100 条时翻页、没有课题组时的空态，都成立，控制台没有报错。卡面 F-3 列的点都有对应实现，也没有越权（外组项目里即使直接写库把任务指派给当前用户，卡片里也不会出现）。\n\n不能直接合的原因有四条：\n\n- 一条用例写死了今天的日期，**11-27 00:00（UTC）起必然失败**。合进去以后，全组的测试门禁和 develop 部署都会被它卡住；\n- 核心逻辑（按负责人过滤、排除已完成、翻页、传用户 id、逾期标红）没有任何用例保护，逐个改坏，30 条照样全绿；\n- 卡片判「今天」用的是本地日期，看板和工作台顶部横幅用的是 UTC 日期，每天 0–8 点对不上，和卡面「逾期红标口径与看板一致」不符；"
+        },
+        {
+          "pr": 49,
+          "author": "ahawzlc",
+          "date": "2026-11-27T08:13:50Z",
+          "state": "APPROVED",
+          "quote": "## 第二轮复审（头 `f37a89a`）：通过，可以合并\n\n首轮列的 4 处必改全部改到位；另外按建议把聚合换成了 `assigneeId` 单条分页流，看板也读完全部分页。\n\n### 首轮 4 处必改的核销\n\n| 首轮问题 | 结果 | 证据 |\n| --- | --- | --- |\n| 用例写死日期，11-27 起 CI 必红 | 已消除 | 整套用例把时钟平移到 2 个时区 × 10 个时刻（含 11-27 00:30、周日 / 周一零点、跨年、闰日），20 格全部 45 过 / 0 败；11-27 下午真实时钟下也是 45 / 0 |\n| 核心逻辑没有用例保护 | 已补上 | 自带的 `f3-mutation.cjs` 8 个变体全部被拦住（本次重跑确认）；另按新代码独立拟了 38 个变体，拦住 35 个 |"
+        }
+      ]
+    },
+    {
+      "phase": 2,
+      "line": "线④",
+      "id": "T-1b",
+      "title": "项目任务链真库集成测试",
+      "status": "done",
+      "priority": null,
+      "start": "2026-11-30",
+      "due": null,
+      "finish": "2026-11-30",
+      "issues": [],
+      "prs": [
+        {
+          "n": 53,
+          "merged": "2026-11-30"
+        }
+      ],
+      "summary": "新增 projects-tasks 真库集成套件（Jest 参数化展开 21 条）：覆盖建项目→建任务→指派→状态流转全链、软删后不可见专项、跨组 403 与列表 200 空页权限隔离、uk_project_member 唯一键 P2002/409/软删后复用原行、SQL 分页筛选与状态计分；沿用 T-1a 真实 HTTP/MySQL 装配，不替换 Provider、不 mock 数据库。",
+      "details": [
+        "PR #53：+734/-2，5 个文件；合入后完整真库 85 条 / 7 套件",
+        "评审以变异验证复核：分别去掉逻辑删除过滤、跨组权限守卫、统计 deleted 过滤，对应用例均变红",
+        "卡面口径校准：项目名无唯一约束（同名可创建，另设正例）；软删项目任务行保留但不可访问，历史 task_create 流水按 docs/03 保留不清零；留痕见 docs/20"
+      ],
+      "reviews": [
+        {
+          "pr": 53,
+          "author": "ahawzlc",
+          "date": "2026-11-30T08:35:15Z",
+          "state": "APPROVED",
+          "quote": "## 审查结论：通过（Approve）\n\n已按真库实测 + 变异验证复核，无阻塞代码问题。\n\n### 验证证据\n- CI：测试与静态检查、真库集成两个 job 均通过；集成日志 7 套件 / 85 条全过，包含本卡 projects-tasks 套件 21 条，无跳过。\n- 本机真库复跑：一次性 mysql:8.0.46 + 01-schema.sql（24 表），T-1b 专项 21/21 通过；跑后 user/team/project/task/activity_log/team_member 残留均为 0。\n- 变异验证：分别去掉任务列表的逻辑删除过滤、关掉任务/项目跨组权限守卫、去掉统计有效性的 deleted 过滤，对应用例均变红，说明断言不是同义反复。"
+        }
+      ]
+    },
+    {
+      "phase": 3,
+      "line": "线④",
+      "id": "D-1",
+      "title": "[D-1] 修复甘特图不画柱子缺陷（ECharts custom 区间条 + 7 天兜底）",
+      "status": "done",
+      "priority": "P0",
+      "start": "2026-12-03",
+      "due": "2026-12-10",
+      "finish": "2026-12-03",
+      "issues": [
+        73
+      ],
+      "prs": [
+        {
+          "n": 85,
+          "merged": "2026-12-03"
+        }
+      ],
+      "summary": "定位根因：类目轴下用 type:'bar' 传 [start,end] 数值，ECharts 6.1.0 把 value[1] 当类目索引导致整图空白；改为 custom series 绘制裁剪后的横向区间矩形（正常蓝、逾期红），新增贯穿绘图区的「今天」参考线，起始日缺失/等于/晚于截止日时该里程碑区间回退截止日前 7 天；逻辑抽为 gantt.ts 纯函数并补纯逻辑用例。",
+      "details": [
+        "PR #85：+378/-88，6 个文件；Issue #73 当日提出、当日修复合并",
+        "验收真栈走查断言：4 柱宽度按日期成比例、480px 窄窗 2px 保底生效、清空起始日后区间回退 -7 天、今天线与今天截止柱右端对齐",
+        "Ubuntu 修订版 Vitest 63/63、typecheck/lint/build、Firefox 浏览器复测通过；留痕见 docs/22"
+      ],
+      "reviews": [
+        {
+          "pr": 85,
+          "author": "ahawzlc",
+          "date": "2026-12-03T14:42:34Z",
+          "state": "APPROVED",
+          "quote": "## 验收结论:通过 ✅(线④ D-1 / Issue #73)\n\n按「先有效、再完备、后效果」口径验收,核心缺陷(有里程碑时整图空白不画柱)已修复,验收要点全部满足。\n\n### 代码审查\n- 根因定位准确:`type:'bar'` + 类目轴下 `value:[start,end]` 的旧写法确实画不出区间,换成 `custom` series + `renderItem`(api.coord + clipRectByRect 裁剪、最小 2px 保底)是正解。\n- 逻辑抽到 `frontend/src/utils/gantt.ts` 纯函数(`buildGanttRows` / `getGanttDateRange` / `toGanttTime`),逾期复用共享口径 `isMilestoneOverdue`,已完成优先于逾期判定,与工作台/看板一致。"
+        }
+      ]
+    },
+    {
+      "phase": 3,
+      "line": "线④",
+      "id": "D-2a",
+      "title": "[D-2] 甘特图使用习惯跟进：行序反向、点击跳转、跨年刻度",
+      "status": "done",
+      "priority": null,
+      "start": "2026-12-03",
+      "due": "2026-12-10",
+      "finish": "2026-12-10",
+      "issues": [
+        87
+      ],
+      "prs": [
+        {
+          "n": 106,
+          "merged": "2026-12-10"
+        }
+      ],
+      "summary": "甘特图三条体验跟进：类目轴 inverse:true 使最早截止的里程碑置顶；点击区间柱跳转对应项目里程碑管理并高亮（今天参考线不可点）；跨年刻度显示完整年月日。两轮评审先后发现非 UTC 时区刻度整体少一天（补 useUTC:true 并新增 Asia/Shanghai 真 ECharts SSR 回归）与动态高度画布不同步（render 后无条件 chart.resize()）。",
+      "details": [
+        "PR #106：+324/-8，8 个文件；三轮审查（两次 CHANGES_REQUESTED）后合并",
+        "新增 gantt-timezone.test.ts：TZ=Asia/Shanghai 下真 ECharts SVG SSR，断言柱端点与同日刻度像素差为 0；新增 gantt-view.test.ts 覆盖 8→2→8 行往返切换画布高度同步",
+        "长里程碑名 240px 换行标签、图表按行数动态高度；最终 Windows Edge 无头 + 原生 CDP 真栈复核 docs/25 清单 5 项全过；留痕见 docs/25-线④Issue87"
+      ],
+      "reviews": [
+        {
+          "pr": 106,
+          "author": "ahawzlc",
+          "date": "2026-12-08T10:14:28Z",
+          "state": "CHANGES_REQUESTED",
+          "quote": "### 合入前必改\n- [ ] **ECharts 未启用 `useUTC: true`，导致非 UTC 时区 x 轴日期刻度整体少 1 天**：`toGanttTime` 与新增的 `formatGanttAxisDate` 均使用 UTC 口径（`getUTCFullYear/Month/Date`），但 ECharts 默认 `useUTC: false`，在 `Asia/Shanghai` 下按本地零点生成刻度（如 `2027-01-01 00:00 +08:00` = `2026-12-31T16:00:00.000Z`），传给 `formatGanttAxisDate` 后被格式化成 **`2026-12-31`**。"
+        },
+        {
+          "pr": 106,
+          "author": "ahawzlc",
+          "date": "2026-12-09T10:08:41Z",
+          "state": "CHANGES_REQUESTED",
+          "quote": "### 合入前必改（1 项）\n\n- [ ] **动态高度引入 canvas 尺寸不同步：切换项目后图表不随行数变化的容器高度重设尺寸。** `render()` 只在 `echarts.init` 时读一次容器高度（`GanttView.vue` render 内 `if (!chart) chart = echarts.init(chartRef.value)`），之后切项目行数变化只走 `setOption`，ECharts 不会自动跟随容器高度变化（仅 window resize 走 `handleResize`）。"
+        },
+        {
+          "pr": 106,
+          "author": "ahawzlc",
+          "date": "2026-12-10T09:13:04Z",
+          "state": "APPROVED",
+          "quote": "## 第三轮复核：通过 ✅\n\n上轮必改项（动态高度 canvas 不同步）已按建议落地，本轮在 Windows 本机完成了遗留的两项浏览器实测，docs/25 清单五项全部实证通过。\n\n### 上轮意见落实核验\n\n- `render()` 在 init 块后无条件 `chart.resize()`（`GanttView.vue`），与建议一致；新增 `gantt-view.test.ts` 组件回归覆盖 8→2→8。\n- **变异验证（复核方执行）**：临时移除 `chart.resize()` → 回归用例立即红（`resizeHeights` 停在旧高度）；恢复后回绿。用例真实有效。\n- PR 描述与 docs/25 两项随手项均已更新。\n\n### 本地门禁复跑（Windows）\n"
+        }
+      ]
+    },
+    {
+      "phase": 3,
+      "line": "线④",
+      "id": "D-2b",
+      "title": "[D-2] 参与度导出 CSV 与一键生成本周周报",
+      "status": "done",
+      "priority": "P0",
+      "start": "2026-12-03",
+      "due": "2026-12-17",
+      "finish": "2026-12-07",
+      "issues": [
+        74
+      ],
+      "prs": [
+        {
+          "n": 101,
+          "merged": "2026-12-07"
+        }
+      ],
+      "summary": "参与度页新增「导出 CSV」（UTF-8 BOM + CRLF、含排名与六维分数、空数据仅列头、Excel 公式注入防护）与「生成本周周报」（北京时间周一至周日，只收统计引擎 counted=true 行为，待审核/已驳回成果不计入，私信不读不导），支持 Markdown 预览、复制与下载；不新增后端接口、表结构或依赖。",
+      "details": [
+        "PR #101：+809/-4，7 个文件；新增 participation-export.test.ts，Vitest 88/88、legacy 45/45",
+        "实现细节：fetchAllParticipationDetails 校验 total 一致性（读取期间变化即抛错重试）、AbortController 切组/卸载竞态防护",
+        "docs/24 诚实披露未实测项：切换课题组导出与无数据组仅列头未检查，不计作通过"
+      ],
+      "reviews": [
+        {
+          "pr": 101,
+          "author": "ahawzlc",
+          "date": "2026-12-07T08:09:40Z",
+          "state": "COMMENTED",
+          "quote": "## 技术审核（线① 预审，2026-12-07）\n\n**结论：通过**——可合并，但需先解一处冲突（见 F1）。\n\n### 已验证\n- 逐行核对全部 7 个文件；本地合并树（含解冲突后）跑全量：Vitest 88/88、typecheck、eslint 全绿\n- CSV 细节到位：UTF-8 BOM + CRLF（Excel 中文/数值正常）、公式注入防护（`=+-@` 前缀单引号）、引号转义\n- 周报口径与实现一致：只收 counted && 白名单类型、A-3 待审/驳回成果不计入（reason 过滤）、私信天然不在事件流\n- `fetchAllParticipationDetails` 质量好：total 一致性校验（读取期间变化即抛错重试）、空页防御、500 页上限"
+        }
+      ]
+    },
+    {
+      "phase": 3,
+      "line": "线④",
+      "id": "U-2",
+      "title": "[U-2] 前端页面视觉统一（设计 Token + 重点页精修 + 文献页深链）",
+      "status": "done",
+      "priority": "P1",
+      "start": "2026-12-03",
+      "due": "2026-12-24",
+      "finish": "2026-12-10",
+      "issues": [
+        75
+      ],
+      "prs": [
+        {
+          "n": 111,
+          "merged": "2026-12-10"
+        }
+      ],
+      "summary": "新增共享设计 Token，统一主框架、登录、概览、参与度、文献、成员、审批中心与甘特图的背景/边框/卡片/控件样式；处理 T-4 追加的窄屏问题（/messages 标题孤字、私信输入区占高与 WS 消息不滚底、矮屏会议详情弹窗裁切），并补齐 /literatures?id= 跨页深链补载、滚动定位与高亮、失效深链保留正常列表。",
+      "details": [
+        "PR #111：+763/-223，17 个文件；Vitest 118/118、legacy 45/45、typecheck/lint/build 通过",
+        "验收为三重证据：作者 Windows Edge 1366×768 截图走查 + 双账号实时滚动人工确认 + 复核方真栈 CDP 断言走查",
+        "npm ci 审计披露 21 项依赖告警（14 中危/4 高危/3 严重），本卡未运行自动升级；留痕见 docs/25-线④U-2"
+      ],
+      "reviews": [
+        {
+          "pr": 111,
+          "author": "ahawzlc",
+          "date": "2026-12-10T11:44:55Z",
+          "state": "APPROVED",
+          "quote": "## 复核意见（线① 复核，2026-12-10）：通过 ✅\n\n逐行读完 17 文件 diff，本地复跑门禁，真栈浏览器走查（Windows Edge 无头 + CDP；真后端 + 一次性 MySQL + vite dev，非 mock）补验了风险最高的深链重写与两个 T-4 修复点。\n\n### 门禁复跑（Windows 本机）\n\n- Vitest 118/118（13 files）、legacy 45/45、typecheck、lint 全过，与 PR 描述一致。\n\n### 真栈走查（1366×768 + 1920 抽检）\n\n种子：12 条文献（升序列表，深链目标在第 2 页）+ 40 议题长内容会议。\n"
+        }
+      ]
+    },
+    {
+      "phase": 3,
+      "line": "线④",
+      "id": "G-2+",
+      "title": "[G-2+] 补齐飞书对标分析文档（docs/13）与 PR #49 遗留小项收尾",
+      "status": "done",
+      "priority": "P1",
+      "start": "2026-12-03",
+      "due": "2026-12-17",
+      "finish": "2026-12-10",
+      "issues": [
+        76
+      ],
+      "prs": [
+        {
+          "n": 112,
+          "merged": "2026-12-10"
+        }
+      ],
+      "summary": "收口第二阶段遗留的最后一张文档卡：新增 docs/13-飞书对标分析.md（对照口径声明、八维度差距矩阵、P3-A~G 候选带估时与前置依赖、资料核对记录）；同步收尾 PR #49 审查遗留——F-3 初版提交号 5ac5e87 更正为 5c37ba8、补概览逾期横幅分页边界说明、增无日期任务处于输入中段仍置底的回归断言。",
+      "details": [
+        "PR #112：+64/-4，6 个文件，纯文档 + 一条注释 + 一条纯函数回归用例",
+        "评审抽查 docs/13 能力断言属实：消息引用、AI 总结、待办转任务等对应 develop 已交付能力"
+      ],
+      "reviews": [
+        {
+          "pr": 112,
+          "author": "ahawzlc",
+          "date": "2026-12-10T11:44:52Z",
+          "state": "APPROVED",
+          "quote": "## 复核意见（线① 复核，2026-12-10）：通过 ✅\n\n纯文档 + 一条注释 + 一条纯函数回归用例，逐项核验：\n\n- **docs/13-飞书对标分析**：结构完整（对照口径声明 / 八维度差距矩阵 / P3-A~G 候选卡带估时与前置依赖 / 资料核对记录）。能力断言抽查属实：消息引用、AI 总结、待办转任务等均对应 develop 已交付能力（#91 已在 `1da5e4e` 合入）；基线 `245e900` 标注清晰。\n- **F-3 提交号更正**：`5ac5e87` → `5c37ba8`，已核实 `5c37ba8` 正是「feat(dashboard): 增加跨项目我的待办」（原号确为笔误）；docs/12 与 docs/19 两处同步改。"
+        }
+      ]
+    },
+    {
+      "phase": 3,
+      "line": "线④",
+      "id": "V-2",
+      "title": "[V-2] 看板任务支持多负责人（参考参会人多选，共享截止日期）",
+      "status": "done",
+      "priority": "P1",
+      "start": "2026-12-04",
+      "due": null,
+      "finish": "2026-12-10",
+      "issues": [
+        93
+      ],
+      "prs": [
+        {
+          "n": 98,
+          "merged": "2026-12-05"
+        },
+        {
+          "n": 113,
+          "merged": "2026-12-10"
+        }
+      ],
+      "summary": "两段式交付：表结构补丁 PR #98（组长 ahawzlc 提交）先添加 task_assignee 表并保留 task.assignee_id 双轨；业务 PR #113 切换为 assigneeIds 数组（去重、最多 50 人、须本组成员），替换式 diff 软删/复活关联行避开唯一索引；assigneeId/mine=true 改 some 语义，F-3 我的待办联动支持第二、第三负责人。",
+      "details": [
+        "PR #113：+497/-160，26 个文件；含迁移 20261210-01（存量单负责人搬迁后删旧列），明确维护窗口上线顺序：停旧前后端→备份→执行迁移→部署新代码",
+        "评审三方独立验证：迁移四种存量形态 13 项断言全过，迁移后库全量真库集成 123/123",
+        "旧代码显式查询 assignee_id，删列后即 500——上线顺序经评审确认必须先迁移后部署；留痕见 docs/25-线④V-2"
+      ],
+      "reviews": [
+        {
+          "pr": 113,
+          "author": "ahawzlc",
+          "date": "2026-12-10T11:44:58Z",
+          "state": "APPROVED",
+          "quote": "## 复核意见（线① 复核，2026-12-10）：通过 ✅（生产迁移待维护窗口执行）\n\n三方独立验证：CI 四门禁、复核方独立复跑、真库迁移回放 + 迁移后库全量集成。\n\n### 独立复跑（复核方，Windows worktree 隔离环境）\n\n- 后端单测 441/441（27 套件）、lint、build 通过；前端 Vitest 115/115、typecheck、lint 通过。\n- e2e 与真库集成由 CI 门禁覆盖（绿）；复核方另在**迁移后的库**上补跑了全量真库集成，见下。\n\n### 迁移 20261210-01 真库回放（一次性 tmpfs MySQL 8.0，develop 基线老库起）\n\n造了四种存量形态：正常指派 / 未指派 / 同任务同人软删残留（形态A）/ 已激活关系（形态B）。结果 **13 项断言全过**：\n"
+        }
+      ]
+    },
+    {
+      "phase": 3,
+      "line": "线④",
+      "id": "V-3",
+      "title": "[V-3] 会议支持提前结束与权限收紧（创建人或组长）",
+      "status": "done",
+      "priority": "P1",
+      "start": "2026-12-04",
+      "due": null,
+      "finish": "2026-12-12",
+      "issues": [
+        94
+      ],
+      "prs": [
+        {
+          "n": 98,
+          "merged": "2026-12-05"
+        },
+        {
+          "n": 114,
+          "merged": "2026-12-12"
+        }
+      ],
+      "summary": "新增 POST /meetings/:id/end（updateMany(ended_at IS NULL) 并发护栏、重复结束幂等、自然结束后 409）；状态优先用 ended_at、为空回退 held_at+120 分钟；编辑/结束/删除收紧为会议创建人或组内 owner/admin（回查数据库当前角色，不读 JWT 快照）；creator_id 历史会议按同组最早 meeting_create 埋点回填迁移，提醒 cron 排除已结束会议。",
+      "details": [
+        "PR #114：+910/-103，22 个文件；合并部署后生产回填迁移按 runbook 手工执行：回填 14/14、NULL 剩 0、幂等谓词计数 0",
+        "真库集成 8/8：权限负例 403、讨论区只读、未开始但已结束不再推提醒、heldAt 空串清空、历史 NULL creator 全组可管",
+        "评审顺带肯定：修复了 #113 之后 schema-verify 基线种子向已删 assignee_id 列插入的隐性坏死；留痕见 docs/25-线④V-3"
+      ],
+      "reviews": [
+        {
+          "pr": 114,
+          "author": "ahawzlc",
+          "date": "2026-12-12T07:07:45Z",
+          "state": "APPROVED",
+          "quote": "**复审通过（线④ V-3 / #94）。**逐项核对：\n\n- 权限收紧正确：service 层回查 `team_member` 当前角色，不信 JWT 快照；编辑/结束/删除 = 创建人 or owner/admin，普通成员 403 有真库负例；`creator_id IS NULL` 历史会议按卡面全组可管。\n- `end` 接口并发护栏（`updateMany ... endedAt: null`）+ count=0 复核分支、重复结束幂等、自然结束 409，边界处理完整。\n- `deriveMeetingStatus` 扩参后全部调用点均传入 `endedAt`（含讨论区只读两处）；cron 加 `endedAt: null` 过滤并有真库用例断言不推提醒。"
+        }
+      ]
+    },
+    {
+      "phase": 3,
+      "line": "线④",
+      "id": "V-3-fix",
+      "title": "提前结束接口偶发返回 status=upcoming：ended_at 亚秒写入被 DATETIME(0) 进位",
+      "status": "done",
+      "priority": "P2",
+      "start": "2026-12-12",
+      "due": null,
+      "finish": "2026-12-12",
+      "issues": [
+        115
+      ],
+      "prs": [
+        {
+          "n": 116,
+          "merged": "2026-12-12"
+        }
+      ],
+      "summary": "修复 PR #114 部署后真库集成 CI 间歇性失败（估算约 7% 概率）：MySQL DATETIME(0) 对亚秒四舍五入进位，end() 写入 new Date() 落库成下一秒整，同请求复读时 endedAt<=now 判定失效、状态回落为 upcoming。修复为写入前 Math.floor 截断到整秒，防复发用例先红后绿（fake timers 固定 xx.700）。",
+      "details": [
+        "PR #116：+39/-1，3 个文件；该修复 PR 由组长 ahawzlc 提交（评审中 AI 辅助完成），按缺陷流程 Issue #115（bug/P2）→ fix 分支 → 先红后绿",
+        "修复后后端单测 454/454、HTTP e2e 77/77；窗口 <1 秒自愈、无数据损坏"
+      ],
+      "reviews": []
+    },
+    {
+      "phase": 3,
+      "line": "线④",
+      "id": "task-edit-status",
+      "title": "任务编辑弹窗缺状态字段：编辑态只能靠看板拖拽改状态",
+      "status": "done",
+      "priority": "P3",
+      "start": "2026-12-13",
+      "due": null,
+      "finish": "2026-12-14",
+      "issues": [
+        120
+      ],
+      "prs": [
+        {
+          "n": 124,
+          "merged": "2026-12-14"
+        }
+      ],
+      "summary": "编辑弹窗补齐状态选择（复用看板列枚举），保存先提交基本信息、仅状态变化时调用既有 PUT /tasks/{id}/status；弹窗与拖拽共用 refreshBoard 同步任务分列与项目完成数；处理两写接口非原子的失败窗口（状态已成功但刷新失败时重试不重复提交流转）；顺带以 aria-labelledby 修正单选组表单标签关联。",
+      "details": [
+        "PR #124：+352/-10，5 个文件；新增组件用例 12 条，修复前先红（8 败 2 过），全量 Vitest 146/146、legacy 45/45",
+        "评审先红核验：换回 develop 版跑新用例 9 败 3 过，用例有鉴别力；查证 Element Plus 2.14.7 源码确认修复机制成立",
+        "本地 MySQL 真实 HTTP 联调 doing→done→todo 逐步核对任务列表与项目统计一致；留痕见 docs/26"
+      ],
+      "reviews": [
+        {
+          "pr": 124,
+          "author": "ahawzlc",
+          "date": "2026-12-14T12:14:58Z",
+          "state": "APPROVED",
+          "quote": "## 审核通过 ✅（经用户授权合并）\n\n### 验收标准核对（Issue #120 三条全过）\n\n1. **编辑弹窗可改状态、看板列与计数同步** —— 编辑态渲染全部三列（复用 `COLUMNS`），保存/拖拽/删除三路共用 `refreshBoard()` 同步任务分列与项目完成数，无旁路。\n2. **未改状态不额外调 `/status`** —— `form.status !== editingStatus.value` 守卫，含改选后选回原状态的组合用例。\n3. **新建不回归** —— 状态随创建 payload 提交、不调 `/status`；还顺带修了「创建成功后刷新失败再保存会重复建任务」的窗口（成功即关弹窗）。\n"
+        }
+      ]
+    },
+    {
+      "phase": 4,
+      "line": "线④",
+      "id": "P4-2",
+      "title": "文献按项目分类：文献支持关联项目并按项目筛选聚合（Issue #128）",
+      "status": "open",
+      "priority": "P3",
+      "start": "2026-12-17",
+      "due": null,
+      "issues": [
+        128
+      ],
+      "prs": [
+        {
+          "n": 136
+        }
+      ],
+      "summary": "文献（Literature）目前是课题组内平铺列表，无项目维度分类，文献量上来后难以按项目查找。本卡补「文献-项目」关联与按项目筛选聚合：文献列表页增加按项目筛选/分组（tab 或筛选下拉），项目详情侧增加「相关文献」入口双向可达（深链定位对齐 #109 做法），上传/编辑文献时可选择所属项目；开工前先核实现状（docs/02 与 backend/prisma/schema.prisma 是否已有关联字段），方案按核实结果二选一，若涉及表结构变更按三步走红线（docs/02 → deploy/mysql/init/01-schema.sql → prisma，同一 PR 内完成，禁 migrate/db push）。",
+      "details": [
+        "「若无关联：按表结构三步走红线补『文献-项目』关联；建议先做单选从属（可空 = 课题组通用文献），确需一文多项目再上多对多，开工时拍板」",
+        "验收标准：文献列表可按项目筛选，计数正确；项目内可查看相关文献并可深链回文献列表对应位置；若涉及表结构变更：三处同步、一个 PR 内完成；完成定义按 docs/12 §0.4",
+        "进展：PR #136 已提审（2026-12-17，评审中）——核实 docs/02、建表 SQL 与 Prisma 已有一致的可空 project_id，复用单项目关联，不涉及表结构、迁移或依赖变更；文献管理项目下拉筛选与组合查询、列表展示关联项目、项目详情「相关文献」分页与深链定位高亮、修正跨课题组项目登记归属组参数；前端 Vitest 162/162、后端单测 478/478、本卡真库集成 3/3、Windows 浏览器验收通过（提审说明见任务评论）"
+      ],
+      "reviews": [],
+      "notes": [
+        {
+          "pr": 136,
+          "author": "Iclace",
+          "date": "2026-12-17T05:38:53Z",
+          "quote": "## 改动\n\n补齐文献按项目分类与项目详情查看相关文献的链路，对齐 Issue #128。\n\n- 文献管理增加项目下拉筛选，支持组合查询，分页和计数同步。\n- 列表展示关联项目，点击项目名可进入项目详情。\n- 项目详情增加“相关文献”，分页查看所属文献，点击标题返回文献管理并定位高亮。\n- 深链按 #109 口径切到文献实际所属项目，定位真实分页，不向首页追加额外行。\n- 复用上传/编辑已有的项目选择字段，修正跨课题组项目登记时的归属组参数。\n- 更新 docs/14、docs/27 和文档索引。\n\n## 表结构核实\n\ndocs/02、建表 SQL 与 Prisma 已有一致的可空 project_id。\n本卡复用单项目关联，不涉及表结构、迁移或依赖变更。\n\n## 验证\n\n- 前端 Vitest 162/162、legacy 45/45。\n- 后端单测 478/478；本卡真库集成 3/3，含跨组详情/编辑 403、非法项目关联 400。\n- 类型检查、lint、构建、修改文件格式及 git diff --check 通过。\n- Windows 浏览器验收：A 项目共12篇、两页正常；文献跳转与高亮正常；项目筛选正确，B项目2条、C项目0条。\n- 上传/编辑关联、组合筛选及失败分支由组件和真库用例覆盖。\n\nCloses #128"
+        }
+      ]
+    }
+  ]
+}
