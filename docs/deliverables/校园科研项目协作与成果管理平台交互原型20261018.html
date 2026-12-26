@@ -1,0 +1,932 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<title>校园科研项目协作与成果管理平台 · 交互原型</title>
+<style>
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { height: 100%; }
+body {
+  font-family: "Microsoft YaHei", "PingFang SC", "Helvetica Neue", Arial, sans-serif;
+  font-size: 13px; color: #1B2333; background: #F4F6FA; -webkit-font-smoothing: antialiased;
+}
+a { color: inherit; text-decoration: none; }
+button { font-family: inherit; cursor: pointer; }
+.ic { width: 15px; height: 15px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; flex: none; }
+
+.app { display: flex; height: 100vh; overflow: hidden; }
+.side { width: 208px; flex: none; background: #1B2436; color: #A7B0C2; display: flex; flex-direction: column; }
+.brand { padding: 18px 18px 14px; display: flex; align-items: center; gap: 9px; color: #fff; }
+.brand .logo { width: 26px; height: 26px; border-radius: 7px; background: #2B6DE5; color: #fff; font-size: 13px; display: flex; align-items: center; justify-content: center; letter-spacing: -1px; }
+.brand b { font-size: 13.5px; font-weight: 500; letter-spacing: .3px; }
+.brand span { display: block; font-size: 10px; color: #6E7A90; letter-spacing: 1.2px; margin-top: 1px; }
+.nav { flex: 1; overflow-y: auto; padding: 4px 0 16px; }
+.nav-g { padding: 14px 18px 6px; font-size: 10.5px; color: #626D82; letter-spacing: 1px; }
+.nav a { display: flex; align-items: center; gap: 9px; padding: 8px 18px; font-size: 12.5px; color: #A7B0C2; border-left: 3px solid transparent; }
+.nav a:hover { color: #fff; background: rgba(255,255,255,.05); }
+.nav a.on { color: #fff; background: rgba(43,109,229,.18); border-left-color: #2B6DE5; }
+.side-ft { border-top: 1px solid rgba(255,255,255,.08); padding: 12px 16px; display: flex; align-items: center; gap: 9px; }
+.side-ft .av { background: #2B6DE5; color: #fff; }
+.side-ft .nm { color: #E6EAF2; font-size: 12.5px; }
+.side-ft .rl { color: #6E7A90; font-size: 10.5px; }
+
+.main { flex: 1; display: flex; flex-direction: column; overflow: hidden; }
+.top { height: 52px; flex: none; background: #fff; border-bottom: 1px solid #E6E9F0; display: flex; align-items: center; padding: 0 22px; gap: 14px; }
+.crumb { font-size: 13px; color: #1B2333; }
+.crumb em { font-style: normal; color: #8A93A5; }
+.top-r { margin-left: auto; display: flex; align-items: center; gap: 14px; }
+.search { display: flex; align-items: center; gap: 6px; background: #F4F6FA; border: 1px solid #E6E9F0; border-radius: 7px; padding: 6px 10px; color: #8A93A5; width: 210px; }
+.search input { border: 0; background: transparent; outline: none; font-size: 12px; width: 100%; color: #1B2333; font-family: inherit; }
+.bell { position: relative; color: #5B6478; }
+.bell i { position: absolute; top: -2px; right: -3px; width: 7px; height: 7px; border-radius: 50%; background: #D93F3F; border: 1.5px solid #fff; }
+.content { flex: 1; overflow-y: auto; padding: 20px 22px 40px; }
+
+.page-hd { display: flex; align-items: flex-end; gap: 12px; margin-bottom: 16px; }
+.page-hd h1 { font-size: 19px; font-weight: 500; letter-spacing: .2px; }
+.page-hd p { font-size: 12px; color: #7B8497; margin-top: 4px; }
+.page-hd .r { margin-left: auto; display: flex; gap: 8px; }
+
+.card { background: #fff; border: 1px solid #E6E9F0; border-radius: 10px; }
+.card-hd { display: flex; align-items: center; gap: 8px; padding: 13px 16px; border-bottom: 1px solid #F0F2F7; }
+.card-hd h2 { font-size: 13.5px; font-weight: 500; }
+.card-hd .r { margin-left: auto; display: flex; gap: 8px; align-items: center; }
+.card-bd { padding: 16px; }
+.card-bd.tight { padding: 0; }
+
+.btn { display: inline-flex; align-items: center; gap: 5px; height: 31px; padding: 0 13px; border-radius: 6px; border: 1px solid #DDE2EC; background: #fff; color: #3A4356; font-size: 12.5px; }
+.btn:hover { border-color: #B9C4D8; }
+.btn-pri { background: #2B6DE5; border-color: #2B6DE5; color: #fff; }
+.btn-pri:hover { background: #1E56C4; border-color: #1E56C4; }
+.btn-sm { height: 26px; padding: 0 9px; font-size: 12px; border-radius: 5px; }
+.btn-link { border: 0; background: none; color: #2B6DE5; padding: 0; height: auto; }
+.btn-link:hover { text-decoration: underline; }
+
+.tag { display: inline-flex; align-items: center; height: 20px; padding: 0 7px; border-radius: 4px; font-size: 11px; line-height: 1; white-space: nowrap; }
+.tag-blue { background: #EAF1FE; color: #2B6DE5; }
+.tag-green { background: #E6F6EC; color: #12A150; }
+.tag-orange { background: #FDF1E3; color: #C96A05; }
+.tag-red { background: #FCEAEA; color: #D93F3F; }
+.tag-gray { background: #F0F2F7; color: #697386; }
+.tag-purple { background: #F1EDFD; color: #6B4ED8; }
+
+.dot { width: 6px; height: 6px; border-radius: 50%; display: inline-block; }
+.dot-g { background: #12A150; } .dot-o { background: #E8830C; } .dot-b { background: #2B6DE5; }
+
+.av { width: 26px; height: 26px; border-radius: 50%; background: #E7EDFB; color: #2B6DE5; font-size: 11px; display: inline-flex; align-items: center; justify-content: center; flex: none; }
+.av.sm { width: 22px; height: 22px; font-size: 10px; }
+.avs { display: flex; }
+.avs .av { margin-left: -6px; border: 1.5px solid #fff; }
+.avs .av:first-child { margin-left: 0; }
+
+.grid4 { display: grid; grid-template-columns: repeat(4, 1fr); gap: 14px; }
+.grid3 { display: grid; grid-template-columns: repeat(3, 1fr); gap: 14px; }
+.grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+.grid-side { display: grid; grid-template-columns: 1fr 320px; gap: 14px; align-items: start; }
+
+.stat { background: #fff; border: 1px solid #E6E9F0; border-radius: 10px; padding: 15px 16px; }
+.stat .lb { font-size: 12px; color: #7B8497; display: flex; align-items: center; gap: 6px; }
+.stat .num { font-size: 26px; font-weight: 500; margin-top: 7px; letter-spacing: -.5px; }
+.stat .sub { font-size: 11.5px; color: #8A93A5; margin-top: 3px; }
+.stat .num small { font-size: 12px; color: #7B8497; font-weight: 400; margin-left: 3px; }
+
+.tbl { width: 100%; border-collapse: collapse; }
+.tbl th { text-align: left; font-weight: 400; font-size: 11.5px; color: #7B8497; padding: 10px 14px; background: #FAFBFD; border-bottom: 1px solid #EEF1F6; white-space: nowrap; }
+.tbl td { padding: 11px 14px; border-bottom: 1px solid #F4F6FA; font-size: 12.5px; vertical-align: middle; }
+.tbl tr:last-child td { border-bottom: 0; }
+.tbl tr:hover td { background: #FAFBFE; }
+.tbl .t-main { color: #1B2333; }
+.tbl .t-sub { color: #8A93A5; font-size: 11.5px; }
+
+.bar { height: 6px; border-radius: 3px; background: #EEF1F7; overflow: hidden; }
+.bar i { display: block; height: 100%; border-radius: 3px; background: #2B6DE5; }
+.bar i.g { background: #12A150; } .bar i.o { background: #E8830C; }
+
+.board { display: grid; grid-template-columns: repeat(3, 1fr); gap: 14px; align-items: start; }
+.col { background: #EDF0F6; border-radius: 10px; padding: 10px; }
+.col-hd { display: flex; align-items: center; gap: 7px; padding: 2px 4px 10px; font-size: 12.5px; color: #3A4356; }
+.col-hd .n { margin-left: auto; font-size: 11.5px; color: #7B8497; }
+.tcard { background: #fff; border: 1px solid #E6E9F0; border-radius: 8px; padding: 11px 12px; margin-bottom: 9px; }
+.tcard:hover { border-color: #B9C4D8; box-shadow: 0 1px 4px rgba(27,35,51,.06); }
+.tcard h4 { font-size: 12.5px; font-weight: 400; line-height: 1.5; }
+.tcard .meta { display: flex; align-items: center; gap: 8px; margin-top: 9px; color: #8A93A5; font-size: 11px; }
+.tcard .meta .ml { margin-left: auto; display: flex; align-items: center; gap: 4px; }
+
+.tabs { display: flex; gap: 22px; border-bottom: 1px solid #E6E9F0; margin-bottom: 16px; }
+.tabs a { padding: 0 0 10px; font-size: 13px; color: #5B6478; border-bottom: 2px solid transparent; margin-bottom: -1px; }
+.tabs a.on { color: #2B6DE5; border-bottom-color: #2B6DE5; }
+
+.kv { display: grid; grid-template-columns: 76px 1fr; gap: 9px 0; font-size: 12.5px; }
+.kv dt { color: #8A93A5; }
+.kv dd { color: #1B2333; }
+
+.tl { position: relative; padding-left: 18px; }
+.tl:before { content: ""; position: absolute; left: 4px; top: 6px; bottom: 4px; width: 1px; background: #E6E9F0; }
+.tl-i { position: relative; padding-bottom: 15px; }
+.tl-i:before { content: ""; position: absolute; left: -18px; top: 4px; width: 9px; height: 9px; border-radius: 50%; background: #fff; border: 2px solid #C3CDE0; }
+.tl-i.done:before { border-color: #12A150; background: #12A150; }
+.tl-i.now:before { border-color: #2B6DE5; background: #2B6DE5; }
+.tl-i h5 { font-size: 12.5px; font-weight: 400; }
+.tl-i p { font-size: 11.5px; color: #8A93A5; margin-top: 2px; }
+
+.feed { display: flex; gap: 10px; padding: 11px 0; border-bottom: 1px solid #F4F6FA; font-size: 12.5px; line-height: 1.6; }
+.feed:last-child { border-bottom: 0; }
+.feed .tm { color: #A0A8B8; font-size: 11px; white-space: nowrap; margin-left: auto; }
+
+.alert { display: flex; align-items: center; gap: 8px; background: #FDF1E3; border: 1px solid #F6DDBE; color: #8A5300; border-radius: 8px; padding: 9px 13px; font-size: 12.5px; margin-bottom: 14px; }
+
+.pcard { background: #fff; border: 1px solid #E6E9F0; border-radius: 10px; padding: 15px 16px; }
+.pcard:hover { border-color: #B9C4D8; }
+.pcard h3 { font-size: 14px; font-weight: 500; margin-bottom: 4px; }
+.pcard .desc { font-size: 12px; color: #7B8497; height: 34px; line-height: 1.5; overflow: hidden; }
+.pcard .ft { display: flex; align-items: center; gap: 8px; margin-top: 12px; }
+
+.list { display: flex; flex-direction: column; }
+.li { display: flex; gap: 10px; padding: 11px 14px; border-bottom: 1px solid #F4F6FA; cursor: pointer; }
+.li:hover { background: #FAFBFE; }
+.li.on { background: #F3F7FF; }
+.li h4 { font-size: 12.5px; font-weight: 400; line-height: 1.5; }
+.li p { font-size: 11.5px; color: #8A93A5; margin-top: 3px; display: flex; gap: 8px; }
+
+.bubble { max-width: 74%; padding: 9px 12px; border-radius: 9px; font-size: 12.5px; line-height: 1.6; }
+.bubble.me { background: #2B6DE5; color: #fff; align-self: flex-end; }
+.bubble.you { background: #fff; border: 1px solid #E6E9F0; }
+.msg { display: flex; gap: 9px; margin-bottom: 14px; }
+.msg.me { flex-direction: row-reverse; }
+.msg .tm { font-size: 10.5px; color: #A0A8B8; align-self: flex-end; }
+
+.input { width: 100%; border: 1px solid #DDE2EC; border-radius: 7px; padding: 8px 11px; font-size: 12.5px; font-family: inherit; color: #1B2333; outline: none; }
+.input:focus { border-color: #2B6DE5; }
+textarea.input { resize: none; line-height: 1.6; }
+.form-row { margin-bottom: 14px; }
+.form-row label { display: block; font-size: 12px; color: #5B6478; margin-bottom: 6px; }
+.hint { font-size: 11.5px; color: #A0A8B8; margin-top: 5px; }
+
+.login-wrap { height: 100vh; display: flex; }
+.login-l { flex: 1.1; background: #1B2436; color: #fff; padding: 60px 56px; display: flex; flex-direction: column; justify-content: center; }
+.login-l h1 { font-size: 26px; font-weight: 500; line-height: 1.45; letter-spacing: .5px; }
+.login-l p { color: #8E99AD; font-size: 13px; margin-top: 14px; line-height: 1.9; }
+.login-l ul { margin-top: 30px; list-style: none; }
+.login-l li { display: flex; gap: 9px; align-items: flex-start; color: #C3CBD9; font-size: 12.5px; margin-bottom: 13px; line-height: 1.6; }
+.login-l li i { width: 5px; height: 5px; border-radius: 50%; background: #2B6DE5; margin-top: 7px; flex: none; }
+.login-r { flex: 1; display: flex; align-items: center; justify-content: center; background: #F4F6FA; }
+.login-box { width: 330px; }
+.login-box h2 { font-size: 19px; font-weight: 500; margin-bottom: 6px; }
+.login-box .sub { font-size: 12.5px; color: #8A93A5; margin-bottom: 24px; }
+.login-box .btn-pri { width: 100%; justify-content: center; height: 38px; font-size: 13.5px; margin-top: 6px; }
+.login-box .btm { display: flex; justify-content: space-between; margin-top: 14px; font-size: 12px; color: #7B8497; }
+.login-box .btm a { color: #2B6DE5; }
+
+.legend { display: flex; gap: 16px; font-size: 11.5px; color: #7B8497; flex-wrap: wrap; }
+.legend i { width: 9px; height: 9px; border-radius: 2px; display: inline-block; margin-right: 5px; }
+
+.chip { display: inline-flex; align-items: center; gap: 5px; padding: 4px 9px; border-radius: 20px; background: #fff; border: 1px solid #E6E9F0; font-size: 11.5px; color: #5B6478; }
+.chip.on { background: #EAF1FE; border-color: #B7CDF8; color: #2B6DE5; }
+.chips { display: flex; gap: 7px; flex-wrap: wrap; }
+
+.mono { font-family: Consolas, Menlo, monospace; }
+.muted { color: #8A93A5; }
+.hr { height: 1px; background: #F0F2F7; margin: 14px 0; }
+.note { background: #F7F9FC; border: 1px solid #E6E9F0; border-radius: 8px; padding: 12px 14px; font-size: 12px; color: #5B6478; line-height: 1.7; }
+.screen-tag { position: fixed; right: 14px; bottom: 10px; font-size: 10.5px; color: #B4BCCB; letter-spacing: .5px; }
+</style>
+</head>
+<body>
+<svg style="display:none" xmlns="http://www.w3.org/2000/svg">
+<symbol id="i-home" viewBox="0 0 24 24"><path d="M3 11l9-8 9 8v9a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/></symbol>
+<symbol id="i-folder" viewBox="0 0 24 24"><path d="M3 6h6l2 2h10v11a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1z"/></symbol>
+<symbol id="i-board" viewBox="0 0 24 24"><rect x="3" y="4" width="5" height="16" rx="1"/><rect x="10" y="4" width="5" height="10" rx="1"/><rect x="17" y="4" width="4" height="13" rx="1"/></symbol>
+<symbol id="i-cal" viewBox="0 0 24 24"><rect x="3.5" y="5.5" width="17" height="15" rx="2"/><path d="M8 3v4M16 3v4M3.5 10h17"/></symbol>
+<symbol id="i-book" viewBox="0 0 24 24"><path d="M4 5.5A2.5 2.5 0 0 1 6.5 3H10v18H6.5A2.5 2.5 0 0 1 4 18.5z"/><path d="M20 5.5A2.5 2.5 0 0 0 17.5 3H14v18h3.5A2.5 2.5 0 0 0 20 18.5z"/></symbol>
+<symbol id="i-users" viewBox="0 0 24 24"><circle cx="9" cy="8" r="3.2"/><path d="M3 20c0-3.2 2.9-5.2 6-5.2s6 2 6 5.2"/><circle cx="17.2" cy="8.6" r="2.4"/><path d="M17 14.4c2.4.2 4 1.9 4 4.4"/></symbol>
+<symbol id="i-award" viewBox="0 0 24 24"><circle cx="12" cy="9" r="5.2"/><path d="M8.6 13.4L7 21l5-2.6L17 21l-1.6-7.6"/></symbol>
+<symbol id="i-chat" viewBox="0 0 24 24"><path d="M4 5.5h16v10.5H9.5L4 20z"/><path d="M8 9.5h8M8 12.5h5"/></symbol>
+<symbol id="i-bell" viewBox="0 0 24 24"><path d="M6 16.5V10a6 6 0 0 1 12 0v6.5l2 2H4z"/><path d="M10 20.5a2 2 0 0 0 4 0"/></symbol>
+<symbol id="i-chart" viewBox="0 0 24 24"><path d="M4 4v16h16"/><path d="M8 16.5v-4.5M13 16.5V7.5M18 16.5v-7"/></symbol>
+<symbol id="i-user" viewBox="0 0 24 24"><circle cx="12" cy="8" r="3.8"/><path d="M4.5 21c0-4 3.4-6.2 7.5-6.2s7.5 2.2 7.5 6.2"/></symbol>
+<symbol id="i-gear" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3.2"/><path d="M12 3v3M12 18v3M3 12h3M18 12h3M5.6 5.6l2.1 2.1M16.3 16.3l2.1 2.1M18.4 5.6l-2.1 2.1M7.7 16.3l-2.1 2.1"/></symbol>
+<symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="6.5"/><path d="M16 16l4.5 4.5"/></symbol>
+<symbol id="i-check" viewBox="0 0 24 24"><path d="M4.5 12.5l4.5 4.5L19.5 6.5"/></symbol>
+<symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+</svg>
+<div id="app"></div>
+<script>
+const NAV = [
+  { g: "概览", items: [{ p: "dashboard", n: "工作台", i: "i-home" }] },
+  { g: "项目与任务", items: [
+    { p: "projects", n: "项目列表", i: "i-folder" },
+    { p: "project", n: "项目详情", i: "i-cal" },
+    { p: "gantt", n: "甘特图", i: "i-chart" },
+    { p: "tasks", n: "任务看板", i: "i-board" },
+    { p: "task", n: "任务详情", i: "i-check" } ] },
+  { g: "资料库", items: [
+    { p: "literature", n: "文献管理", i: "i-book" },
+    { p: "meetings", n: "会议记录", i: "i-users" },
+    { p: "achievements", n: "成果管理", i: "i-award" } ] },
+  { g: "协作", items: [
+    { p: "discuss", n: "项目讨论", i: "i-chat" },
+    { p: "messages", n: "消息中心", i: "i-bell" } ] },
+  { g: "数据分析", items: [{ p: "contribution", n: "参与度画像", i: "i-chart" }] },
+  { g: "课题组", items: [{ p: "team", n: "成员管理", i: "i-users" }] },
+  { g: "系统", items: [
+    { p: "profile", n: "个人设置", i: "i-gear" },
+    { p: "admin", n: "后台管理", i: "i-gear" } ] }
+];
+
+const CRUMB = {
+  dashboard: "概览 / <em>工作台</em>",
+  projects: "项目与任务 / <em>项目列表</em>",
+  project: "项目与任务 / <em>科研协作平台 / 概览</em>",
+  gantt: "项目与任务 / <em>科研协作平台 / 甘特图</em>",
+  tasks: "项目与任务 / <em>科研协作平台 / 任务看板</em>",
+  task: "项目与任务 / <em>任务看板 / 任务详情</em>",
+  literature: "资料库 / <em>文献管理</em>",
+  meetings: "资料库 / <em>会议记录</em>",
+  achievements: "资料库 / <em>成果管理</em>",
+  discuss: "协作 / <em>项目讨论</em>",
+  messages: "协作 / <em>消息中心</em>",
+  contribution: "数据分析 / <em>参与度画像</em>",
+  team: "课题组 / <em>成员管理</em>",
+  profile: "系统 / <em>个人设置</em>",
+  admin: "系统 / <em>后台管理</em>"
+};
+
+const MEMBERS = [
+  { n: "王知乐", r: "负责人", ini: "王", c: "#2B6DE5" },
+  { n: "李思远", r: "管理员", ini: "李", c: "#12A150" },
+  { n: "陈墨", r: "管理员", ini: "陈", c: "#6B4ED8" },
+  { n: "赵一诺", r: "成员", ini: "赵", c: "#C96A05" },
+  { n: "周可", r: "成员", ini: "周", c: "#0E9BA6" },
+  { n: "孙浩然", r: "成员", ini: "孙", c: "#D9534F" }
+];
+
+const TASKS = {
+  todo: [
+    { t: "整理近五年文献综述的检索式与纳入标准", p: "高", who: "赵一诺", due: "10-21", cm: 2, pr: "0/3" },
+    { t: "编写贡献度评分口径说明文档", p: "中", who: "周可", due: "10-23", cm: 0, pr: "1/4" },
+    { t: "补充会议记录导出为周报的原型", p: "低", who: "孙浩然", due: "10-25", cm: 1, pr: "0/2" },
+    { t: "整理竞品分析：飞书项目与 Notion", p: "中", who: "陈墨", due: "10-26", cm: 3, pr: "2/5" }
+  ],
+  doing: [
+    { t: "任务看板拖拽流转的交互实现", p: "高", who: "李思远", due: "10-19", cm: 5, pr: "3/4" },
+    { t: "行为埋点接口与权重常量表", p: "高", who: "王知乐", due: "10-20", cm: 4, pr: "2/5" },
+    { t: "文献上传与标签管理接口", p: "中", who: "赵一诺", due: "10-22", cm: 2, pr: "1/3" }
+  ],
+  done: [
+    { t: "数据库表结构与初始化脚本", p: "高", who: "王知乐", due: "10-14", cm: 6, pr: "5/5" },
+    { t: "登录注册与 JWT 鉴权链路", p: "高", who: "李思远", due: "10-13", cm: 3, pr: "4/4" },
+    { t: "课题组邀请码机制", p: "中", who: "陈墨", due: "10-15", cm: 2, pr: "3/3" },
+    { t: "前端脚手架与路由骨架", p: "中", who: "周可", due: "10-12", cm: 1, pr: "2/2" },
+    { t: "需求调研问卷定稿", p: "高", who: "孙浩然", due: "10-11", cm: 4, pr: "3/3" }
+  ]
+};
+
+const RADAR_DIM = ["任务完成", "按时交付", "成果登记", "会议参与", "文献贡献", "讨论互动"];
+const RADAR_DATA = {
+  "王知乐": [86, 78, 92, 88, 64, 72],
+  "李思远": [92, 84, 58, 76, 45, 68],
+  "陈墨": [74, 62, 70, 82, 78, 80],
+  "赵一诺": [68, 90, 44, 70, 86, 52],
+  "周可": [56, 48, 62, 64, 90, 46],
+  "孙浩然": [72, 66, 52, 58, 70, 88]
+};
+const SCORE = { "王知乐": 82, "李思远": 79, "陈墨": 75, "赵一诺": 71, "周可": 63, "孙浩然": 66 };
+</script>
+<script>
+function ic(n, cls) { return '<svg class="ic ' + (cls || '') + '"><use href="#' + n + '"/></svg>'; }
+function av(name, cls) {
+  const m = MEMBERS.find(x => x.n === name);
+  const ini = m ? m.ini : name.slice(0, 1);
+  const c = m ? m.c : "#697386";
+  return '<span class="av ' + (cls || '') + '" style="background:' + c + '1A;color:' + c + '">' + ini + '</span>';
+}
+function ptag(p) {
+  const cls = p === "高" ? "tag-red" : p === "中" ? "tag-orange" : "tag-gray";
+  return '<span class="tag ' + cls + '">' + p + '优先级</span>';
+}
+
+function shell(page, body) {
+  let nav = "";
+  NAV.forEach(g => {
+    nav += '<div class="nav-g">' + g.g + '</div>';
+    g.items.forEach(it => {
+      nav += '<a href="#' + it.p + '" class="' + (it.p === page ? 'on' : '') + '">' + ic(it.i) + it.n + '</a>';
+    });
+  });
+  return '<div class="app">' +
+    '<aside class="side">' +
+      '<div class="brand"><div class="logo">研</div><div><b>科研协作平台</b><span>RESEARCH HUB</span></div></div>' +
+      '<div class="nav">' + nav + '</div>' +
+      '<div class="side-ft">' + av("王知乐") + '<div><div class="nm">王知乐</div><div class="rl">智能软件工程实验室 · 负责人</div></div></div>' +
+    '</aside>' +
+    '<div class="main">' +
+      '<div class="top"><div class="crumb">' + (CRUMB[page] || "") + '</div>' +
+        '<div class="top-r">' +
+          '<div class="search">' + ic("i-search") + '<input placeholder="搜索任务、文献、成果">' + '</div>' +
+          '<span class="bell">' + ic("i-bell") + '<i></i></span>' + av("王知乐", "sm") +
+        '</div>' +
+      '</div>' +
+      '<div class="content" id="content">' + body + '</div>' +
+    '</div></div>';
+}
+
+function pageLogin() {
+  return '<div class="login-wrap">' +
+    '<div class="login-l">' +
+      '<div style="position:absolute;top:46px;left:56px;display:flex;align-items:center;gap:9px;color:#fff;font-size:13.5px;letter-spacing:.3px">' +
+        '<span style="width:26px;height:26px;border-radius:7px;background:#2B6DE5;display:flex;align-items:center;justify-content:center;font-size:13px">研</span>科研协作平台</div>' +
+      '<div style="position:absolute;bottom:44px;left:56px;color:#4E5A70;font-size:11.5px;letter-spacing:.5px">清华大学软件工程课程大作业 · 2026 秋</div>' +
+      '<h1>把课题组的任务、文献、会议<br>与成果放在一个地方</h1>' +
+      '<p>面向本科生科研团队的轻量协作平台。信息留痕，进度可视，<br>参与有据。</p>' +
+      '<ul>' +
+        '<li><i></i><span>任务看板与甘特图，谁在做什么一目了然</span></li>' +
+        '<li><i></i><span>文献、会议、成果统一归档，结题不再翻网盘</span></li>' +
+        '<li><i></i><span>基于行为数据的参与度画像，让投入看得见</span></li>' +
+      '</ul>' +
+    '</div>' +
+    '<div class="login-r"><div class="login-box">' +
+      '<h2>登录</h2><div class="sub">使用课题组账号进入工作台</div>' +
+      '<div class="form-row"><label>用户名</label><input class="input" value="wangzhile"></div>' +
+      '<div class="form-row"><label>密码</label><input class="input" type="password" value="········"></div>' +
+      '<button class="btn btn-pri" data-go="dashboard">登录</button>' +
+      '<div class="btm"><a href="#" data-go="dashboard">注册新账号</a><a href="#">忘记密码</a></div>' +
+    '</div></div></div>';
+}
+
+function pageDashboard() {
+  const stat = (lb, num, sub, extra) =>
+    '<div class="stat"><div class="lb">' + lb + '</div><div class="num">' + num + (extra || "") + '</div><div class="sub">' + sub + '</div></div>';
+
+  let rows = "";
+  [["任务看板拖拽流转的交互实现", "科研协作平台", "10-19", "进行中", "tag-blue"],
+   ["行为埋点接口与权重常量表", "科研协作平台", "10-20", "进行中", "tag-blue"],
+   ["整理近五年文献综述的检索式", "文献综述工具", "10-21", "待办", "tag-gray"],
+   ["编写贡献度评分口径说明文档", "科研协作平台", "10-23", "待办", "tag-gray"],
+   ["文献上传与标签管理接口", "文献综述工具", "10-22", "进行中", "tag-blue"],
+   ["补充会议记录导出为周报的原型", "科研协作平台", "10-25", "待办", "tag-gray"]].forEach(r => {
+    rows += '<tr><td class="t-main"><a href="#task">' + r[0] + '</a></td><td class="t-sub">' + r[1] + '</td><td class="t-sub">' + r[2] + '</td><td><span class="tag ' + r[4] + '">' + r[3] + '</span></td></tr>';
+  });
+
+  const proj = (n, p, c) => '<div style="margin-bottom:14px"><div style="display:flex;font-size:12.5px;margin-bottom:6px"><span>' + n + '</span><span class="muted" style="margin-left:auto">' + p + '%</span></div><div class="bar"><i class="' + c + '" style="width:' + p + '%"></i></div></div>';
+
+  const feed = (who, act, tm) => '<div class="feed">' + av(who, "sm") + '<div>' + who + ' ' + act + '</div><div class="tm">' + tm + '</div></div>';
+
+  return '<div class="page-hd"><div><h1>工作台</h1><p>2026 年 10 月 18 日 · 第 3 周 · 距中期验收还有 11 天</p></div>' +
+      '<div class="r"><button class="btn">导出周报</button><button class="btn btn-pri" data-go="tasks">' + ic("i-plus") + '新建任务</button></div></div>' +
+    '<div class="alert">' + ic("i-bell") + '<span>你有 2 个任务已逾期：任务看板拖拽流转（10-19）、文献上传接口（10-22）。</span></div>' +
+    '<div class="grid4" style="margin-bottom:14px">' +
+      stat("进行中项目", "2", "共 3 个项目") +
+      stat("我的待办", "5", "其中 2 个已逾期") +
+      stat("本周完成任务", "8", "较上周 +3") +
+      stat("团队活跃度", "72", "近 7 日活动人数 6/6", '<small>分</small>') +
+    '</div>' +
+    '<div class="grid-side">' +
+      '<div class="card"><div class="card-hd"><h2>我的任务</h2><div class="r"><a class="btn btn-sm" href="#tasks">全部任务</a></div></div>' +
+        '<div class="card-bd tight"><table class="tbl"><thead><tr><th>任务</th><th>所属项目</th><th>截止</th><th>状态</th></tr></thead><tbody>' + rows + '</tbody></table></div></div>' +
+      '<div>' +
+        '<div class="card" style="margin-bottom:14px"><div class="card-hd"><h2>项目进度</h2><div class="r"><a class="btn-link" href="#projects">全部</a></div></div>' +
+          '<div class="card-bd">' + proj("科研协作平台", 62, "") + proj("文献综述工具", 35, "o") + proj("结题报告撰写", 10, "") + '</div></div>' +
+        '<div class="card"><div class="card-hd"><h2>最近动态</h2></div><div class="card-bd" style="padding:4px 16px">' +
+          feed("李思远", "把任务「任务看板拖拽」移到进行中", "12 分钟前") +
+          feed("赵一诺", "登记文献《本科生科研训练中的协作模式研究》", "1 小时前") +
+          feed("陈墨", "在项目讨论区发布了中期检查安排", "今天 09:24") +
+          feed("王知乐", "完成任务「数据库表结构与初始化脚本」", "昨天 21:10") +
+        '</div></div>' +
+      '</div>' +
+    '</div>';
+}
+
+function pageTeam() {
+  let rows = "";
+  MEMBERS.forEach((m, i) => {
+    const sc = SCORE[m.n];
+    rows += '<tr><td><div style="display:flex;align-items:center;gap:9px">' + av(m.n) + '<div><div>' + m.n + '</div><div class="t-sub">' + (i === 0 ? "创建者" : "2026-09-" + (12 + i)) + '</div></div></div></td>' +
+      '<td><span class="tag ' + (m.r === "负责人" ? "tag-blue" : m.r === "管理员" ? "tag-purple" : "tag-gray") + '">' + m.r + '</span></td>' +
+      '<td style="width:150px"><div style="display:flex;align-items:center;gap:8px"><div class="bar" style="flex:1"><i style="width:' + sc + '%"></i></div><span class="muted" style="font-size:11.5px">' + sc + '</span></div></td>' +
+      '<td class="t-sub">已完成 12 · 进行中 2</td>' +
+      '<td style="text-align:right">' + (i === 0 ? '<span class="muted">—</span>' :
+        '<button class="btn btn-sm">设为管理员</button> <button class="btn btn-sm">移出</button>') + '</td></tr>';
+  });
+
+  return '<div class="page-hd"><div><h1>成员管理</h1><p>课题组内的角色与权限，负责人可调整成员角色</p></div>' +
+      '<div class="r"><button class="btn">生成邀请链接</button><button class="btn btn-pri">' + ic("i-plus") + '邀请成员</button></div></div>' +
+    '<div class="grid-side">' +
+      '<div class="card"><div class="card-hd"><h2>课题组成员</h2><div class="r muted" style="font-size:11.5px">共 6 人</div></div>' +
+        '<div class="card-bd tight"><table class="tbl"><thead><tr><th>成员</th><th>角色</th><th>本周期参与度</th><th>任务概况</th><th style="text-align:right">操作</th></tr></thead><tbody>' + rows + '</tbody></table></div></div>' +
+      '<div>' +
+        '<div class="card" style="margin-bottom:14px"><div class="card-hd"><h2>课题组信息</h2></div><div class="card-bd">' +
+          '<dl class="kv"><dt>名称</dt><dd>智能软件工程实验室</dd><dt>简介</dt><dd>本科生科研训练小组，方向为软件工程与数据分析</dd><dt>创建者</dt><dd>王知乐</dd><dt>创建时间</dt><dd>2026-09-12</dd></dl>' +
+          '<div class="hr"></div>' +
+          '<div style="font-size:12px;color:#5B6478;margin-bottom:6px">邀请码</div>' +
+          '<div style="display:flex;align-items:center;gap:8px"><code class="mono" style="background:#F4F6FA;border:1px solid #E6E9F0;border-radius:6px;padding:6px 10px;font-size:13px;letter-spacing:1px">SE26-K3M9</code><button class="btn btn-sm">复制</button></div>' +
+          '<div class="hint">成员在注册后输入邀请码即可加入课题组</div>' +
+        '</div></div>' +
+        '<div class="card"><div class="card-hd"><h2>角色权限说明</h2></div><div class="card-bd" style="font-size:12px;line-height:2;color:#5B6478">' +
+          '<div><span class="tag tag-blue">负责人</span> 全部权限，可转让课题组、删除课题组</div>' +
+          '<div><span class="tag tag-purple">管理员</span> 管理项目与成员，可审核成果</div>' +
+          '<div><span class="tag tag-gray">成员</span> 参与项目、登记任务与文献</div>' +
+        '</div></div>' +
+      '</div>' +
+    '</div>';
+}
+
+function pageProjects() {
+  const pc = (n, d, st, stc, pr, mem, due) =>
+    '<div class="pcard"><div style="display:flex;align-items:flex-start"><h3>' + n + '</h3><span class="tag ' + stc + '" style="margin-left:auto">' + st + '</span></div>' +
+    '<div class="desc">' + d + '</div>' +
+    '<div style="margin-top:12px"><div style="display:flex;font-size:11.5px;color:#8A93A5;margin-bottom:5px"><span>进度</span><span style="margin-left:auto">' + pr + '%</span></div><div class="bar"><i style="width:' + pr + '%"></i></div></div>' +
+    '<div class="ft"><div class="avs">' + mem.map(m => av(m, "sm")).join("") + '</div><span class="muted" style="font-size:11.5px">' + due + ' 截止</span><a class="btn btn-sm" href="#project" style="margin-left:auto">进入</a></div></div>';
+
+  return '<div class="page-hd"><div><h1>项目列表</h1><p>课题组内共 3 个项目，按最近更新排序</p></div>' +
+      '<div class="r"><button class="btn">' + ic("i-folder") + '归档项目</button><button class="btn btn-pri">' + ic("i-plus") + '新建项目</button></div></div>' +
+    '<div style="display:flex;gap:9px;margin-bottom:16px;align-items:center">' +
+      '<div class="chips"><span class="chip on">全部 3</span><span class="chip">进行中 2</span><span class="chip">规划中 1</span><span class="chip">已结题 0</span></div>' +
+      '<div class="search" style="margin-left:auto">' + ic("i-search") + '<input placeholder="按项目名搜索"></div>' +
+    '</div>' +
+    '<div class="grid3">' +
+      pc("科研协作平台", "面向本科生科研团队的协作与成果管理平台，含任务、文献、会议、成果与参与度画像。", "进行中", "tag-green", 62, ["王知乐", "李思远", "陈墨", "赵一诺", "周可", "孙浩然"], "2027-01-10") +
+      pc("文献综述工具", "为综述写作提供检索式管理、文献去重与标签体系的小工具，作为平台的子课题。", "进行中", "tag-green", 35, ["赵一诺", "周可", "陈墨"], "2026-12-20") +
+      pc("结题报告撰写", "汇总本学期成果，形成结题报告与答辩材料，成果数据从本平台导出。", "规划中", "tag-gray", 10, ["王知乐", "孙浩然"], "2027-01-05") +
+    '</div>';
+}
+
+function pageProject() {
+  const stage = (n, p, st, cls) =>
+    '<div style="margin-bottom:16px"><div style="display:flex;font-size:12.5px;margin-bottom:6px"><span>' + n + '</span><span class="muted" style="margin-left:auto">' + st + '</span></div><div class="bar"><i class="' + cls + '" style="width:' + p + '%"></i></div></div>';
+
+  return '<div class="page-hd"><div><h1>科研协作平台</h1><p>智能软件工程实验室 · 2026-10-01 至 2027-01-10</p></div>' +
+      '<div class="r"><button class="btn">编辑项目</button><button class="btn">归档</button><button class="btn btn-pri" data-go="tasks">进入看板</button></div></div>' +
+    '<div class="tabs"><a href="#project" class="on">概览</a><a href="#project">里程碑</a><a href="#gantt">甘特图</a><a href="#team">成员</a><a href="#discuss">讨论 <span class="muted">12</span></a></div>' +
+    '<div class="grid-side">' +
+      '<div>' +
+        '<div class="card" style="margin-bottom:14px"><div class="card-hd"><h2>阶段进度</h2><div class="r muted" style="font-size:11.5px">总体 62%</div></div><div class="card-bd">' +
+          stage("需求与设计", 100, "已完成", "g") + stage("系统设计", 100, "已完成", "g") + stage("核心功能开发", 68, "进行中", "") + stage("扩展与亮点功能", 20, "进行中", "o") +
+        '</div></div>' +
+        '<div class="card"><div class="card-hd"><h2>里程碑</h2><div class="r"><a class="btn-link" href="#gantt">查看甘特图</a></div></div><div class="card-bd">' +
+          '<div class="tl">' +
+            '<div class="tl-i done"><h5>需求与原型评审</h5><p>2026-10-08 · 已完成 · 交付需求说明书与原型</p></div>' +
+            '<div class="tl-i done"><h5>系统设计冻结</h5><p>2026-10-15 · 已完成 · 数据字典与接口规范定稿</p></div>' +
+            '<div class="tl-i now"><h5>中期验收</h5><p>2026-10-29 · 进行中 · 核心四个模块可演示</p></div>' +
+            '<div class="tl-i"><h5>亮点功能评审</h5><p>2026-11-19 · 未开始 · 参与度画像上线</p></div>' +
+            '<div class="tl-i"><h5>最终验收</h5><p>2027-01-10 · 未开始 · 完整系统与文档交付</p></div>' +
+          '</div></div></div>' +
+      '</div>' +
+      '<div>' +
+        '<div class="card" style="margin-bottom:14px"><div class="card-hd"><h2>项目信息</h2></div><div class="card-bd">' +
+          '<dl class="kv"><dt>负责人</dt><dd>王知乐</dd><dt>状态</dt><dd><span class="tag tag-green">进行中</span></dd><dt>起止时间</dt><dd>2026-10-01 至 2027-01-10</dd><dt>任务总数</dt><dd>32（完成 20）</dd><dt>关联成果</dt><dd>4 项</dd></dl>' +
+        '</div></div>' +
+        '<div class="card" style="margin-bottom:14px"><div class="card-hd"><h2>成员</h2><div class="r muted" style="font-size:11.5px">6 人</div></div><div class="card-bd" style="padding:6px 16px">' +
+          MEMBERS.map(m => '<div style="display:flex;align-items:center;gap:9px;padding:7px 0;font-size:12.5px">' + av(m.n, "sm") + m.n + '<span class="tag ' + (m.r === "负责人" ? "tag-blue" : "tag-gray") + '" style="margin-left:auto">' + m.r + '</span></div>').join("") +
+        '</div></div>' +
+        '<div class="card"><div class="card-hd"><h2>关联成果</h2></div><div class="card-bd" style="padding:6px 16px">' +
+          '<div style="padding:8px 0;font-size:12.5px;border-bottom:1px solid #F4F6FA">需求规格说明书 v1.0 <span class="tag tag-green" style="margin-left:6px">已通过</span></div>' +
+          '<div style="padding:8px 0;font-size:12.5px;border-bottom:1px solid #F4F6FA">交互原型（15 页） <span class="tag tag-green" style="margin-left:6px">已通过</span></div>' +
+          '<div style="padding:8px 0;font-size:12.5px">中期检查报告 <span class="tag tag-orange" style="margin-left:6px">待审核</span></div>' +
+        '</div></div>' +
+      '</div>' +
+    '</div>';
+}
+
+function pageGantt() {
+  const rows = [
+    ["需求调研与原型", 1, 1, 100],
+    ["系统设计与脚手架", 2, 1, 100],
+    ["账号与课题组", 2.5, 1.5, 100],
+    ["项目与任务模块", 3, 2, 68],
+    ["文献 / 会议 / 成果", 5, 2, 20],
+    ["参与度画像", 7, 1, 0],
+    ["测试与交付", 8, 1, 0]
+  ];
+  const X0 = 150, W = 88, TOP = 54, RH = 36;
+  const H = TOP + rows.length * RH;
+  let g = "";
+  for (let i = 0; i <= 8; i++) {
+    g += '<line x1="' + (X0 + i * W) + '" y1="44" x2="' + (X0 + i * W) + '" y2="' + H + '" stroke="#EEF1F6"/>';
+    if (i < 8) g += '<text x="' + (X0 + i * W + W / 2) + '" y="18" font-size="10.5" fill="#8A93A5" text-anchor="middle">W' + (i + 1) + '</text>';
+  }
+  g += '<rect x="' + X0 + '" y="24" width="' + (4 * W) + '" height="13" fill="#F2F5FA"/>';
+  g += '<rect x="' + (X0 + 4 * W) + '" y="24" width="' + (4 * W) + '" height="13" fill="#F8FAFD"/>';
+  g += '<text x="' + (X0 + 6) + '" y="34" font-size="10" fill="#8A93A5">10 月</text>';
+  g += '<text x="' + (X0 + 4 * W + 6) + '" y="34" font-size="10" fill="#8A93A5">11 月</text>';
+
+  rows.forEach((r, i) => {
+    const y = TOP + i * RH;
+    g += '<text x="10" y="' + (y + 16) + '" font-size="11.5" fill="#3A4356">' + r[0] + '</text>';
+    const bx = X0 + (r[1] - 1) * W, bw = r[2] * W - 6;
+    g += '<rect x="' + bx + '" y="' + (y + 6) + '" width="' + bw + '" height="18" rx="4" fill="#DCE7FB"/>';
+    if (r[3] > 0) g += '<rect x="' + bx + '" y="' + (y + 6) + '" width="' + (bw * r[3] / 100) + '" height="18" rx="4" fill="#2B6DE5"/>';
+    g += '<text x="' + (bx + bw - 7) + '" y="' + (y + 19) + '" font-size="10" fill="' + (r[3] > 70 ? "#fff" : "#5B6478") + '" text-anchor="end">' + r[3] + '%</text>';
+    if (i < rows.length - 1) g += '<line x1="0" y1="' + (y + RH) + '" x2="870" y2="' + (y + RH) + '" stroke="#F5F7FA"/>';
+  });
+
+  const tx = X0 + 2.6 * W;
+  g += '<line x1="' + tx + '" y1="44" x2="' + tx + '" y2="' + H + '" stroke="#D93F3F" stroke-dasharray="3 3"/>';
+  g += '<text x="' + (tx + 5) + '" y="' + (H + 14) + '" font-size="10" fill="#D93F3F">今天</text>';
+
+  return '<div class="page-hd"><div><h1>甘特图</h1><p>科研协作平台 · 按周展示阶段与里程碑，可拖动调整计划时间</p></div>' +
+      '<div class="r"><button class="btn">切换月视图</button><button class="btn">导出图片</button><button class="btn btn-pri">' + ic("i-plus") + '添加阶段</button></div></div>' +
+    '<div class="card" style="margin-bottom:14px"><div class="card-hd"><h2>项目计划</h2><div class="r"><div class="legend"><span><i style="background:#2B6DE5"></i>已完成</span><span><i style="background:#DCE7FB"></i>计划区间</span><span><i style="background:#D93F3F"></i>今天</span></div></div></div>' +
+      '<div class="card-bd"><svg viewBox="0 0 880 ' + (H + 22) + '" style="width:100%;height:auto">' + g + '</svg></div></div>' +
+    '<div class="grid2">' +
+      '<div class="card"><div class="card-hd"><h2>里程碑</h2></div><div class="card-bd"><div class="tl">' +
+        '<div class="tl-i done"><h5>需求与原型评审</h5><p>2026-10-08</p></div>' +
+        '<div class="tl-i done"><h5>系统设计冻结</h5><p>2026-10-15</p></div>' +
+        '<div class="tl-i now"><h5>中期验收</h5><p>2026-10-29</p></div>' +
+        '<div class="tl-i"><h5>最终验收</h5><p>2027-01-10</p></div>' +
+      '</div></div></div>' +
+      '<div class="card"><div class="card-hd"><h2>阶段说明</h2></div><div class="card-bd" style="font-size:12px;line-height:2;color:#5B6478">' +
+        '<div>拖动条形可调整阶段起止时间，系统自动校验与前后阶段的依赖关系。</div>' +
+        '<div>阶段被任务引用时不可删除，只能调整时间或标记为已完成。</div>' +
+        '<div>甘特图数据来源于 milestones 与 task 两张业务表，不额外维护。</div>' +
+      '</div></div>' +
+    '</div>';
+}
+</script>
+<script>
+function pageTasks() {
+  const col = (key, title, dotCls) => {
+    const list = TASKS[key];
+    let cards = "";
+    list.forEach(t => {
+      cards += '<div class="tcard"><h4>' + t.t + '</h4>' +
+        '<div class="meta">' + ptag(t.p) + '<span>' + t.due + '</span>' +
+          '<span class="ml">' + (t.cm ? ic("i-chat") + t.cm : "") + av(t.who, "sm") + '</span></div>' +
+        '<div style="display:flex;align-items:center;gap:6px;margin-top:8px;font-size:11px;color:#A0A8B8"><div class="bar" style="flex:1;height:4px"><i style="width:' + (parseInt(t.pr) / parseInt(t.pr.split("/")[1]) * 100) + '%"></i></div><span>' + t.pr + '</span></div>' +
+        '</div>';
+    });
+    return '<div class="col"><div class="col-hd"><span class="dot ' + dotCls + '"></span>' + title + '<span class="n">' + list.length + '</span></div>' + cards + '</div>';
+  };
+
+  return '<div class="page-hd"><div><h1>任务看板</h1><p>科研协作平台 · 任务在三个状态之间流转，拖动即更新状态并记入行为日志</p></div>' +
+      '<div class="r"><button class="btn">' + ic("i-search") + '筛选</button><button class="btn">按负责人</button><button class="btn btn-pri" data-go="task">' + ic("i-plus") + '新建任务</button></div></div>' +
+    '<div style="display:flex;gap:9px;margin-bottom:14px"><div class="chips"><span class="chip on">全部 12</span><span class="chip">我的 5</span><span class="chip">逾期 2</span><span class="chip">本周截止 4</span></div>' +
+      '<div class="search" style="margin-left:auto">' + ic("i-search") + '<input placeholder="搜索任务标题"></div></div>' +
+    '<div class="board">' + col("todo", "待办", "dot-o") + col("doing", "进行中", "dot-b") + col("done", "已完成", "dot-g") + '</div>';
+}
+
+function pageTask() {
+  const chk = (t, d) => '<div style="display:flex;align-items:center;gap:8px;padding:7px 0;font-size:12.5px">' +
+    '<span style="width:14px;height:14px;border-radius:3px;border:1px solid ' + (d ? '#12A150' : '#DDE2EC') + ';background:' + (d ? '#12A150' : '#fff') + ';display:flex;align-items:center;justify-content:center">' + (d ? '<svg class="ic" style="width:10px;height:10px;stroke:#fff;stroke-width:3"><use href="#i-check"/></svg>' : '') + '</span>' +
+    '<span style="' + (d ? 'color:#A0A8B8;text-decoration:line-through' : '') + '">' + t + '</span></div>';
+
+  return '<div class="page-hd"><div><h1>任务看板拖拽流转的交互实现</h1><p>US-C02 · 所属项目：科研协作平台 · 由李思远创建于 10-12</p></div>' +
+      '<div class="r"><button class="btn">编辑</button><button class="btn">删除</button><button class="btn btn-pri">' + ic("i-check") + '标记完成</button></div></div>' +
+    '<div class="grid-side">' +
+      '<div>' +
+        '<div class="card" style="margin-bottom:14px"><div class="card-hd"><h2>任务描述</h2><div class="r"><span class="tag tag-blue">进行中</span></div></div><div class="card-bd" style="font-size:12.5px;line-height:1.9;color:#3A4356">' +
+          '看板三列之间支持拖拽换列，拖拽结束后调用状态变更接口并写入行为日志。要求：<br>1. 拖拽过程中被拖卡片半透明，目标列高亮；<br>2. 状态变更后局部刷新，不整页重载；<br>3. 跨列拖拽失败时回滚到原位置并提示原因。<br><span class="muted">技术说明：使用 vuedraggable 的 group 配置，drop 事件中调用 PATCH /tasks/:id/status。</span>' +
+        '</div></div>' +
+        '<div class="card" style="margin-bottom:14px"><div class="card-hd"><h2>检查项</h2><div class="r muted" style="font-size:11.5px">3/4</div></div><div class="card-bd" style="padding:6px 16px">' +
+          chk("拖拽组件接入与三列数据绑定", true) + chk("状态变更接口联调", true) + chk("失败回滚与提示", true) + chk("移动端手势适配", false) +
+        '</div></div>' +
+        '<div class="card"><div class="card-hd"><h2>评论</h2><div class="r muted" style="font-size:11.5px">5 条</div></div><div class="card-bd">' +
+          '<div class="msg">' + av("陈墨", "sm") + '<div><div class="bubble you">拖拽到已完成时最好弹一个确认，避免误操作把任务标记完成。</div><div class="tm" style="margin-top:4px">10-17 20:12</div></div></div>' +
+          '<div class="msg me"><div><div class="bubble me">确认弹窗已加，只在「移到已完成」时出现。</div><div class="tm" style="margin-top:4px;text-align:right">10-18 09:30</div></div>' + av("李思远", "sm") + '</div>' +
+          '<div class="hr"></div>' +
+          '<textarea class="input" rows="2" placeholder="输入评论，@ 成员可提醒对方"></textarea>' +
+          '<div style="display:flex;margin-top:8px"><button class="btn btn-pri btn-sm" style="margin-left:auto">发表评论</button></div>' +
+        '</div></div>' +
+      '</div>' +
+      '<div>' +
+        '<div class="card" style="margin-bottom:14px"><div class="card-hd"><h2>任务属性</h2></div><div class="card-bd">' +
+          '<dl class="kv"><dt>负责人</dt><dd><span style="display:inline-flex;align-items:center;gap:6px">' + av("李思远", "sm") + '李思远</span></dd>' +
+          '<dt>优先级</dt><dd><span class="tag tag-red">高</span></dd>' +
+          '<dt>截止日期</dt><dd>2026-10-19</dd>' +
+          '<dt>所属阶段</dt><dd>核心功能开发</dd>' +
+          '<dt>关联故事</dt><dd>US-C02</dd>' +
+          '<dt>参与人</dt><dd><div class="avs" style="display:inline-flex">' + av("王知乐", "sm") + av("陈墨", "sm") + av("周可", "sm") + '</div></dd></dl>' +
+        '</div></div>' +
+        '<div class="card"><div class="card-hd"><h2>活动记录</h2></div><div class="card-bd" style="padding:8px 16px">' +
+          '<div class="feed" style="padding:8px 0">' + av("李思远", "sm") + '<div style="font-size:12px">把状态从「待办」改为「进行中」</div></div>' +
+          '<div class="feed" style="padding:8px 0">' + av("王知乐", "sm") + '<div style="font-size:12px">新增检查项「失败回滚与提示」</div></div>' +
+          '<div class="feed" style="padding:8px 0">' + av("李思远", "sm") + '<div style="font-size:12px">创建任务并指派给李思远</div></div>' +
+        '</div></div>' +
+      '</div>' +
+    '</div>';
+}
+
+function pageLiterature() {
+  const rows = [
+    ["本科生科研训练中的协作模式研究", "李明, 张华", "2024", ["科研训练", "协作"], "已读", "赵一诺"],
+    ["Small Teams in Undergraduate Research", "K. Nguyen et al.", "2023", ["团队", "教育"], "在读", "王知乐"],
+    ["科研项目管理工具的用户接受度实证", "刘洋", "2025", ["工具", "实证"], "未读", "周可"],
+    ["Data Visualization for Team Activity", "R. Fischer", "2022", ["可视化", "行为数据"], "已读", "陈墨"],
+    ["高校本科生科研参与的动机与流失", "陈静, 王磊", "2024", ["动机", "科研训练"], "在读", "孙浩然"],
+    ["基于埋点的协作行为量化方法综述", "赵伟等", "2025", ["埋点", "量化"], "未读", "赵一诺"]
+  ];
+  let tr = "";
+  rows.forEach(r => {
+    const st = r[4] === "已读" ? "tag-green" : r[4] === "在读" ? "tag-blue" : "tag-gray";
+    tr += '<tr><td><div class="t-main">' + r[0] + '</div><div class="t-sub">' + r[1] + ' · ' + r[2] + '</div></td>' +
+      '<td>' + r[3].map(t => '<span class="tag tag-gray" style="margin-right:4px">' + t + '</span>').join("") + '</td>' +
+      '<td><span class="tag ' + st + '">' + r[4] + '</span></td>' +
+      '<td>' + av(r[5], "sm") + '</td>' +
+      '<td style="text-align:right"><button class="btn btn-sm">笔记</button> <button class="btn btn-sm">详情</button></td></tr>';
+  });
+
+  return '<div class="page-hd"><div><h1>文献管理</h1><p>项目内共享文献，支持上传文件或登记外链，按标签与阅读状态筛选</p></div>' +
+      '<div class="r"><button class="btn">' + ic("i-book") + '登记外链</button><button class="btn btn-pri">' + ic("i-plus") + '上传文献</button></div></div>' +
+    '<div style="display:flex;gap:9px;margin-bottom:14px;align-items:center">' +
+      '<div class="chips"><span class="chip on">全部 6</span><span class="chip">未读 2</span><span class="chip">在读 2</span><span class="chip">已读 2</span><span class="chip">tag: 埋点</span></div>' +
+      '<div class="search" style="margin-left:auto">' + ic("i-search") + '<input placeholder="搜索标题、作者、标签"></div></div>' +
+    '<div class="card"><div class="card-bd tight"><table class="tbl"><thead><tr><th>标题 / 作者</th><th>标签</th><th>阅读状态</th><th>贡献人</th><th style="text-align:right">操作</th></tr></thead><tbody>' + tr + '</tbody></table></div></div>' +
+    '<div class="grid3" style="margin-top:14px">' +
+      '<div class="stat"><div class="lb">文献总数</div><div class="num">6</div><div class="sub">本月新增 4 篇</div></div>' +
+      '<div class="stat"><div class="lb">待读</div><div class="num">2</div><div class="sub">距组会还有 3 天</div></div>' +
+      '<div class="stat"><div class="lb">标签覆盖</div><div class="num">9</div><div class="sub">埋点、可视化、协作等</div></div>' +
+    '</div>';
+}
+
+function pageMeetings() {
+  const list = (t, d, n, on) => '<div class="li' + (on ? ' on' : '') + '"><div><h4>' + t + '</h4><p><span>' + d + '</span><span>参会 ' + n + ' 人</span></p></div></div>';
+  return '<div class="page-hd"><div><h1>会议记录</h1><p>记录会议内容与决议，可把待办直接转为任务</p></div>' +
+      '<div class="r"><button class="btn">导出记录</button><button class="btn btn-pri">' + ic("i-plus") + '新建会议</button></div></div>' +
+    '<div class="grid-side">' +
+      '<div class="card"><div class="card-hd"><h2>第 6 次组会 · 中期检查准备</h2><div class="r"><span class="tag tag-blue">已结束</span></div></div><div class="card-bd">' +
+        '<dl class="kv" style="grid-template-columns:76px 1fr 76px 1fr"><dt>时间</dt><dd>2026-10-16 14:00</dd><dt>地点</dt><dd>李兆基楼 B312</dd>' +
+        '<dt>记录人</dt><dd>陈墨</dd><dt>参会人</dt><dd><div class="avs" style="display:inline-flex;vertical-align:middle">' + MEMBERS.slice(0, 5).map(m => av(m.n, "sm")).join("") + '</div></dd></dl>' +
+        '<div class="hr"></div>' +
+        '<div style="font-size:12.5px;line-height:2;color:#3A4356">' +
+          '<div><span class="muted">议题一　中期验收材料</span></div>' +
+          '<div>确认按「系统演示 + 需求文档 + 原型」三部分准备，演示流程由李思远负责串联，10-27 前完成一次预演。</div>' +
+          '<div style="margin-top:10px"><span class="muted">议题二　参与度画像的口径</span></div>' +
+          '<div>统一对外表述为「参与度」而非「贡献度」；私信与登录次数不计入；讨论互动只统计锚定在任务和成果上的评论。</div>' +
+          '<div style="margin-top:10px"><span class="muted">议题三　下一步排期</span></div>' +
+          '<div>本周完成文献与会议模块，下周进入成果与参与度画像。</div>' +
+        '</div>' +
+        '<div class="hr"></div>' +
+        '<div style="display:flex;align-items:center;margin-bottom:9px"><span style="font-size:12.5px">会议待办</span><button class="btn btn-sm" style="margin-left:auto">' + ic("i-plus") + '转为任务</button></div>' +
+        '<div class="tcard" style="margin-bottom:8px"><h4>10-27 前完成中期演示预演</h4><div class="meta"><span class="tag tag-red">高优先级</span><span>10-27</span><span class="ml">' + av("李思远", "sm") + '</span></div></div>' +
+        '<div class="tcard"><h4>补充参与度口径说明页到原型</h4><div class="meta"><span class="tag tag-orange">中优先级</span><span>10-23</span><span class="ml">' + av("周可", "sm") + '</span></div></div>' +
+      '</div></div>' +
+      '<div class="card"><div class="card-hd"><h2>历史会议</h2><div class="r muted" style="font-size:11.5px">4 次</div></div>' +
+        '<div class="list">' + list("第 6 次组会 · 中期检查准备", "10-16", 5, true) + list("第 5 次组会 · 模块进度同步", "10-09", 6) + list("第 4 次组会 · 技术选型讨论", "09-30", 6) + list("第 3 次组会 · 需求评审", "09-23", 5) + '</div></div>' +
+    '</div>';
+}
+
+function pageAchievements() {
+  const rows = [
+    ["需求规格说明书 v1.0", "文档", "王知乐", "2026-10-08", "已通过"],
+    ["交互原型（15 个页面）", "软件", "李思远", "2026-10-12", "已通过"],
+    ["本科生科研协作现状调研报告", "数据", "孙浩然", "2026-10-14", "已通过"],
+    ["中期检查报告", "文档", "陈墨", "2026-10-26", "待审核"],
+    ["文献综述初稿", "论文", "赵一诺", "2026-11-05", "草稿"]
+  ];
+  const catCls = c => c === "论文" ? "tag-purple" : c === "软件" ? "tag-blue" : c === "数据" ? "tag-orange" : "tag-gray";
+  const stCls = s => s === "已通过" ? "tag-green" : s === "待审核" ? "tag-orange" : "tag-gray";
+  let tr = "";
+  rows.forEach(r => {
+    tr += '<tr><td class="t-main">' + r[0] + '</td><td><span class="tag ' + catCls(r[1]) + '">' + r[1] + '</span></td>' +
+      '<td>' + av(r[2], "sm") + '</td><td class="t-sub">' + r[3] + '</td>' +
+      '<td><span class="tag ' + stCls(r[4]) + '">' + r[4] + '</span></td>' +
+      '<td style="text-align:right"><button class="btn btn-sm">编辑</button> <button class="btn btn-sm">关联成员</button></td></tr>';
+  });
+
+  return '<div class="page-hd"><div><h1>成果管理</h1><p>按论文、软件、数据、文档分类归档，成果可关联参与成员与附件</p></div>' +
+      '<div class="r"><button class="btn">导出汇总表</button><button class="btn btn-pri">' + ic("i-plus") + '登记成果</button></div></div>' +
+    '<div class="grid4" style="margin-bottom:14px">' +
+      '<div class="stat"><div class="lb">成果总数</div><div class="num">5</div><div class="sub">本学期累计</div></div>' +
+      '<div class="stat"><div class="lb">已通过</div><div class="num">3</div><div class="sub">可作为结题材料</div></div>' +
+      '<div class="stat"><div class="lb">待审核</div><div class="num">1</div><div class="sub">需负责人确认</div></div>' +
+      '<div class="stat"><div class="lb">参与人数</div><div class="num">6</div><div class="sub">全员均有成果关联</div></div>' +
+    '</div>' +
+    '<div class="card"><div class="card-hd"><h2>成果列表</h2><div class="r"><div class="chips"><span class="chip on">全部</span><span class="chip">论文</span><span class="chip">软件</span><span class="chip">数据</span><span class="chip">文档</span></div></div></div>' +
+      '<div class="card-bd tight"><table class="tbl"><thead><tr><th>成果名称</th><th>类别</th><th>第一完成人</th><th>登记时间</th><th>状态</th><th style="text-align:right">操作</th></tr></thead><tbody>' + tr + '</tbody></table></div></div>';
+}
+
+function pageDiscuss() {
+  const post = (n, tm, txt, cm, likes) =>
+    '<div style="padding:14px 0;border-bottom:1px solid #F4F6FA"><div style="display:flex;align-items:center;gap:9px">' + av(n, "sm") + '<span style="font-size:12.5px">' + n + '</span><span class="muted" style="font-size:11px">' + tm + '</span></div>' +
+    '<div style="font-size:12.5px;line-height:1.8;margin:8px 0 8px 31px">' + txt + '</div>' +
+    '<div style="display:flex;gap:16px;margin-left:31px;font-size:11.5px;color:#8A93A5"><span>' + ic("i-chat") + ' 回复 ' + cm + '</span><span>赞同 ' + likes + '</span></div></div>';
+
+  return '<div class="page-hd"><div><h1>项目讨论</h1><p>科研协作平台 · 共 12 条讨论，按最新回复排序</p></div>' +
+      '<div class="r"><button class="btn">只看我参与的</button></div></div>' +
+    '<div class="grid-side">' +
+      '<div class="card"><div class="card-hd"><h2>发布讨论</h2></div><div class="card-bd">' +
+        '<textarea class="input" rows="3" placeholder="记录一个问题、一个决定，或一次踩坑经验"></textarea>' +
+        '<div style="display:flex;align-items:center;margin-top:9px"><span class="muted" style="font-size:11.5px">支持 @ 成员，发布后会同步到对方消息中心</span><button class="btn btn-pri btn-sm" style="margin-left:auto">发布</button></div>' +
+        '<div class="hr"></div>' +
+        post("陈墨", "今天 09:24", "中期检查安排定了：10-29 下午两点，李兆基楼 B312，每组分 15 分钟演示加 5 分钟提问。演示顺序按组号排，我们排第 3 个。", 4, 5) +
+        post("周可", "昨天 18:40", "参与度画像的雷达图我画了一版，六维分别取任务完成、按时交付、成果登记、会议参与、文献贡献、讨论互动。权重先按 0.3/0.2/0.2/0.15/0.1/0.05 试，等真实数据出来再校准。", 6, 8) +
+        post("赵一诺", "10-16 21:05", "文献去重的问题：同一篇论文在不同数据库里的标题格式不一样，按标题匹配会漏。建议先统一小写再去掉标点，用 DOI 兜底。", 3, 6) +
+      '</div></div>' +
+      '<div>' +
+        '<div class="card" style="margin-bottom:14px"><div class="card-hd"><h2>讨论标签</h2></div><div class="card-bd"><div class="chips">' +
+          '<span class="chip on">全部 12</span><span class="chip">进度 3</span><span class="chip">技术方案 5</span><span class="chip">问题求助 2</span><span class="chip">会议 2</span>' +
+        '</div></div></div>' +
+        '<div class="card"><div class="card-hd"><h2>活跃成员</h2></div><div class="card-bd" style="padding:6px 16px">' +
+          MEMBERS.slice(0, 4).map((m, i) => '<div style="display:flex;align-items:center;gap:9px;padding:7px 0;font-size:12.5px">' + av(m.n, "sm") + m.n + '<span class="muted" style="margin-left:auto;font-size:11.5px">' + [8, 6, 5, 3][i] + ' 条</span></div>').join("") +
+        '</div></div>' +
+      '</div>' +
+    '</div>';
+}
+
+function pageMessages() {
+  const conv = (n, last, tm, un, on) =>
+    '<div class="li' + (on ? ' on' : '') + '">' + av(n, "sm") + '<div style="flex:1;min-width:0"><div style="display:flex"><h4>' + n + '</h4><span class="muted" style="margin-left:auto;font-size:10.5px">' + tm + '</span></div>' +
+    '<p style="display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">' + last + '</p></div>' +
+    (un ? '<span style="background:#D93F3F;color:#fff;font-size:10px;border-radius:9px;padding:1px 5px;align-self:center">' + un + '</span>' : '') + '</div>';
+
+  return '<div class="page-hd"><div><h1>消息中心</h1><p>评论提醒、@ 我、任务变化与站内私信</p></div>' +
+      '<div class="r"><button class="btn">全部标为已读</button></div></div>' +
+    '<div class="card" style="display:grid;grid-template-columns:260px 1fr;min-height:520px;overflow:hidden">' +
+      '<div style="border-right:1px solid #F0F2F7">' +
+        '<div style="padding:11px 14px;border-bottom:1px solid #F0F2F7"><div class="search" style="width:100%">' + ic("i-search") + '<input placeholder="搜索会话"></div></div>' +
+        '<div class="list">' +
+          conv("李思远", "确认弹窗已加，只在移到已完成时出现", "09:30", 2, true) +
+          conv("陈墨", "中期检查安排我发到讨论区了", "昨天", 0, false) +
+          conv("周可", "雷达图权重你看下合理吗", "昨天", 1, false) +
+          conv("项目：科研协作平台", "系统提醒：任务「文献上传接口」将在 4 天后到期", "10-16", 0, false) +
+          conv("赵一诺", "DOI 兜底这个思路可以", "10-16", 0, false) +
+        '</div>' +
+      '</div>' +
+      '<div style="display:flex;flex-direction:column">' +
+        '<div style="padding:12px 16px;border-bottom:1px solid #F0F2F7;display:flex;align-items:center;gap:9px">' + av("李思远", "sm") + '<div><div style="font-size:12.5px">李思远</div><div class="muted" style="font-size:10.5px">管理员 · 在线</div></div><button class="btn btn-sm" style="margin-left:auto">查看资料</button></div>' +
+        '<div style="flex:1;padding:18px 16px;display:flex;flex-direction:column;overflow-y:auto">' +
+          '<div class="msg">' + av("李思远", "sm") + '<div><div class="bubble you">看板拖拽那块，移到「已完成」时我把状态变更和日志写入放在同一个事务里了。</div><div class="tm" style="margin-top:4px">09:12</div></div></div>' +
+          '<div class="msg me"><div><div class="bubble me">好，事务里记得带 recordInTransaction，别用注解，否则日志可能丢。</div><div class="tm" style="margin-top:4px;text-align:right">09:18</div></div>' + av("王知乐", "sm") + '</div>' +
+          '<div class="msg">' + av("李思远", "sm") + '<div><div class="bubble you">确认弹窗已加，只在移到已完成时出现。</div><div class="tm" style="margin-top:4px">09:30</div></div></div>' +
+        '</div>' +
+        '<div style="border-top:1px solid #F0F2F7;padding:12px 16px"><textarea class="input" rows="2" placeholder="输入消息，Enter 发送"></textarea>' +
+        '<div style="display:flex;align-items:center;margin-top:8px"><span class="muted" style="font-size:11px">私信内容不计入参与度统计</span><button class="btn btn-pri btn-sm" style="margin-left:auto">发送</button></div></div>' +
+      '</div>' +
+    '</div>';
+}
+</script>
+<script>
+function radarSVG(name) {
+  const vals = RADAR_DATA[name];
+  const cx = 154, cy = 150, R = 92;
+  const ang = i => (-90 + i * 60) * Math.PI / 180;
+  const pt = (i, v) => [cx + Math.cos(ang(i)) * R * v / 100, cy + Math.sin(ang(i)) * R * v / 100];
+  let s = "";
+  [0.25, 0.5, 0.75, 1].forEach(k => {
+    const pts = RADAR_DIM.map((_, i) => pt(i, k * 100).map(v => v.toFixed(1)).join(",")).join(" ");
+    s += '<polygon points="' + pts + '" fill="none" stroke="#E6E9F0"/>';
+  });
+  RADAR_DIM.forEach((d, i) => {
+    const p = pt(i, 100);
+    s += '<line x1="' + cx + '" y1="' + cy + '" x2="' + p[0].toFixed(1) + '" y2="' + p[1].toFixed(1) + '" stroke="#EEF1F6"/>';
+  });
+  const dpts = RADAR_DIM.map((_, i) => pt(i, vals[i]).map(v => v.toFixed(1)).join(",")).join(" ");
+  s += '<polygon points="' + dpts + '" fill="rgba(43,109,229,0.16)" stroke="#2B6DE5" stroke-width="1.6"/>';
+  RADAR_DIM.forEach((d, i) => {
+    const p = pt(i, vals[i]);
+    s += '<circle cx="' + p[0].toFixed(1) + '" cy="' + p[1].toFixed(1) + '" r="2.6" fill="#2B6DE5"/>';
+    const lp = [cx + Math.cos(ang(i)) * (R + 22), cy + Math.sin(ang(i)) * (R + 21)];
+    const anchor = Math.abs(lp[0] - cx) < 6 ? "middle" : (lp[0] > cx ? "start" : "end");
+    s += '<text x="' + lp[0].toFixed(1) + '" y="' + (lp[1] + 4).toFixed(1) + '" font-size="11" fill="#5B6478" text-anchor="' + anchor + '">' + d + '</text>';
+  });
+  return '<svg viewBox="0 0 300 300" style="width:100%;max-width:300px">' + s + '</svg>';
+}
+
+function pageContribution() {
+  const rank = MEMBERS.map(m => ({ n: m.n, s: SCORE[m.n] })).sort((a, b) => b.s - a.s);
+  let rk = "";
+  rank.forEach((r, i) => {
+    rk += '<div style="display:flex;align-items:center;gap:9px;padding:9px 0">' +
+      '<span style="width:16px;font-size:11.5px;color:' + (i < 3 ? "#2B6DE5" : "#A0A8B8") + '">' + (i + 1) + '</span>' + av(r.n, "sm") +
+      '<span style="font-size:12.5px;width:52px">' + r.n + '</span>' +
+      '<div class="bar" style="flex:1"><i style="width:' + r.s + '%"></i></div>' +
+      '<span style="font-size:12px;width:26px;text-align:right">' + r.s + '</span></div>';
+  });
+
+  let tr = "";
+  MEMBERS.forEach(m => {
+    const v = RADAR_DATA[m.n];
+    tr += '<tr><td><div style="display:flex;align-items:center;gap:8px">' + av(m.n, "sm") + m.n + '</div></td>' +
+      '<td><span class="tag tag-blue">' + SCORE[m.n] + '</span></td>' +
+      v.map(x => '<td class="t-sub">' + x + '</td>').join("") +
+      '<td style="text-align:right"><button class="btn btn-sm">行为明细</button></td></tr>';
+  });
+
+  return '<div class="page-hd"><div><h1>参与度画像</h1><p>基于任务、成果、会议、文献等行为数据聚合，仅本团队成员可见</p></div>' +
+      '<div class="r"><button class="btn">导出报告</button><button class="btn">查看计算口径</button></div></div>' +
+    '<div style="display:flex;gap:9px;margin-bottom:14px;align-items:center">' +
+      '<div class="chips"><span class="chip on">本周</span><span class="chip">本月</span><span class="chip">全程</span></div>' +
+      '<span class="muted" style="font-size:11.5px;margin-left:6px">数据截至 2026-10-18 12:00，统计周期 10-12 至 10-18</span></div>' +
+    '<div class="grid-side" style="grid-template-columns:1fr 380px">' +
+      '<div class="card"><div class="card-hd"><h2>成员六维画像</h2><div class="r"><div class="chips">' +
+        MEMBERS.slice(0, 3).map((m, i) => '<span class="chip' + (i === 0 ? ' on' : '') + '">' + m.n + '</span>').join("") + '</div></div></div>' +
+        '<div class="card-bd" style="display:flex;gap:20px;align-items:center">' +
+          '<div style="flex:none;width:300px">' + radarSVG("王知乐") + '</div>' +
+          '<div style="flex:1">' +
+            '<div style="font-size:12.5px;color:#5B6478;line-height:2">' +
+              '<div>综合参与指数　<span style="font-size:19px;color:#1B2333;margin-left:4px">82</span><span class="muted" style="font-size:11px"> / 100</span></div>' +
+              '<div>本周新增行为　48 条</div>' +
+              '<div>优势维度　成果登记（92）、会议参与（88）</div>' +
+              '<div>相对薄弱　文献贡献（64）</div>' +
+            '</div>' +
+            '<div class="note" style="margin-top:12px">该指数用于反映成员在系统内的活跃情况，不代表科研贡献的完整评价。讨论互动维度只统计锚定在任务与成果上的评论。</div>' +
+          '</div>' +
+        '</div></div>' +
+      '<div class="card"><div class="card-hd"><h2>本周综合指数</h2><div class="r muted" style="font-size:11.5px">6 人</div></div><div class="card-bd" style="padding:6px 16px">' + rk + '</div></div>' +
+    '</div>' +
+    '<div class="card" style="margin-top:14px"><div class="card-hd"><h2>维度明细</h2><div class="r muted" style="font-size:11.5px">分值为归一化后乘以 100</div></div>' +
+      '<div class="card-bd tight"><table class="tbl"><thead><tr><th>成员</th><th>综合指数</th><th>任务完成</th><th>按时交付</th><th>成果登记</th><th>会议参与</th><th>文献贡献</th><th>讨论互动</th><th style="text-align:right">操作</th></tr></thead><tbody>' + tr + '</tbody></table></div></div>' +
+    '<div class="note" style="margin-top:14px">' +
+      '<div style="margin-bottom:6px;color:#1B2333">计算口径</div>' +
+      '计入维度：任务完成、按时交付、成果登记、会议参与、文献贡献、讨论互动。' +
+      '不计入：私信内容与条数、登录次数、页面停留时长、文件下载次数。权重集中配置，可在「查看计算口径」中查阅依据与校准记录。' +
+    '</div>';
+}
+
+function pageProfile() {
+  return '<div class="page-hd"><div><h1>个人设置</h1><p>账号资料与通知偏好</p></div>' +
+      '<div class="r"><button class="btn btn-pri">保存修改</button></div></div>' +
+    '<div class="grid-side">' +
+      '<div class="card"><div class="card-hd"><h2>基本资料</h2></div><div class="card-bd">' +
+        '<div style="display:flex;align-items:center;gap:14px;margin-bottom:18px">' + av("王知乐") +
+          '<div><div style="font-size:13px">王知乐</div><div class="muted" style="font-size:11.5px">智能软件工程实验室 · 负责人</div></div>' +
+          '<button class="btn btn-sm" style="margin-left:auto">更换头像</button></div>' +
+        '<div class="grid2">' +
+          '<div class="form-row"><label>用户名</label><input class="input" value="wangzhile" disabled><div class="hint">用户名注册后不可修改</div></div>' +
+          '<div class="form-row"><label>昵称</label><input class="input" value="王知乐"></div>' +
+          '<div class="form-row"><label>邮箱</label><input class="input" value="wangzl24@mails.tsinghua.edu.cn"></div>' +
+          '<div class="form-row"><label>手机号</label><input class="input" value="138****6021"></div>' +
+        '</div>' +
+        '<div class="form-row" style="margin-top:4px"><label>个人简介</label><textarea class="input" rows="3">软件工程方向本科生，负责课题组平台的整体设计与参与度画像模块。</textarea></div>' +
+        '<div class="hr"></div>' +
+        '<div style="font-size:12.5px;margin-bottom:12px">账号安全</div>' +
+        '<div class="grid2">' +
+          '<div class="form-row"><label>原密码</label><input class="input" type="password" value="········"></div>' +
+          '<div class="form-row"><label>新密码</label><input class="input" type="password" placeholder="至少 8 位，含字母与数字"></div>' +
+        '</div>' +
+        '<button class="btn btn-sm">修改密码</button>' +
+      '</div></div>' +
+      '<div>' +
+        '<div class="card" style="margin-bottom:14px"><div class="card-hd"><h2>通知偏好</h2></div><div class="card-bd" style="padding:6px 16px">' +
+          [["任务即将到期", "提前 1 天提醒", true], ["任务被指派给我", "立即提醒", true], ["评论与 @ 我", "立即提醒", true], ["每周项目周报", "周一 09:00", false]]
+            .map(x => '<div style="display:flex;align-items:center;gap:9px;padding:10px 0;border-bottom:1px solid #F4F6FA"><div><div style="font-size:12.5px">' + x[0] + '</div><div class="muted" style="font-size:11px">' + x[1] + '</div></div>' +
+              '<span style="margin-left:auto;width:32px;height:18px;border-radius:9px;background:' + (x[2] ? "#2B6DE5" : "#DDE2EC") + ';position:relative"><span style="position:absolute;top:2px;' + (x[2] ? "right:2px" : "left:2px") + ';width:14px;height:14px;border-radius:50%;background:#fff"></span></span></div>').join("") +
+        '</div></div>' +
+        '<div class="card"><div class="card-hd"><h2>我的角色</h2></div><div class="card-bd" style="font-size:12px;line-height:2;color:#5B6478">' +
+          '<div>课题组角色：<span class="tag tag-blue">负责人</span></div>' +
+          '<div>参与项目：3 个</div>' +
+          '<div>本周参与度：82</div>' +
+        '</div></div>' +
+      '</div>' +
+    '</div>';
+}
+
+function pageAdmin() {
+  const users = [
+    ["wangzhile", "王知乐", "正常", "2026-09-12"], ["lisiyuan", "李思远", "正常", "2026-09-13"],
+    ["chenmo", "陈墨", "正常", "2026-09-14"], ["zhaoyinuo", "赵一诺", "正常", "2026-09-15"],
+    ["zhouke", "周可", "正常", "2026-09-16"], ["sunhaoran", "孙浩然", "已禁用", "2026-09-17"]
+  ];
+  const logs = [
+    ["2026-10-18 09:30", "lisiyuan", "修改任务状态", "任务 #T-1042 待办 → 进行中"],
+    ["2026-10-18 09:12", "wangzhile", "登记成果", "中期检查报告"],
+    ["2026-10-17 20:12", "chenmo", "发表评论", "任务 #T-1042"],
+    ["2026-10-17 15:40", "zhaoyinuo", "新增文献", "本科生科研训练中的协作模式研究"],
+    ["2026-10-16 14:00", "chenmo", "创建会议", "第 6 次组会 · 中期检查准备"]
+  ];
+  return '<div class="page-hd"><div><h1>后台管理</h1><p>系统管理员视图，用于账号治理与操作审计</p></div>' +
+      '<div class="r"><button class="btn">导出日志</button></div></div>' +
+    '<div class="tabs"><a href="#admin" class="on">账号管理</a><a href="#admin">课题组管理</a><a href="#admin">操作日志</a><a href="#admin">系统参数</a></div>' +
+    '<div class="grid4" style="margin-bottom:14px">' +
+      '<div class="stat"><div class="lb">注册用户</div><div class="num">28</div><div class="sub">本周新增 3</div></div>' +
+      '<div class="stat"><div class="lb">课题组</div><div class="num">5</div><div class="sub">活跃 4</div></div>' +
+      '<div class="stat"><div class="lb">项目</div><div class="num">11</div><div class="sub">进行中 7</div></div>' +
+      '<div class="stat"><div class="lb">今日行为记录</div><div class="num">326</div><div class="sub">峰值 1,024 / 日</div></div>' +
+    '</div>' +
+    '<div class="grid-side" style="grid-template-columns:1fr 1fr">' +
+      '<div class="card"><div class="card-hd"><h2>账号列表</h2><div class="r"><div class="search" style="width:150px">' + ic("i-search") + '<input placeholder="搜索用户名"></div></div></div>' +
+        '<div class="card-bd tight"><table class="tbl"><thead><tr><th>用户名</th><th>昵称</th><th>状态</th><th>注册时间</th><th style="text-align:right">操作</th></tr></thead><tbody>' +
+        users.map(u => '<tr><td class="mono" style="font-size:12px">' + u[0] + '</td><td>' + u[1] + '</td><td><span class="tag ' + (u[2] === "正常" ? "tag-green" : "tag-red") + '">' + u[2] + '</span></td><td class="t-sub">' + u[3] + '</td>' +
+          '<td style="text-align:right"><button class="btn btn-sm">重置密码</button></td></tr>').join("") +
+        '</tbody></table></div></div>' +
+      '<div class="card"><div class="card-hd"><h2>最近操作日志</h2><div class="r muted" style="font-size:11.5px">实时写入 activity_log</div></div>' +
+        '<div class="card-bd tight"><table class="tbl"><thead><tr><th>时间</th><th>用户</th><th>行为</th><th>对象</th></tr></thead><tbody>' +
+        logs.map(l => '<tr><td class="t-sub" style="white-space:nowrap">' + l[0] + '</td><td class="mono" style="font-size:11.5px">' + l[1] + '</td><td>' + l[2] + '</td><td class="t-sub">' + l[3] + '</td></tr>').join("") +
+        '</tbody></table></div></div>' +
+    '</div>';
+}
+
+const PAGES = {
+  login: pageLogin, dashboard: pageDashboard, team: pageTeam, projects: pageProjects,
+  project: pageProject, gantt: pageGantt, tasks: pageTasks, task: pageTask,
+  literature: pageLiterature, meetings: pageMeetings, achievements: pageAchievements,
+  discuss: pageDiscuss, messages: pageMessages, contribution: pageContribution,
+  profile: pageProfile, admin: pageAdmin
+};
+
+function render() {
+  const p = (location.hash || "#dashboard").replace("#", "");
+  const fn = PAGES[p] || pageDashboard;
+  const root = document.getElementById("app");
+  root.innerHTML = (p === "login") ? fn() : shell(p, fn());
+  const c = document.getElementById("content");
+  if (c) c.scrollTop = 0;
+}
+
+document.addEventListener("click", function (e) {
+  const t = e.target.closest("[data-go]");
+  if (t) { e.preventDefault(); location.hash = t.getAttribute("data-go"); }
+});
+window.addEventListener("hashchange", render);
+render();
+</script>
+</body>
+</html>
