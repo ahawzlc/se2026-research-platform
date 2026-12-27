@@ -9,9 +9,10 @@
 | `main` | 稳定主线 | **受保护**，禁止直接 push，只接受来自 `develop` 的 PR；每个验收节点打 tag |
 | `develop` | 集成分支 | 日常集成的目标分支，功能完成后合入此处 |
 | `feature/<模块>-<简述>` | 功能开发 | 从 `develop` 切出，完成后 PR 回 `develop` |
+| `fix/<简述>` | 缺陷修复 | 从 `develop` 切出，PR 必附先红后绿的防复发用例（流程见 docs/14 第四节） |
 | `hotfix/<简述>` | 紧急修复 | 从 `main` 切出，修复后同时合回 `main` 与 `develop` |
 
-命名示例：`feature/auth-login`、`feature/task-kanban`、`hotfix/login-token-expire`。
+命名示例：`feature/auth-login`、`feature/task-kanban`、`fix/gantt-zero-width`、`hotfix/login-token-expire`。
 
 开发流程：
 

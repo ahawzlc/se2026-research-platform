@@ -227,10 +227,9 @@ export interface ProfilePortraitDayDetail {
 
 /** 画像热力图某一天的明细（date 为北京时间 yyyy-MM-dd） */
 export function fetchProfilePortraitDay(userId: string, date: string) {
-  return http.get<ProfilePortraitDayDetail>(
-    `/api/v1/users/${userId}/profile-portrait/day`,
-    { params: { date } }
-  )
+  return http.get<ProfilePortraitDayDetail>(`/api/v1/users/${userId}/profile-portrait/day`, {
+    params: { date }
+  })
 }
 
 /** 画像标签候选（我的文献标签 + 已勾选 + 默认值） */
