@@ -17,7 +17,7 @@
 | JWT 鉴权链路 | `src/auth/` + `src/common/guards/` | 令牌签发/校验 + 全局守卫 + `@Public()` |
 | 角色守卫骨架 | `src/common/guards/roles.guard.ts` | 课题组维度角色，service 层仍需复核 |
 | **行为埋点机制** | `src/activity/` | `@ActivityLog()` 注解 + 拦截器 + 事务内写入方法 |
-| Prisma 数据模型 | `prisma/schema.prisma` | 18 张表 + 逻辑关系（数据库无外键） |
+| Prisma 数据模型 | `prisma/schema.prisma` | 28 张表 + 外键约束与逻辑关系（口径见 docs/02） |
 | 在线接口文档 | `/api/v1/docs` | Swagger UI（`@nestjs/swagger`） |
 | 健康检查 | `GET /api/v1/health` | 含数据库连通性探测 |
 | 容器化 | `backend/Dockerfile` + `deploy/docker-compose.yml` | 多阶段构建，`app` profile 启动 |
@@ -66,7 +66,7 @@ docker compose up -d        # 只起 MySQL（日常开发推荐，后端本机�
 docker compose --profile app up -d --build
 ```
 
-首次启动会自动执行 `deploy/mysql/init/01-schema.sql` 建 18 张表。
+首次启动会自动执行 `deploy/mysql/init/01-schema.sql` 建 28 张表。
 重建库：`docker compose down -v && docker compose up -d`。
 
 ## 五、✅ 验证清单（逐条照做即可确认底座可用）
@@ -147,7 +147,7 @@ src/
 ├── activity/                   埋点：常量与权重、注解、拦截器、服务
 ├── auth/                       鉴权：令牌签发校验、开发令牌、/me
 └── health/                     健康检查
-prisma/schema.prisma            18 张表的数据模型（口径见 docs/02）
+prisma/schema.prisma            28 张表的数据模型（口径见 docs/02）
 ```
 
 ## 七、开发约定（重要）
@@ -203,14 +203,16 @@ await this.prisma.$transaction(async (tx) => {
 
 ## 九、本底座**不包含**的内容（留给组员的业务模块）
 
-按实现方案的分工，以下属于业务功能，需要各组员在 `src/modules/` 下自行实现：
+> **落地情况说明（2026-12-27 补）**：下表是底座阶段的建议入口。实际落地时业务模块统一直接放在 `src/<业务域>/`（如 `src/projects/`、`src/tasks/`、`src/literatures/`、`src/meetings/`、`src/conversations/`），不再套 `src/modules/` 一层；仅 `src/modules/file/` 保留了建议的目录形态。新增模块以此为准。
+
+按实现方案的分工，以下属于业务功能，由各组员实现：
 
 | 模块 | 负责人 | 建议入口 |
 | --- | --- | --- |
 | 注册/登录/密码校验/邀请码入组/角色管理 | A | `src/auth/` 补 `register`、`login`、`team` 相关接口 |
-| 项目、里程碑、任务看板（含拖拽排序） | B | 新建 `src/modules/project/`、`src/modules/task/` |
-| 文献、标签、会议记录、成果、讨论区 | C | 新建 `src/modules/literature/`、`meeting/`、`achievement/`、`conversation/` |
-| 贡献度聚合（去重、单日上限、归一化、趋势） | D | 新建 `src/modules/activity/analysis` 或在 `src/activity/` 扩展 |
+| 项目、里程碑、任务看板（含拖拽排序） | B | 新建 `src/projects/`、`src/tasks/` |
+| 文献、标签、会议记录、成果、讨论区 | C | 新建 `src/literatures/`、`src/meetings/`、`src/achievements/`、`src/conversations/` |
+| 贡献度聚合（去重、单日上限、归一化、趋势） | D | 在 `src/activity/` 扩展或新建 `src/participation/` |
 | 文件上传 | 谁先用到谁做 | 新建 `src/modules/file/`，`@types/multer` 已装 |
 
 新增模块后记得在 `src/app.module.ts` 的 `imports` 里注册。

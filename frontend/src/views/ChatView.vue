@@ -447,7 +447,9 @@ onBeforeUnmount(() => {
                     class="peer-link"
                     title="查看对方个人主页"
                     @click.stop
-                  >{{ item.nickname || '未知联系人' }}</a>
+                  >
+                    {{ item.nickname || '未知联系人' }}
+                  </a>
                   <span v-else class="conv-name">{{ item.nickname || '未知联系人' }}</span>
                   <span v-if="item.teamName" class="conv-team">{{ item.teamName }}</span>
                   <el-badge

@@ -177,7 +177,6 @@ async function selectDay(date: string): Promise<void> {
 /** 明细里的时间只留 HH:mm，日期已在标题上 */
 const hhmm = (at: string): string => at.slice(11, 16)
 
-
 /** 已展示的标签（本人视角以候选接口为准，他人视角用画像板块返回的） */
 const shownTags = computed(() => {
   if (!isSelfView.value || !tagCandidates.value) {
